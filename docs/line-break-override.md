@@ -26,6 +26,8 @@ let paragraph = RichText::new(&style)
 
 `LineBreakContext::text` is the paragraph text **after** white-space processing and `text-transform`; `offset` is a UTF-8 byte boundary in that text. It is not a byte offset in the caller's original DOM text. The processed text can contain bidi controls inserted for inline boxes. The callback can inspect the full string on either side of the boundary and receives its standard classification (`Prohibited`, `Allowed`, `Emergency`, or `Hyphen`). It runs only at internal Unicode grapheme boundaries. A `::first-line` alternate style builds its own processed text and can invoke the same callback again with different offsets. Callbacks should therefore be deterministic for a given context and should not depend on call count.
 
+Atomic inlines and out-of-flow boxes (floats and absolutely positioned boxes) both appear in the processed text as U+FFFC OBJECT REPLACEMENT CHARACTER. Only atomic inlines take part in line breaking; out-of-flow boxes are transparent to it. `LineBreakContext::is_out_of_flow(offset)` reports whether the character that starts at a byte offset stands for an out-of-flow box, so a callback that looks for the neighbours of a boundary can skip those characters the way it skips bidi controls. To test a callback without building a paragraph, create a context with `LineBreakContext::new(text, offset, standard)` and mark out-of-flow boxes with `with_out_of_flow(&starts)`.
+
 | Existing condition | Override behavior |
 | --- | --- |
 | Mandatory break, including a preserved newline or forced break | The callback is not called; the break stays mandatory. |
