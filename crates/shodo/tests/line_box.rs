@@ -546,4 +546,21 @@ fn fallback_face_grows_the_line_only_for_normal_line_height() {
         assert!((primary.0 - 100.0).abs() < 0.02, "{primary:?}");
         assert_eq!(vertical("日a"), primary, "{orientation:?}");
     }
+    // Upright fallback runs in vertical text use the primary face's vertical
+    // metrics too.
+    for orientation in [TextOrientation::Mixed, TextOrientation::Upright] {
+        let vertical = |text: &str| {
+            laid_out(
+                LineHeight::Px(100.0),
+                text,
+                WritingMode::VerticalRl,
+                orientation,
+                "Latin",
+                "CJK",
+            )
+        };
+        let primary = vertical("a");
+        assert!((primary.0 - 100.0).abs() < 0.02, "{primary:?}");
+        assert_eq!(vertical("a日"), primary, "{orientation:?}");
+    }
 }
