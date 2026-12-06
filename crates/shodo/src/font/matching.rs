@@ -565,25 +565,27 @@ impl FontCollection {
     }
 
     /// The registered face of `name` that the font style selects, or another
-    /// face with the same weight, width and style whose `unicode-range`
-    /// includes U+0020 when the selected one excludes it.
+    /// equally ranked face whose `unicode-range` includes U+0020 when the
+    /// selected one excludes it.
     fn primary_registered_match(&self, name: &str, query: &FontQuery) -> Option<FontMatch> {
         let selected = self.registered_match(Some(name), query, &mut FontCluster::new(""))?;
         let mut candidates = self.registered_candidates(Some(name));
-        let descriptor = candidates
+        if candidates
             .iter()
             .find(|candidate| candidate.id == selected.id)?
             .descriptor
-            .clone();
-        if descriptor.covers(' ') {
+            .covers(' ')
+        {
             return Some(selected);
         }
+        // The family selects its style first; only faces of that rank form
+        // the composite that U+0020 is looked up in.
+        let best = candidates
+            .iter()
+            .map(|candidate| property_rank(query, candidate))
+            .min_by(|a, b| a.partial_cmp(b).unwrap())?;
         candidates.retain(|candidate| {
-            let other = &candidate.descriptor;
-            other.covers(' ')
-                && other.weight == descriptor.weight
-                && other.width == descriptor.width
-                && other.style == descriptor.style
+            candidate.descriptor.covers(' ') && property_rank(query, candidate) == best
         });
         self.best_match(candidates, query, &mut FontCluster::new(""), true)
     }
@@ -922,13 +924,7 @@ impl FontCollection {
                     && axis.default <= axis.max
             })
         });
-        let property_rank = |c: &Candidate| {
-            (
-                range_rank(query.width, c.descriptor.width, 100.),
-                style_rank(query.style, c.descriptor.style),
-                weight_rank(query.weight, c.descriptor.weight),
-            )
-        };
+        let property_rank = |c: &Candidate| property_rank(query, c);
         if select_style {
             let best = candidates
                 .iter()
@@ -1273,6 +1269,15 @@ fn best_candidate(
     Some(candidates.swap_remove(best))
 }
 // CSS Fonts search direction around a pivot (width=100%; weight special below).
+/// A face's CSS font matching rank for `query`'s width, style and weight.
+fn property_rank(query: &FontQuery, c: &Candidate) -> ((u8, f32), (u8, f32), (u8, f32)) {
+    (
+        range_rank(query.width, c.descriptor.width, 100.),
+        style_rank(query.style, c.descriptor.style),
+        weight_rank(query.weight, c.descriptor.weight),
+    )
+}
+
 fn range_rank(requested: f32, (min, max): (f32, f32), pivot: f32) -> (u8, f32) {
     if (min..=max).contains(&requested) {
         return (0, 0.);

@@ -606,6 +606,20 @@ fn first_available_font_is_the_first_face_with_a_space() {
     // A face of "Split" without U+0020, and one with it at the same style.
     register(&shared, cjk, "Split", vec![(0x61, 0x61)]);
     register(&shared, latin, "Split", vec![(0x20, 0x20)]);
+    // Equally ranked faces at weight 400, with different weight ranges.
+    register(&shared, latin, "Ranked", vec![(0x20, 0x20)]);
+    shared
+        .register_face(
+            cjk.to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: "Ranked".into(),
+                weight: (100.0, 900.0),
+                unicode_ranges: vec![(0x61, 0x61)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
     register(&shared, latin, "Layered", vec![]);
     let document = FontCollection::for_document(&shared, &Limits::default());
     register(&document, cjk, "Layered", vec![(0x61, 0x61)]);
@@ -633,6 +647,10 @@ fn first_available_font_is_the_first_face_with_a_space() {
     assert_eq!(line(&shared, &["B-no-space", "B"], "bb"), latin_line);
     assert_eq!(line(&shared, &["A-no-space", "B"], "aa"), latin_line);
     assert_eq!(line(&shared, &["Split", "C-range-space"], "aa"), latin_line);
+    assert_eq!(
+        line(&shared, &["Ranked", "C-range-space"], "aa"),
+        latin_line
+    );
     // The parent layer's face of a family still counts, as for clusters.
     assert_eq!(
         line(&document, &["Layered", "C-range-space"], "bb"),
