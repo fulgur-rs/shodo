@@ -651,6 +651,26 @@ fn first_available_font_is_the_first_face_with_a_space() {
         line(&shared, &["Ranked", "C-range-space"], "aa"),
         latin_line
     );
+    // Generic families resolve to their names first.
+    shared.set_generic_families(
+        shodo::style::GenericFamily::Serif,
+        vec!["A-no-space".into(), "B".into()],
+    );
+    let mut serif = style();
+    serif.root.font_size = 100.0;
+    serif.root.line_height = LineHeight::Px(100.0);
+    serif.root.font_families = vec![
+        FontFamily::Generic(shodo::style::GenericFamily::Serif),
+        FontFamily::Named("C-range-space".into()),
+    ];
+    let mut b = shodo::ParagraphBuilder::new(&serif, &Limits::default());
+    b.push_text(TextSource::Generated { node: NodeId(1) }, "bb");
+    let p = b.build(&mut shodo::LayoutContext::new(), &shared).unwrap();
+    let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+    assert_eq!(
+        (l.block_size(), l.baseline(BaselineKind::Alphabetic)),
+        latin_line
+    );
     // The parent layer's face of a family still counts, as for clusters.
     assert_eq!(
         line(&document, &["Layered", "C-range-space"], "bb"),
