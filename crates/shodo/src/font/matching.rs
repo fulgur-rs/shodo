@@ -517,9 +517,75 @@ impl FontCollection {
         self.cached_match(query, cluster)
     }
 
-    /// Select the first available CSS face without a cmap coverage condition.
+    /// Select the first available CSS face (CSS Fonts 4 §5.1): the first
+    /// face in the family list whose `unicode-range` does not exclude U+0020,
+    /// whether or not it has a glyph for it. Registered faces carry the
+    /// range; platform faces cover everything. Without such a face, the face
+    /// that U+0020 itself falls back to stands in for the UA default font.
     pub(crate) fn match_primary(&self, query: &FontQuery) -> Option<FontMatch> {
-        self.cached_match(query, "")
+        let first = self.cached_match(query, "");
+        // Usual case: the first face in the list already covers U+0020.
+        let space = self.cached_match(query, " ");
+        if first.as_ref().map(|found| found.id) == space.as_ref().map(|found| found.id) {
+            return first;
+        }
+        let query = query.clone().normalized();
+        query
+            .families
+            .iter()
+            .find_map(|family| match family {
+                FontFamily::Named(name) => self.primary_named_match(name, &query),
+                FontFamily::Generic(generic) => self
+                    .generic_names(*generic)
+                    .into_iter()
+                    .find_map(|name| self.primary_named_match(&name, &query)),
+            })
+            .or(space)
+            .or(first)
+    }
+
+    /// [`Self::named_match`] for the first available font, in the same
+    /// registered, platform, parent layer order.
+    fn primary_named_match(&self, name: &str, query: &FontQuery) -> Option<FontMatch> {
+        self.primary_registered_match(name, query)
+            .or_else(|| {
+                self.best_match(
+                    self.native_candidates(name),
+                    query,
+                    &mut FontCluster::new(""),
+                    true,
+                )
+            })
+            .or_else(|| {
+                self.layer
+                    .parent
+                    .as_ref()
+                    .and_then(|parent| parent.primary_named_match(name, query))
+            })
+    }
+
+    /// The registered face of `name` that the font style selects, or another
+    /// face with the same weight, width and style whose `unicode-range`
+    /// includes U+0020 when the selected one excludes it.
+    fn primary_registered_match(&self, name: &str, query: &FontQuery) -> Option<FontMatch> {
+        let selected = self.registered_match(Some(name), query, &mut FontCluster::new(""))?;
+        let mut candidates = self.registered_candidates(Some(name));
+        let descriptor = candidates
+            .iter()
+            .find(|candidate| candidate.id == selected.id)?
+            .descriptor
+            .clone();
+        if descriptor.covers(' ') {
+            return Some(selected);
+        }
+        candidates.retain(|candidate| {
+            let other = &candidate.descriptor;
+            other.covers(' ')
+                && other.weight == descriptor.weight
+                && other.width == descriptor.width
+                && other.style == descriptor.style
+        });
+        self.best_match(candidates, query, &mut FontCluster::new(""), true)
     }
 
     fn cached_match(&self, query: &FontQuery, cluster: &str) -> Option<FontMatch> {
