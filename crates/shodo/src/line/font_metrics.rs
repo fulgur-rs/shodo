@@ -847,7 +847,9 @@ mod tests {
         assert_eq!(metrics.font, primary);
         assert_eq!(resolve_counts::snapshot().1, 2);
         assert_eq!(resolve_counts::matches(), 4);
-        assert_eq!(crate::font::metric_font_ref_opens(), 8);
+        // `match_primary` above already matched U+0020, so the space probe
+        // reuses that match.
+        assert_eq!(crate::font::metric_font_ref_opens(), 7);
         assert!(warnings.as_slice().is_empty());
     }
 

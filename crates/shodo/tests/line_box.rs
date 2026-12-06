@@ -564,3 +564,119 @@ fn fallback_face_grows_the_line_only_for_normal_line_height() {
         assert_eq!(vertical("a日"), primary, "{orientation:?}");
     }
 }
+
+#[test]
+fn first_available_font_is_the_first_face_with_a_space() {
+    use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
+    use shodo::geometry::BaselineKind;
+    use shodo::limits::Limits;
+    use shodo::style::{FontFamily, LineHeight};
+    let shared = FontCollection::with_options(
+        &Limits::default(),
+        FontOptions {
+            system_fonts: false,
+            ..Default::default()
+        },
+    );
+    let latin = &include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf")[..];
+    let cjk = &include_bytes!("../../../dev/fixtures/assets/fonts/cjk.otf")[..];
+    let register = |fonts: &FontCollection, bytes: &[u8], family: &str, unicode_ranges| {
+        fonts
+            .register_face(
+                bytes.to_vec(),
+                0,
+                FontFaceDescriptor {
+                    family: family.into(),
+                    unicode_ranges,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    register(&shared, cjk, "A-no-space", vec![(0x61, 0x61)]);
+    register(&shared, latin, "B-no-space", vec![(0x61, 0x61)]);
+    register(&shared, latin, "B", vec![]);
+    // A face whose range includes U+0020.
+    register(
+        &shared,
+        cjk,
+        "C-range-space",
+        vec![(0x20, 0x20), (0x61, 0x61)],
+    );
+    // A face of "Split" without U+0020, and one with it at the same style.
+    register(&shared, cjk, "Split", vec![(0x61, 0x61)]);
+    register(&shared, latin, "Split", vec![(0x20, 0x20)]);
+    // Equally ranked faces at weight 400, with different weight ranges.
+    register(&shared, latin, "Ranked", vec![(0x20, 0x20)]);
+    shared
+        .register_face(
+            cjk.to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: "Ranked".into(),
+                weight: (100.0, 900.0),
+                unicode_ranges: vec![(0x61, 0x61)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    register(&shared, latin, "Layered", vec![]);
+    let document = FontCollection::for_document(&shared, &Limits::default());
+    register(&document, cjk, "Layered", vec![(0x61, 0x61)]);
+    let line = |fonts: &FontCollection, families: &[&str], text: &str| {
+        let mut root = style();
+        root.root.font_size = 100.0;
+        root.root.line_height = LineHeight::Px(100.0);
+        root.root.font_families = families
+            .iter()
+            .map(|family| FontFamily::Named((*family).into()))
+            .collect();
+        let mut b = shodo::ParagraphBuilder::new(&root, &Limits::default());
+        b.push_text(TextSource::Generated { node: NodeId(1) }, text);
+        let p = b.build(&mut shodo::LayoutContext::new(), fonts).unwrap();
+        let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+        (l.block_size(), l.baseline(BaselineKind::Alphabetic))
+    };
+    // Like Blink (WPT first-available-font-005 / 006): a registered face
+    // whose unicode-range leaves out U+0020 is not the primary font, so the
+    // baseline of a fixed line-height comes from the next family.
+    let latin_line = line(&shared, &["B"], "bb");
+    let cjk_line = line(&shared, &["C-range-space", "B"], "bb");
+    assert_ne!(latin_line, cjk_line);
+    assert_eq!(line(&shared, &["A-no-space", "B"], "bb"), latin_line);
+    assert_eq!(line(&shared, &["B-no-space", "B"], "bb"), latin_line);
+    assert_eq!(line(&shared, &["A-no-space", "B"], "aa"), latin_line);
+    assert_eq!(line(&shared, &["Split", "C-range-space"], "aa"), latin_line);
+    assert_eq!(
+        line(&shared, &["Ranked", "C-range-space"], "aa"),
+        latin_line
+    );
+    // Generic families resolve to their names first.
+    shared.set_generic_families(
+        shodo::style::GenericFamily::Serif,
+        vec!["A-no-space".into(), "B".into()],
+    );
+    let mut serif = style();
+    serif.root.font_size = 100.0;
+    serif.root.line_height = LineHeight::Px(100.0);
+    serif.root.font_families = vec![
+        FontFamily::Generic(shodo::style::GenericFamily::Serif),
+        FontFamily::Named("C-range-space".into()),
+    ];
+    let mut b = shodo::ParagraphBuilder::new(&serif, &Limits::default());
+    b.push_text(TextSource::Generated { node: NodeId(1) }, "bb");
+    let p = b.build(&mut shodo::LayoutContext::new(), &shared).unwrap();
+    let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+    assert_eq!(
+        (l.block_size(), l.baseline(BaselineKind::Alphabetic)),
+        latin_line
+    );
+    // The parent layer's face of a family still counts, as for clusters.
+    assert_eq!(
+        line(&document, &["Layered", "C-range-space"], "bb"),
+        latin_line
+    );
+    // Without any face that covers U+0020, the face U+0020 falls back to
+    // stands in for the default font.
+    assert_eq!(line(&shared, &["A-no-space"], "bb"), latin_line);
+}

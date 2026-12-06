@@ -517,9 +517,79 @@ impl FontCollection {
         self.cached_match(query, cluster)
     }
 
-    /// Select the first available CSS face without a cmap coverage condition.
+    /// Select the first available CSS face (CSS Fonts 4 §5.1): the first
+    /// face in the family list whose `unicode-range` does not exclude U+0020,
+    /// whether or not it has a glyph for it. Registered faces carry the
+    /// range; platform faces cover everything. Without such a face, the face
+    /// that U+0020 itself falls back to stands in for the UA default font.
     pub(crate) fn match_primary(&self, query: &FontQuery) -> Option<FontMatch> {
-        self.cached_match(query, "")
+        let query = query.clone().normalized();
+        let matched = |cluster| {
+            self.cached_match_normalized(&query, query.script, &mut FontCluster::new(cluster))
+        };
+        let first = matched("");
+        // Usual case: the first face in the list already covers U+0020.
+        let space = matched(" ");
+        if first.as_ref().map(|found| found.id) == space.as_ref().map(|found| found.id) {
+            return first.map(std::sync::Arc::unwrap_or_clone);
+        }
+        query
+            .families
+            .iter()
+            .find_map(|family| match family {
+                FontFamily::Named(name) => self.primary_named_match(name, &query),
+                FontFamily::Generic(generic) => self
+                    .generic_names(*generic)
+                    .into_iter()
+                    .find_map(|name| self.primary_named_match(&name, &query)),
+            })
+            .or_else(|| space.or(first).map(std::sync::Arc::unwrap_or_clone))
+    }
+
+    /// [`Self::named_match`] for the first available font, in the same
+    /// registered, platform, parent layer order.
+    fn primary_named_match(&self, name: &str, query: &FontQuery) -> Option<FontMatch> {
+        self.primary_registered_match(name, query)
+            .or_else(|| {
+                self.best_match(
+                    self.native_candidates(name),
+                    query,
+                    &mut FontCluster::new(""),
+                    true,
+                )
+            })
+            .or_else(|| {
+                self.layer
+                    .parent
+                    .as_ref()
+                    .and_then(|parent| parent.primary_named_match(name, query))
+            })
+    }
+
+    /// The registered face of `name` that the font style selects, or another
+    /// equally ranked face whose `unicode-range` includes U+0020 when the
+    /// selected one excludes it.
+    fn primary_registered_match(&self, name: &str, query: &FontQuery) -> Option<FontMatch> {
+        let selected = self.registered_match(Some(name), query, &mut FontCluster::new(""))?;
+        let mut candidates = self.registered_candidates(Some(name));
+        if candidates
+            .iter()
+            .find(|candidate| candidate.id == selected.id)?
+            .descriptor
+            .covers(' ')
+        {
+            return Some(selected);
+        }
+        // The family selects its style first; only faces of that rank form
+        // the composite that U+0020 is looked up in.
+        let best = candidates
+            .iter()
+            .map(|candidate| property_rank(query, candidate))
+            .min_by(|a, b| a.partial_cmp(b).unwrap())?;
+        candidates.retain(|candidate| {
+            candidate.descriptor.covers(' ') && property_rank(query, candidate) == best
+        });
+        self.best_match(candidates, query, &mut FontCluster::new(""), true)
     }
 
     fn cached_match(&self, query: &FontQuery, cluster: &str) -> Option<FontMatch> {
@@ -856,13 +926,7 @@ impl FontCollection {
                     && axis.default <= axis.max
             })
         });
-        let property_rank = |c: &Candidate| {
-            (
-                range_rank(query.width, c.descriptor.width, 100.),
-                style_rank(query.style, c.descriptor.style),
-                weight_rank(query.weight, c.descriptor.weight),
-            )
-        };
+        let property_rank = |c: &Candidate| property_rank(query, c);
         if select_style {
             let best = candidates
                 .iter()
@@ -1207,6 +1271,15 @@ fn best_candidate(
     Some(candidates.swap_remove(best))
 }
 // CSS Fonts search direction around a pivot (width=100%; weight special below).
+/// A face's CSS font matching rank for `query`'s width, style and weight.
+fn property_rank(query: &FontQuery, c: &Candidate) -> ((u8, f32), (u8, f32), (u8, f32)) {
+    (
+        range_rank(query.width, c.descriptor.width, 100.),
+        style_rank(query.style, c.descriptor.style),
+        weight_rank(query.weight, c.descriptor.weight),
+    )
+}
+
 fn range_rank(requested: f32, (min, max): (f32, f32), pivot: f32) -> (u8, f32) {
     if (min..=max).contains(&requested) {
         return (0, 0.);
