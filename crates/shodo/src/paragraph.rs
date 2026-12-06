@@ -120,6 +120,9 @@ pub(crate) struct ParagraphData {
     pub(crate) root_font_extents: (f32, f32),
     /// Root strut edges including leading, resolved once per paragraph dataset.
     pub(crate) root_line_extents: (f32, f32),
+    /// The struts that block-level boxes pushed with their own strut set
+    /// for the lines after them, in text order. Only changes are recorded.
+    pub(crate) block_struts: Vec<BlockStrut>,
     pub(crate) autospace_spaces: Vec<(f32, f32)>,
     pub(crate) unit_spacing: Vec<crate::line::spacing::UnitSpacing>,
     /// Immutable selected-width tables, prepared during finalization.
@@ -235,7 +238,47 @@ pub(crate) fn trim<T>(values: &mut Vec<T>) {
     }
 }
 
+/// The strut of the lines after a block-level box inside inline content.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BlockStrut {
+    /// Text offset of the block-level box.
+    pub(crate) token: u32,
+    /// Strut edges including leading, like `ParagraphData::root_line_extents`.
+    pub(crate) line: (f32, f32),
+    /// Font edges without leading, like `ParagraphData::root_font_extents`.
+    pub(crate) font: (f32, f32),
+}
+
 impl ParagraphData {
+    /// The strut edges of the root inline box for a line that starts at
+    /// `unit`: those of the last block-level box before it that set its own
+    /// strut, or the paragraph's root strut.
+    pub(crate) fn root_line_extents_at(&self, unit: usize) -> (f32, f32) {
+        self.block_strut_at(unit)
+            .map_or(self.root_line_extents, |s| s.line)
+    }
+
+    /// The root font edges without leading, like [`Self::root_font_extents`],
+    /// for a line that starts at `unit`.
+    pub(crate) fn root_font_extents_at(&self, unit: usize) -> (f32, f32) {
+        self.block_strut_at(unit)
+            .map_or(self.root_font_extents, |s| s.font)
+    }
+
+    fn block_strut_at(&self, unit: usize) -> Option<&BlockStrut> {
+        if self.block_struts.is_empty() {
+            return None;
+        }
+        // Text offsets, unlike unit indices, survive the slicing of shaped
+        // clusters into several units after the paragraph is built.
+        let offset = self
+            .units
+            .get(unit)
+            .map_or(self.text.len() as u32, |u| u.text.start);
+        let i = self.block_struts.partition_point(|s| s.token < offset);
+        i.checked_sub(1).map(|i| &self.block_struts[i])
+    }
+
     /// The limits, as a copy of its own once it is changed.
     #[cfg(test)]
     pub(crate) fn limits_mut(&mut self) -> &mut Limits {

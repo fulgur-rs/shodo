@@ -588,7 +588,7 @@ fn measure_profile<const KEEP_SHIFTS: bool>(
         .then(|| super::quirk::Struts::line(data, units.clone()));
     let root_strut = quirk.as_ref().is_none_or(|q| q.root);
     let (mut above, mut below) = if root_strut {
-        data.root_line_extents
+        data.root_line_extents_at(units.start)
     } else {
         // Nothing has sized the line yet; real contributions replace these.
         (f32::NEG_INFINITY, f32::NEG_INFINITY)

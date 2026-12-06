@@ -83,12 +83,12 @@ pub(super) struct QuirkIndex {
     credit_boxes: Vec<CreditBox>,
     /// Prefix count of units covered by a ruby container.
     ruby: Vec<u32>,
-    root: RecordProfile,
 }
 
-/// The root inline box's strut, as `select` and `metrics::measure` size it.
-pub(super) fn root_strut(data: &ParagraphData) -> RecordProfile {
-    let (above, below) = data.root_line_extents;
+/// The root inline box's strut on a line that starts at `unit`, as `select`
+/// and `metrics::measure` size it.
+pub(super) fn root_strut(data: &ParagraphData, unit: usize) -> RecordProfile {
+    let (above, below) = data.root_line_extents_at(unit);
     RecordProfile {
         top: -above,
         bottom: below,
@@ -109,7 +109,6 @@ impl QuirkIndex {
         use super::super::quirk::{end_edge, start_edge, trims};
         use super::super::whitespace::{hangable, preserved, transparent};
         let n = data.units.len();
-        let root = root_strut(data);
         let size = n.max(1).next_power_of_two();
         let mut tree = vec![Leaf::default(); size * 2];
         let mut opens = vec![0u32; data.boxes.len()];
@@ -152,8 +151,11 @@ impl QuirkIndex {
             };
             tree[size + i] = match u.kind {
                 UnitKind::Cluster { .. } | UnitKind::Tab => {
-                    let strut =
-                        Side::from(u.parent_box.map_or(root, |b| boxes[b as usize]), credit);
+                    let strut = Side::from(
+                        u.parent_box
+                            .map_or_else(|| root_strut(data, i), |b| boxes[b as usize]),
+                        credit,
+                    );
                     let all = trimmed[i].map_or(strut, |p| strut.join(Side::from(p, credit)));
                     Leaf {
                         all,
@@ -269,7 +271,6 @@ impl QuirkIndex {
             opens,
             credit_boxes,
             ruby,
-            root,
         }
     }
 
@@ -280,10 +281,6 @@ impl QuirkIndex {
 
     pub(super) fn leaf(&self, i: usize) -> &Leaf {
         &self.tree[self.tree.len() / 2 + i]
-    }
-
-    pub(super) fn root(&self) -> RecordProfile {
-        self.root
     }
 
     /// Whether a ruby container covers a unit of `range`.
@@ -468,7 +465,7 @@ mod tests {
             .unwrap();
         let data = &p.data;
         let n = data.units.len();
-        let profile = super::root_strut(data);
+        let profile = super::root_strut(data, 0);
         let index = QuirkIndex::new(data, &vec![profile; data.boxes.len()], &vec![None; n]);
         let mut obstructed = 0;
         for e in 0..=n {
