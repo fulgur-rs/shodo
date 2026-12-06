@@ -380,19 +380,45 @@ impl ProfileResolver {
                     .metrics
                     .unwrap_or_else(|| data.fonts.metrics(shaped.font, shaped.font_size));
                 let style = data.items[*item as usize].style;
-                let (a, d) =
-                    if shaped.orientation == crate::shape::orientation::RunOrientation::Combined {
-                        self.combination_extents(data, style, s.font_size)
+                // Mixed selects a central baseline even for its horizontally
+                // shaped, clockwise glyphs. Convert the actual fallback
+                // instance's alphabetic origin once.
+                let sideways_center = shaped.orientation
+                    == crate::shape::orientation::RunOrientation::SidewaysClockwise
+                    && data.style.writing_mode.is_upright(s.text_orientation);
+                let center = |m: crate::font::FontMetrics| (m.ascent - m.descent) / 2.0;
+                let (a, d) = if shaped.orientation
+                    == crate::shape::orientation::RunOrientation::Combined
+                {
+                    self.combination_extents(data, style, s.font_size)
+                } else {
+                    let upright =
+                        shaped.orientation == crate::shape::orientation::RunOrientation::Upright;
+                    // A used line-height other than `normal` sizes the
+                    // text's layout bounds from the style's primary font
+                    // alone (CSS 2.1 10.8.1, CSS Inline 3 5.1). Only
+                    // `normal` lets a fallback face's ascent and descent
+                    // grow the line, as in Blink's `ComputeTextMetrics`.
+                    // Bounds around a central baseline stay centered on
+                    // it although the run's glyphs keep their own origin.
+                    let leaded = if matches!(s.line_height, LineHeight::Normal) {
+                        extents(s, metrics, shaped.instance.vertical_metrics, upright)
                     } else {
-                        let upright = shaped.orientation
-                            == crate::shape::orientation::RunOrientation::Upright;
-                        let leaded = extents(s, metrics, shaped.instance.vertical_metrics, upright);
-                        if self.exclude_emphasis {
-                            leaded
+                        let primary = data.style_metrics[style as usize];
+                        let (a, d) = extents(s, primary.metrics, primary.vertical_metrics, upright);
+                        let offset = if sideways_center {
+                            center(metrics) - center(primary.metrics)
                         } else {
-                            emphasized(data, style, shaped.font, upright, leaded)
-                        }
+                            0.0
+                        };
+                        (a + offset, d - offset)
                     };
+                    if self.exclude_emphasis {
+                        leaded
+                    } else {
+                        emphasized(data, style, shaped.font, upright, leaded)
+                    }
+                };
                 let (base, group) = self
                     .parents
                     .get(item)
@@ -401,15 +427,9 @@ impl ProfileResolver {
                     .map_or((0.0, None), |b| box_shift(data, b, &mut self.boxes));
                 let center_shift =
                     if shaped.orientation == crate::shape::orientation::RunOrientation::Combined {
-                        data.combine_center_shift(data.items[*item as usize].style)
-                    } else if shaped.orientation
-                        == crate::shape::orientation::RunOrientation::SidewaysClockwise
-                        && data.style.writing_mode.is_upright(s.text_orientation)
-                    {
-                        // Mixed selects a central baseline even for its
-                        // horizontally shaped, clockwise glyphs. Convert the
-                        // actual fallback instance's alphabetic origin once.
-                        (metrics.ascent - metrics.descent) / 2.0
+                        data.combine_center_shift(style)
+                    } else if sideways_center {
+                        center(metrics)
                     } else {
                         0.0
                     };
