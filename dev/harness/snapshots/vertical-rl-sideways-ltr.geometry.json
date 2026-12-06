@@ -277,7 +277,7 @@
       "orientation": "SidewaysClockwise",
       "owner": 1,
       "physical_origin": [
-        420.90625,
+        423.28125,
         10.0
       ],
       "size": 20.0,
@@ -303,7 +303,7 @@
       "orientation": "SidewaysClockwise",
       "owner": 1,
       "physical_origin": [
-        420.90625,
+        423.28125,
         22.15625
       ],
       "size": 20.0,
@@ -331,7 +331,7 @@
     {
       "baseline": 22.71875,
       "block_offset": 28.0,
-      "block_size": 30.375,
+      "block_size": 28.0,
       "end": 20,
       "inline_size": 70.125,
       "page": 0,
@@ -339,7 +339,7 @@
     },
     {
       "baseline": 22.71875,
-      "block_offset": 58.375,
+      "block_offset": 56.0,
       "block_size": 28.0,
       "end": 22,
       "inline_size": 23.203125,

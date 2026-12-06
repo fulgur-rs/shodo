@@ -447,3 +447,103 @@ fn cloned_edges_are_reserved_and_painted_on_continuations() {
     }
     assert_eq!(count, 3);
 }
+
+#[test]
+fn fallback_face_grows_the_line_only_for_normal_line_height() {
+    use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
+    use shodo::geometry::BaselineKind;
+    use shodo::geometry::WritingMode;
+    use shodo::limits::Limits;
+    use shodo::style::{FontFamily, LineHeight, TextOrientation};
+    let fonts = FontCollection::with_options(
+        &Limits::default(),
+        FontOptions {
+            system_fonts: false,
+            ..Default::default()
+        },
+    );
+    for (bytes, family) in [
+        (
+            &include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf")[..],
+            "Latin",
+        ),
+        (
+            &include_bytes!("../../../dev/fixtures/assets/fonts/cjk.otf")[..],
+            "CJK",
+        ),
+    ] {
+        fonts
+            .register_face(
+                bytes.to_vec(),
+                0,
+                FontFaceDescriptor {
+                    family: family.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let laid_out = |line_height: LineHeight,
+                    text: &str,
+                    mode: WritingMode,
+                    orientation: TextOrientation,
+                    primary: &str,
+                    fallback: &str| {
+        let mut root = style();
+        root.writing_mode = mode;
+        root.root.text_orientation = orientation;
+        root.root.font_size = 40.0;
+        root.root.line_height = line_height;
+        root.root.font_families = vec![
+            FontFamily::Named(primary.into()),
+            FontFamily::Named(fallback.into()),
+        ];
+        let mut b = shodo::ParagraphBuilder::new(&root, &Limits::default());
+        b.push_text(TextSource::Generated { node: NodeId(1) }, text);
+        let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
+        let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+        (l.block_size(), l.baseline(BaselineKind::Alphabetic))
+    };
+    let line = |line_height: LineHeight, text: &str| {
+        laid_out(
+            line_height,
+            text,
+            WritingMode::HorizontalTb,
+            TextOrientation::Mixed,
+            "Latin",
+            "CJK",
+        )
+    };
+    // Like Blink: a used line-height other than `normal` sizes every text
+    // run from the primary face, so a fallback run neither grows the line
+    // nor moves its baseline (CSS 2.1 10.8.1, WPT line-height-201).
+    for fixed in [LineHeight::Px(100.0), LineHeight::Number(2.5)] {
+        let primary = line(fixed, "a");
+        assert!((primary.0 - 100.0).abs() < 0.02, "{primary:?}");
+        assert_eq!(line(fixed, "a日"), primary);
+        assert_eq!(line(fixed, "日"), primary);
+    }
+    // With `normal`, the fallback face's ascent and descent still count.
+    let primary = line(LineHeight::Normal, "a");
+    let mixed = line(LineHeight::Normal, "a日");
+    assert!(mixed.0 > primary.0, "{mixed:?} vs {primary:?}");
+    assert_eq!(line(LineHeight::Normal, "日").0, mixed.0);
+    // Vertical text: a sideways fallback run, whose glyphs center on the
+    // central baseline with their own face's metrics, still leaves the line
+    // at the fixed height, as does an alphabetic sideways line.
+    for orientation in [TextOrientation::Mixed, TextOrientation::Sideways] {
+        let vertical = |text: &str| {
+            laid_out(
+                LineHeight::Px(100.0),
+                text,
+                WritingMode::VerticalRl,
+                orientation,
+                "CJK",
+                "Latin",
+            )
+        };
+        let primary = vertical("日");
+        assert!((primary.0 - 100.0).abs() < 0.02, "{primary:?}");
+        assert_eq!(vertical("日a"), primary, "{orientation:?}");
+    }
+}
