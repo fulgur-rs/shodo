@@ -523,13 +523,16 @@ impl FontCollection {
     /// range; platform faces cover everything. Without such a face, the face
     /// that U+0020 itself falls back to stands in for the UA default font.
     pub(crate) fn match_primary(&self, query: &FontQuery) -> Option<FontMatch> {
-        let first = self.cached_match(query, "");
-        // Usual case: the first face in the list already covers U+0020.
-        let space = self.cached_match(query, " ");
-        if first.as_ref().map(|found| found.id) == space.as_ref().map(|found| found.id) {
-            return first;
-        }
         let query = query.clone().normalized();
+        let matched = |cluster| {
+            self.cached_match_normalized(&query, query.script, &mut FontCluster::new(cluster))
+        };
+        let first = matched("");
+        // Usual case: the first face in the list already covers U+0020.
+        let space = matched(" ");
+        if first.as_ref().map(|found| found.id) == space.as_ref().map(|found| found.id) {
+            return first.map(std::sync::Arc::unwrap_or_clone);
+        }
         query
             .families
             .iter()
@@ -540,8 +543,7 @@ impl FontCollection {
                     .into_iter()
                     .find_map(|name| self.primary_named_match(&name, &query)),
             })
-            .or(space)
-            .or(first)
+            .or_else(|| space.or(first).map(std::sync::Arc::unwrap_or_clone))
     }
 
     /// [`Self::named_match`] for the first available font, in the same
