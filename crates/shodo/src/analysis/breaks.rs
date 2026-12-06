@@ -49,6 +49,60 @@ pub struct LineBreakContext<'a> {
     pub offset: usize,
     /// The standard opportunity at this boundary.
     pub standard: SoftBreakOpportunity,
+    /// The U+FFFC characters in `text` that stand for out-of-flow boxes
+    /// rather than atomic inlines.
+    out_of_flow: OutOfFlowStarts<'a>,
+}
+
+/// Where the out-of-flow boxes of a context start: the paragraph's items, or
+/// caller-supplied byte offsets.
+#[derive(Clone, Copy, Debug)]
+enum OutOfFlowStarts<'a> {
+    Items(&'a [Item]),
+    Offsets(&'a [usize]),
+}
+
+impl<'a> LineBreakContext<'a> {
+    /// A context for `offset` in `text` with no out-of-flow boxes, as an
+    /// override sees it in a paragraph without floats or positioned boxes.
+    pub fn new(text: &'a str, offset: usize, standard: SoftBreakOpportunity) -> Self {
+        Self {
+            text,
+            offset,
+            standard,
+            out_of_flow: OutOfFlowStarts::Offsets(&[]),
+        }
+    }
+
+    /// The same context where the characters starting at the byte offsets
+    /// `starts` stand for out-of-flow boxes. `starts` must be in ascending
+    /// order.
+    pub fn with_out_of_flow(self, starts: &'a [usize]) -> Self {
+        debug_assert!(starts.is_sorted(), "out-of-flow starts must be sorted");
+        Self {
+            out_of_flow: OutOfFlowStarts::Offsets(starts),
+            ..self
+        }
+    }
+
+    /// Whether the character starting at byte `offset` of `text` stands for
+    /// an out-of-flow box (a float or an absolutely positioned box). Both
+    /// those boxes and atomic inlines appear as U+FFFC in `text`, but only
+    /// atomic inlines take part in line breaking; out-of-flow boxes are
+    /// transparent to it.
+    pub fn is_out_of_flow(&self, offset: usize) -> bool {
+        match self.out_of_flow {
+            OutOfFlowStarts::Offsets(starts) => starts.binary_search(&offset).is_ok(),
+            // Items are in text order, so their starts ascend.
+            OutOfFlowStarts::Items(items) => {
+                let first = items.partition_point(|item| (item.text.start as usize) < offset);
+                items[first..]
+                    .iter()
+                    .take_while(|item| item.text.start as usize == offset)
+                    .any(|item| matches!(item.kind, ItemKind::OutOfFlow { .. }))
+            }
+        }
+    }
 }
 
 /// Caller decision for an eligible soft boundary.
@@ -145,9 +199,8 @@ impl BreakAnalysis {
                 BreakClass::Mandatory => unreachable!(),
             };
             match callback(LineBreakContext {
-                text: &input.text,
-                offset: offset as usize,
-                standard,
+                out_of_flow: OutOfFlowStarts::Items(&input.items),
+                ..LineBreakContext::new(&input.text, offset as usize, standard)
             }) {
                 LineBreakOverride::UseStandard => {}
                 LineBreakOverride::Allow => {
