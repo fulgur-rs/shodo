@@ -56,7 +56,11 @@ pub(crate) enum ItemKind {
     OutOfFlow {
         kind: OutOfFlowKind,
     },
-    BlockInInline,
+    BlockInInline {
+        /// The style whose strut replaces the root inline box's strut on the
+        /// lines after this box, or `None` for the root's own.
+        strut: Option<u32>,
+    },
     ForcedBreak,
     Tab,
     BidiControl,

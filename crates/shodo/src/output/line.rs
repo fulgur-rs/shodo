@@ -101,7 +101,7 @@ impl Line {
     }
     pub fn metrics(&self) -> LineMetrics {
         let baseline = self.baseline.to_f32();
-        let (a, d) = self.data.root_font_extents;
+        let (a, d) = self.data.root_font_extents_at(self.units.start as usize);
         let over_sign = self.data.style.writing_mode.line_over_sign();
         LineMetrics {
             ascent: baseline,
@@ -364,7 +364,7 @@ impl Line {
         let hanging_start = scan.punctuation_edges.hang_start;
         let mut ruby_caret_gaps = scan.ruby_caret_gaps;
         ruby_caret_gaps.sort_by_key(|gap| gap.text.start);
-        let (root_ascent, root_descent) = data.root_font_extents;
+        let (root_ascent, root_descent) = data.root_font_extents_at(token.unit as usize);
         Line {
             #[cfg(test)]
             _clone_probe: super::clone_probe::CloneProbe,

@@ -780,6 +780,13 @@ fn build_data(
         base_level,
         &breaks,
     );
+    let block_struts = block_struts(
+        &processed.items,
+        &styles,
+        &style_metrics,
+        (root_line_extents, root_font_extents),
+        &style,
+    );
     let clone_widths =
         crate::line::decoration::prepare_widths(&mut boxes, &units, &styles, |item| {
             ledger.item(item, crate::limits::LimitKind::DecorationWork, 1)
@@ -859,6 +866,7 @@ fn build_data(
         style_metrics,
         root_font_extents,
         root_line_extents,
+        block_struts,
         autospace_spaces: Vec::new(),
         unit_spacing: Vec::new(),
         spacing_summaries: Default::default(),
@@ -1048,6 +1056,48 @@ fn baseline_kind(writing_mode: WritingMode, parent: &InlineStyle) -> BaselineKin
     } else {
         BaselineKind::Alphabetic
     }
+}
+
+/// The struts that block-level boxes pushed with their own strut set for the
+/// lines after them. Only changes of strut are recorded, so a paragraph whose
+/// block-level boxes all keep the root strut records none.
+fn block_struts(
+    items: &[crate::analysis::Item],
+    styles: &[InlineStyle],
+    style_metrics: &[crate::line::font_metrics::StyleMetrics],
+    root: ((f32, f32), (f32, f32)),
+    style: &ParagraphStyle,
+) -> Vec<BlockStrut> {
+    let mut struts = Vec::new();
+    let mut current = None;
+    for item in items {
+        let crate::analysis::ItemKind::BlockInInline { strut } = item.kind else {
+            continue;
+        };
+        if strut == current {
+            continue;
+        }
+        current = strut;
+        let (line, font) = strut.map_or(root, |s| {
+            let s = s as usize;
+            let upright = style.writing_mode.is_upright(styles[s].text_orientation);
+            (
+                crate::line::metrics::extents(
+                    &styles[s],
+                    style_metrics[s].metrics,
+                    style_metrics[s].vertical_metrics,
+                    upright,
+                ),
+                style_metrics[s].ascent_descent(upright),
+            )
+        });
+        struts.push(BlockStrut {
+            token: item.text.start,
+            line,
+            font,
+        });
+    }
+    struts
 }
 
 #[cfg(test)]

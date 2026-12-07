@@ -654,7 +654,10 @@ pub(crate) fn analyze_breaks(
                     following_item += 1;
                 }
                 input.items.get(following_item).is_some_and(|item| {
-                    matches!(item.kind, ItemKind::ForcedBreak | ItemKind::BlockInInline)
+                    matches!(
+                        item.kind,
+                        ItemKind::ForcedBreak | ItemKind::BlockInInline { .. }
+                    )
                 }) || input.text[pos as usize..].chars().next().is_some_and(|c| {
                     matches!(
                         lb.get(c),

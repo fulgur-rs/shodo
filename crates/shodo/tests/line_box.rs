@@ -680,3 +680,159 @@ fn first_available_font_is_the_first_face_with_a_space() {
     // stands in for the default font.
     assert_eq!(line(&shared, &["A-no-space"], "bb"), latin_line);
 }
+
+#[test]
+fn lines_after_a_block_with_its_own_strut_use_that_strut() {
+    // A block-level box whose lines this paragraph lays out (a `display:
+    // block` pseudo-element) has its own strut. A smaller one must not be
+    // joined by the paragraph's, which would make its lines taller.
+    // The quirk keeps the root strut only where a line credits it;
+    // `force_root_strut` credits it on every line, as standards mode does.
+    for quirk in [false, true] {
+        let mut root = style();
+        root.root.line_height = shodo::style::LineHeight::Px(10.0);
+        root.line_height_quirk = quirk;
+        root.force_root_strut = quirk;
+        let mut big = root.root.clone();
+        big.font_size = 20.0;
+        let lines = |with_strut: bool| {
+            let p = build(&root, |b| {
+                b.push_text(TextSource::Generated { node: NodeId(1) }, "a");
+                if with_strut {
+                    b.push_block_in_inline_with_strut(NodeId(2), &big);
+                } else {
+                    b.push_block_in_inline(NodeId(2));
+                }
+                b.open_inline(NodeId(3), &big, InlineEdges::default())
+                    .push_text(TextSource::Generated { node: NodeId(4) }, "xx")
+                    .close_inline()
+                    .push_block_in_inline(NodeId(5))
+                    .push_text(TextSource::Generated { node: NodeId(6) }, "b");
+            });
+            let mut cx = shodo::LayoutContext::new();
+            let c = shodo::LineConstraint::new(1000.0);
+            let mut token = p.start_token();
+            let mut out = Vec::new();
+            loop {
+                match p.next_line(
+                    &mut cx,
+                    token,
+                    &LineOptions::default(),
+                    &c,
+                    &AtomicSizes::EMPTY,
+                ) {
+                    shodo::LineResult::Line(l) => {
+                        out.push((
+                            l.block_size(),
+                            l.baseline(BaselineKind::Alphabetic),
+                            l.metrics().text_over,
+                        ));
+                        token = l.break_token();
+                    }
+                    shodo::LineResult::BlockInInline { token_after, .. } => token = token_after,
+                    shodo::LineResult::Done => break,
+                    other => panic!("{other:?}"),
+                }
+            }
+            out
+        };
+        // The same text as a paragraph of its own, whose root has that strut.
+        let mut own = root.clone();
+        own.root = big.clone();
+        let alone = build(&own, |b| {
+            b.push_text(TextSource::Generated { node: NodeId(4) }, "xx");
+        });
+        let alone = first_line(&alone, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+        let alone = (
+            alone.block_size(),
+            alone.baseline(BaselineKind::Alphabetic),
+            alone.metrics().text_over,
+        );
+
+        let plain = lines(false);
+        let strut = lines(true);
+        assert_eq!(plain.len(), 3);
+        assert_eq!(strut.len(), 3);
+        assert!(plain[1].0 > alone.0, "{plain:?} {alone:?}");
+        assert_eq!(strut[1], alone);
+        // The lines before the box and after the next one keep the root strut.
+        assert_eq!(strut[0], plain[0]);
+        assert_eq!(strut[2], plain[2]);
+        assert_eq!(strut[0].0, 10.0);
+    }
+}
+
+#[test]
+fn a_ruby_base_keeps_the_strut_of_its_own_block_in_inline() {
+    use shodo::limits::Limits;
+    use shodo::{
+        ParagraphBuilder, Ruby, RubyAnnotation, RubyBase, RubyContent, RubyLevel, RubySpan,
+    };
+    // The base's own style table is merged into the paragraph's, so its
+    // strut style must be renumbered with it.
+    let root = style();
+    let mut big = root.root.clone();
+    big.font_size = 20.0;
+    let mut other = root.root.clone();
+    other.font_size = 30.0;
+    let limits = Limits::default();
+    let mut inner = ParagraphBuilder::new(
+        &shodo::style::ParagraphStyle {
+            root: other.clone(),
+            ..Default::default()
+        },
+        &limits,
+    );
+    inner
+        .push_text(TextSource::Generated { node: NodeId(11) }, "a")
+        .push_block_in_inline_with_strut(NodeId(12), &big)
+        .push_text(TextSource::Generated { node: NodeId(13) }, "b");
+    let ruby = Ruby::new(
+        vec![RubyBase {
+            node: NodeId(10),
+            content: RubyContent::from_builder(inner),
+            align: Default::default(),
+        }],
+        vec![RubyLevel {
+            annotations: vec![RubyAnnotation {
+                node: NodeId(14),
+                content: RubyContent::text(
+                    TextSource::Generated { node: NodeId(15) },
+                    "r",
+                    &root.root,
+                    &limits,
+                ),
+                span: RubySpan::Auto,
+                visibility: Default::default(),
+            }],
+            style: Default::default(),
+        }],
+    )
+    .unwrap();
+    let p = build(&root, |b| {
+        b.push_ruby(NodeId(9), &root.root, ruby);
+    });
+    let mut cx = shodo::LayoutContext::new();
+    let c = shodo::LineConstraint::new(1000.0);
+    let mut token = p.start_token();
+    let mut lines = 0;
+    loop {
+        match p.next_line(
+            &mut cx,
+            token,
+            &LineOptions::default(),
+            &c,
+            &AtomicSizes::EMPTY,
+        ) {
+            shodo::LineResult::Line(l) => {
+                lines += 1;
+                assert!(l.block_size().is_finite());
+                token = l.break_token();
+            }
+            shodo::LineResult::BlockInInline { token_after, .. } => token = token_after,
+            shodo::LineResult::Done => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(lines >= 1);
+}

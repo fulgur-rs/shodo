@@ -51,6 +51,7 @@ pub(crate) enum RawItem {
     BlockInInline {
         node: NodeId,
         style: u32,
+        strut: Option<u32>,
     },
     ForcedBreak {
         node: NodeId,
@@ -471,10 +472,40 @@ impl ParagraphBuilder {
     }
 
     /// A block-level box inside inline content (CSS 2.1 §9.2.1.1).
+    /// The lines after it, up to the next block-level box, have the root
+    /// inline box's strut.
     pub fn push_block_in_inline(&mut self, node: NodeId) -> &mut Self {
         if self.reserve_item() {
             let style = self.current_style();
-            self.items.push(RawItem::BlockInInline { node, style });
+            self.items.push(RawItem::BlockInInline {
+                node,
+                style,
+                strut: None,
+            });
+        }
+        self
+    }
+
+    /// A block-level box inside inline content, like
+    /// [`Self::push_block_in_inline`], after which the lines up to the next
+    /// block-level box take their strut from `strut` instead of the root
+    /// inline box. A caller that lays out the lines of a block container as
+    /// lines of this paragraph uses it for that container's own strut
+    /// (CSS 2.1 §10.8.1), which can be smaller than the paragraph's.
+    pub fn push_block_in_inline_with_strut(
+        &mut self,
+        node: NodeId,
+        strut: &InlineStyle,
+    ) -> &mut Self {
+        if self.reserve_item()
+            && let Some(strut) = self.intern(strut)
+        {
+            let style = self.current_style();
+            self.items.push(RawItem::BlockInInline {
+                node,
+                style,
+                strut: Some(strut),
+            });
         }
         self
     }

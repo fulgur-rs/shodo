@@ -92,6 +92,8 @@ fn summarize(input: SummaryInput<'_>) -> Option<TrialSummary> {
     if data.style.writing_mode != crate::geometry::WritingMode::HorizontalTb
         || data.first_line.is_some()
         || data.style.line_height_quirk
+        // A block-level box's own strut sizes the lines after it.
+        || !data.block_struts.is_empty()
         || !data.ruby.containers.is_empty()
         || !data.floats.is_empty()
         || !data.boxes.is_empty()
