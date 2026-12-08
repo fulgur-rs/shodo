@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.45](https://github.com/fulgur-rs/shodo/compare/v0.0.44...v0.0.45) - 2026-12-07
+
+### Added
+
+- let a block in inline content set the strut of the lines after it
+- tell out-of-flow boxes from atomic inlines in line-break overrides
+
+### Fixed
+
+- keep equally ranked faces when the primary face excludes U+0020
+- skip faces whose unicode-range excludes U+0020 for the primary font
+- size text with a fixed line-height from the primary font
+
+### Other
+
+- Merge pull request #406 from fulgur-rs/claude/project-thread-02q6py-1754
+- cover generic families for the primary font
+- normalize the primary font query once
+- cover upright fallback runs with a fixed line-height
+
 ## [0.0.44](https://github.com/fulgur-rs/shodo/compare/v0.0.43...v0.0.44) - 2026-11-15
 
 ### Other
