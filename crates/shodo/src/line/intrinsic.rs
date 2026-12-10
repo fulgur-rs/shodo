@@ -469,11 +469,16 @@ impl Paragraph {
         let mut total_spacing = super::spacing_summary::Cursor::default();
         let mut kept_word_spacing = LayoutUnit::ZERO;
         let mut kept_total_spacing = LayoutUnit::ZERO;
-        // A soft break whose closing units are still to come: the text cut
-        // and its hyphen measure. The line scanner pulls inline box ends
-        // that follow a soft break onto the line that ends there, so the
-        // word keeps their end edges and the next word starts after them.
-        let mut deferred: Option<(usize, Option<LayoutUnit>)> = None;
+        // A soft break whose closing units are still to come: the text cut,
+        // and for a hyphen its measure and the spacing before the closing
+        // units. The line scanner pulls inline box ends that follow a soft
+        // break onto the line that ends there, so the word keeps their end
+        // edges and the next word starts after them. The first cut of a run
+        // of pulled units is the one measured, as the scanner measures it.
+        let mut deferred: Option<(
+            usize,
+            Option<(LayoutUnit, super::spacing_summary::Cursor<'_>)>,
+        )> = None;
         while let Some(u) = data.units.get(i) {
             #[cfg(test)]
             INTRINSIC_UNIT_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -695,19 +700,15 @@ impl Paragraph {
             let breaks_here = u.break_after == BreakClass::Allowed
                 || hyphen.is_some()
                 || u.break_after == BreakClass::Emergency && u.emergency_min_content;
-            let cut = if breaks_here {
-                Some((i + 1, hyphen))
-            } else {
-                deferred.take()
-            };
-            if let Some((cut, hyphen)) = cut
-                && data.units.get(i + 1).is_some()
-                && super::pulls_after_break(data, i + 1)
-            {
-                deferred = Some((cut, hyphen));
+            let cut = deferred.take().or_else(|| {
+                breaks_here.then(|| (i + 1, hyphen.map(|delta| (delta, word_spacing.clone()))))
+            });
+            let pulls = data.units.get(i + 1).is_some() && super::pulls_after_break(data, i + 1);
+            if pulls {
+                deferred = cut;
             } else if let Some((cut, hyphen)) = cut {
-                let (delta, viable) = if let Some(delta) = hyphen {
-                    (delta, true)
+                let (delta, viable) = if let Some((delta, _)) = &hyphen {
+                    (*delta, true)
                 } else {
                     super::windows::candidate(data, word_unit, cut, cx, &mut sat)
                 };
@@ -715,8 +716,8 @@ impl Paragraph {
                     i += 1;
                     continue;
                 }
-                let tracking = if hyphen.is_some() {
-                    super::spacing::hyphen_summary(data, &word_spacing, cut - 1, cut, &mut sat)
+                let tracking = if let Some((_, spacing)) = &hyphen {
+                    super::spacing::hyphen_summary(data, spacing, cut - 1, i + 1, &mut sat)
                         .width(&mut sat)
                 } else {
                     kept_word_spacing

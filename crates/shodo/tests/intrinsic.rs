@@ -248,3 +248,63 @@ fn a_box_that_ends_after_a_soft_break_keeps_its_end_on_the_line_before() {
         assert_eq!(measure("aa"), (86.0, 162.0), "{decoration:?}");
     }
 }
+
+/// The widest line that the line breaker makes at the min-content width,
+/// with every soft break taken.
+fn widest_line_at_min_content(p: &shodo::Paragraph) -> (f32, f32) {
+    let min = p
+        .intrinsic_sizes(
+            &mut LayoutContext::new(),
+            &LineOptions::default(),
+            &AtomicIntrinsics::EMPTY,
+        )
+        .min_content;
+    let mut token = p.start_token();
+    let mut widest = 0.0f32;
+    loop {
+        let shodo::LineResult::Line(line) = p.next_line(
+            &mut LayoutContext::new(),
+            token,
+            &LineOptions::default(),
+            &shodo::LineConstraint::new(min),
+            &shodo::AtomicSizes::new(),
+        ) else {
+            panic!("expected line")
+        };
+        widest = widest.max(line.inline_size());
+        if line.is_last() {
+            return (min, widest);
+        }
+        token = line.break_token();
+    }
+}
+
+/// Nested cloned boxes that end after a soft break or a soft hyphen measure
+/// as the lines the breaker makes from them.
+#[test]
+fn min_content_matches_lines_whose_breaks_pull_nested_box_ends() {
+    let edges = |start: f32, end: f32| InlineEdges {
+        padding: shodo::node::Sides {
+            inline_start: start,
+            inline_end: end,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let root = style();
+    let mut span = root.root.clone();
+    span.box_decoration_break = shodo::style::BoxDecorationBreak::Clone;
+    for (first, expected) in [("aaa ", 60.0), ("aaa\u{ad}", 66.0)] {
+        let p = build(&root, |b| {
+            b.open_inline(NodeId(2), &span, edges(3.0, 5.0))
+                .open_inline(NodeId(3), &span, edges(7.0, 11.0))
+                .push_text(TextSource::Generated { node: NodeId(4) }, first)
+                .close_inline()
+                .close_inline()
+                .push_text(TextSource::Generated { node: NodeId(5) }, "bbbbbb");
+        });
+        let (min, widest) = widest_line_at_min_content(&p);
+        assert_eq!(min, expected, "{first:?}");
+        assert_eq!(widest, min, "{first:?}");
+    }
+}
