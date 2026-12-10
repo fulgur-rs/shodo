@@ -206,3 +206,45 @@ fn missing_and_nonfinite_inputs_are_finite_and_warn() {
     assert!(s.min_content.is_finite() && s.max_content.is_finite());
     assert!(!cx.take_warnings().is_empty());
 }
+
+/// `<span>aaa </span><span>aaa</span>` and `<span>aaa </span>aa<span>aaa</span>`:
+/// the soft break after the space takes the first span's end with it, as the
+/// line breaker does, so no line carries an empty fragment of that span.
+#[test]
+fn a_box_that_ends_after_a_soft_break_keeps_its_end_on_the_line_before() {
+    let edges = InlineEdges {
+        padding: shodo::node::Sides {
+            inline_start: 14.0,
+            inline_end: 22.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for decoration in [
+        shodo::style::BoxDecorationBreak::Clone,
+        shodo::style::BoxDecorationBreak::Slice,
+    ] {
+        let root = style();
+        let mut span = root.root.clone();
+        span.box_decoration_break = decoration;
+        let measure = |between: &str| {
+            let p = build(&root, |b| {
+                b.open_inline(NodeId(2), &span, edges)
+                    .push_text(TextSource::Generated { node: NodeId(3) }, "aaa ")
+                    .close_inline()
+                    .push_text(TextSource::Generated { node: NodeId(4) }, between)
+                    .open_inline(NodeId(5), &span, edges)
+                    .push_text(TextSource::Generated { node: NodeId(6) }, "aaa")
+                    .close_inline();
+            });
+            let sizes = p.intrinsic_sizes(
+                &mut LayoutContext::new(),
+                &LineOptions::default(),
+                &AtomicIntrinsics::EMPTY,
+            );
+            (sizes.min_content, sizes.max_content)
+        };
+        assert_eq!(measure(""), (66.0, 142.0), "{decoration:?}");
+        assert_eq!(measure("aa"), (86.0, 162.0), "{decoration:?}");
+    }
+}

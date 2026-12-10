@@ -469,6 +469,11 @@ impl Paragraph {
         let mut total_spacing = super::spacing_summary::Cursor::default();
         let mut kept_word_spacing = LayoutUnit::ZERO;
         let mut kept_total_spacing = LayoutUnit::ZERO;
+        // A soft break whose closing units are still to come: the text cut
+        // and its hyphen measure. The line scanner pulls inline box ends
+        // that follow a soft break onto the line that ends there, so the
+        // word keeps their end edges and the next word starts after them.
+        let mut deferred: Option<(usize, Option<LayoutUnit>)> = None;
         while let Some(u) = data.units.get(i) {
             #[cfg(test)]
             INTRINSIC_UNIT_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -687,21 +692,31 @@ impl Paragraph {
             } else {
                 None
             };
-            if u.break_after == BreakClass::Allowed
+            let breaks_here = u.break_after == BreakClass::Allowed
                 || hyphen.is_some()
-                || u.break_after == BreakClass::Emergency && u.emergency_min_content
+                || u.break_after == BreakClass::Emergency && u.emergency_min_content;
+            let cut = if breaks_here {
+                Some((i + 1, hyphen))
+            } else {
+                deferred.take()
+            };
+            if let Some((cut, hyphen)) = cut
+                && data.units.get(i + 1).is_some()
+                && super::pulls_after_break(data, i + 1)
             {
+                deferred = Some((cut, hyphen));
+            } else if let Some((cut, hyphen)) = cut {
                 let (delta, viable) = if let Some(delta) = hyphen {
                     (delta, true)
                 } else {
-                    super::windows::candidate(data, word_unit, i + 1, cx, &mut sat)
+                    super::windows::candidate(data, word_unit, cut, cx, &mut sat)
                 };
                 if !viable {
                     i += 1;
                     continue;
                 }
                 let tracking = if hyphen.is_some() {
-                    super::spacing::hyphen_summary(data, &word_spacing, i, i + 1, &mut sat)
+                    super::spacing::hyphen_summary(data, &word_spacing, cut - 1, cut, &mut sat)
                         .width(&mut sat)
                 } else {
                     kept_word_spacing
@@ -711,7 +726,7 @@ impl Paragraph {
                     crate::ruby::measure::candidate_adjustment(
                         data,
                         word_unit,
-                        i + 1,
+                        cut,
                         &ruby_min_atomics,
                         cx,
                         &mut sat,
@@ -726,7 +741,7 @@ impl Paragraph {
                     data,
                     word_spacing.summary(Some(data)),
                     word_flags,
-                    super::punctuation::last_edge(data, i + 1),
+                    super::punctuation::last_edge(data, cut),
                     &options,
                     natural_min,
                     true,
