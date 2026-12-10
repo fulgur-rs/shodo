@@ -206,3 +206,105 @@ fn missing_and_nonfinite_inputs_are_finite_and_warn() {
     assert!(s.min_content.is_finite() && s.max_content.is_finite());
     assert!(!cx.take_warnings().is_empty());
 }
+
+/// `<span>aaa </span><span>aaa</span>` and `<span>aaa </span>aa<span>aaa</span>`:
+/// the soft break after the space takes the first span's end with it, as the
+/// line breaker does, so no line carries an empty fragment of that span.
+#[test]
+fn a_box_that_ends_after_a_soft_break_keeps_its_end_on_the_line_before() {
+    let edges = InlineEdges {
+        padding: shodo::node::Sides {
+            inline_start: 14.0,
+            inline_end: 22.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for decoration in [
+        shodo::style::BoxDecorationBreak::Clone,
+        shodo::style::BoxDecorationBreak::Slice,
+    ] {
+        let root = style();
+        let mut span = root.root.clone();
+        span.box_decoration_break = decoration;
+        let measure = |between: &str| {
+            let p = build(&root, |b| {
+                b.open_inline(NodeId(2), &span, edges)
+                    .push_text(TextSource::Generated { node: NodeId(3) }, "aaa ")
+                    .close_inline()
+                    .push_text(TextSource::Generated { node: NodeId(4) }, between)
+                    .open_inline(NodeId(5), &span, edges)
+                    .push_text(TextSource::Generated { node: NodeId(6) }, "aaa")
+                    .close_inline();
+            });
+            let sizes = p.intrinsic_sizes(
+                &mut LayoutContext::new(),
+                &LineOptions::default(),
+                &AtomicIntrinsics::EMPTY,
+            );
+            (sizes.min_content, sizes.max_content)
+        };
+        assert_eq!(measure(""), (66.0, 142.0), "{decoration:?}");
+        assert_eq!(measure("aa"), (86.0, 162.0), "{decoration:?}");
+    }
+}
+
+/// The widest line that the line breaker makes at the min-content width,
+/// with every soft break taken.
+fn widest_line_at_min_content(p: &shodo::Paragraph) -> (f32, f32) {
+    let min = p
+        .intrinsic_sizes(
+            &mut LayoutContext::new(),
+            &LineOptions::default(),
+            &AtomicIntrinsics::EMPTY,
+        )
+        .min_content;
+    let mut token = p.start_token();
+    let mut widest = 0.0f32;
+    loop {
+        let shodo::LineResult::Line(line) = p.next_line(
+            &mut LayoutContext::new(),
+            token,
+            &LineOptions::default(),
+            &shodo::LineConstraint::new(min),
+            &shodo::AtomicSizes::new(),
+        ) else {
+            panic!("expected line")
+        };
+        widest = widest.max(line.inline_size());
+        if line.is_last() {
+            return (min, widest);
+        }
+        token = line.break_token();
+    }
+}
+
+/// Nested cloned boxes that end after a soft break or a soft hyphen measure
+/// as the lines the breaker makes from them.
+#[test]
+fn min_content_matches_lines_whose_breaks_pull_nested_box_ends() {
+    let edges = |start: f32, end: f32| InlineEdges {
+        padding: shodo::node::Sides {
+            inline_start: start,
+            inline_end: end,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let root = style();
+    let mut span = root.root.clone();
+    span.box_decoration_break = shodo::style::BoxDecorationBreak::Clone;
+    for (first, expected) in [("aaa ", 60.0), ("aaa\u{ad}", 66.0)] {
+        let p = build(&root, |b| {
+            b.open_inline(NodeId(2), &span, edges(3.0, 5.0))
+                .open_inline(NodeId(3), &span, edges(7.0, 11.0))
+                .push_text(TextSource::Generated { node: NodeId(4) }, first)
+                .close_inline()
+                .close_inline()
+                .push_text(TextSource::Generated { node: NodeId(5) }, "bbbbbb");
+        });
+        let (min, widest) = widest_line_at_min_content(&p);
+        assert_eq!(min, expected, "{first:?}");
+        assert_eq!(widest, min, "{first:?}");
+    }
+}
