@@ -22,7 +22,6 @@ workflows:
         - 'dtolnay/rust-toolchain@master'
         - 'release-plz/git-config@v0.1.2'
         - 'taiki-e/install-action@v2.87.28'
-    '.github/workflows/release-pr-approval-gate.yml': []
     '.github/workflows/verify-lockfile.yml':
         - 'actions/checkout@v4.4.0'
 dependencies:

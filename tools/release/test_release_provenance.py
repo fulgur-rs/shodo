@@ -82,10 +82,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
         stub.chmod(0o755)
         self.publisher = yaml.load((ROOT / '.github/workflows/release-plz.yml').read_text(),
                                    Loader=yaml.BaseLoader)
-        self.gate = yaml.load((ROOT / '.github/workflows/release-pr-approval-gate.yml').read_text(),
-                              Loader=yaml.BaseLoader)
         self.publish_script = self.publisher['jobs']['check-release-commit']['steps'][0]['run']
-        self.gate_script = self.gate['jobs']['gate']['steps'][0]['run']
 
     def execute(self, script, associated, open_pages=None, **overrides):
         reviews = [dict(id=1, user=dict(type='User', login='maintainer'),
@@ -114,26 +111,14 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertEqual(statuses, [])
         self.assertTrue(any(f'repos/{REPO}/commits/{MERGE_SHA}/pulls' in c for c in calls))
 
-    def approval(self, pages, gated, **overrides):
-        result, output, statuses, _ = self.execute(self.gate_script, [[]], pages, **overrides)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, '')
-        self.assertEqual(statuses[0]['state'], 'pending')
-        self.assertEqual(statuses[-1]['state'], 'success')
-        self.assertEqual(statuses[-1]['description'],
-                         'Approved by a maintainer on the current commit' if gated
-                         else 'Not a release PR - not gated')
-
-    def test_fork_release_branch_is_not_a_publication_or_release_approval_candidate(self):
+    def test_fork_release_branch_is_not_a_publication_candidate(self):
         rows = [[pull(repo='attacker/shodo')]]
         self.publication(rows, False)
-        self.approval(rows, False)
 
-    def test_canonical_release_keeps_approval_and_accepts_a_distinct_merge_sha(self):
+    def test_canonical_release_accepts_a_distinct_merge_sha(self):
         rows = [[pull()]]
         self.assertNotEqual(rows[0][0]['head']['sha'], MERGE_SHA)
         self.publication(rows, True)
-        self.approval(rows, True)
 
     def test_normal_canonical_and_fork_branches_remain_ordinary(self):
         for repo in [REPO, 'attacker/shodo']:
@@ -141,7 +126,6 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 with self.subTest(repo=repo, ref=ref):
                     rows = [[pull(repo=repo, ref=ref)]]
                     self.publication(rows, False)
-                    self.approval(rows, False)
 
     def test_base_repo_label_name_or_fork_flag_cannot_replace_head_provenance(self):
         for repo in ['attacker/shodo', 'fulgur-rs/shodo-copy', 'shodo', 'Fulgur-rs/shodo']:
@@ -151,7 +135,6 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 self.assertEqual(row['head']['repo']['name'], 'shodo')
                 self.assertFalse(row['head']['repo']['fork'])
                 self.publication([[row]], False)
-                self.approval([[row]], False)
 
     def test_unknown_head_repository_is_rejected_even_with_release_prefix(self):
         for mode in ['null_repo', 'missing_repo', 'null_name', 'missing_name']:
@@ -166,9 +149,8 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 else:
                     del row['head']['repo']['full_name']
                 self.publication([[row]], False)
-                self.approval([[row]], False)
 
-    def test_unknown_head_ref_remains_non_release_in_both_workflows(self):
+    def test_unknown_head_ref_remains_non_release(self):
         for mode in ['null', 'missing']:
             with self.subTest(mode=mode):
                 row = pull()
@@ -177,7 +159,6 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 else:
                     del row['head']['ref']
                 self.publication([[row]], False)
-                self.approval([[row]], False)
 
     def test_mixed_release_candidates_cannot_feed_a_fork_to_the_downstream_selector(self):
         canonical = pull()
@@ -185,20 +166,17 @@ class ReleaseProvenanceTests(unittest.TestCase):
         for rows in [[fork, canonical], [canonical, fork]]:
             with self.subTest(first=rows[0]['head']['repo']['full_name']):
                 self.publication([rows], False)
-                self.approval([rows], True)
 
     def test_ordinary_fork_does_not_block_canonical_release_candidates(self):
         rows = [[pull(repo='attacker/shodo', ref='feature', number=2), pull()]]
         self.publication(rows, True)
-        self.approval(rows, True)
         self.publication([[pull(number=1), pull(number=2)]], True)
 
     def test_page_behavior_matches_each_existing_consumer(self):
         # release-plz 0.3.172 reads one associated-PR response; publication
-        # preserves that boundary. Approval must inspect all open/main pages.
+        # preserves that boundary.
         pages = [[pull(ref='feature')], [pull()]]
         self.publication(pages, False)
-        self.approval(pages, True)
         self.publication([[pull()], [pull(repo='attacker/shodo')]], True)
 
     def test_api_or_json_failure_cannot_emit_publication_permission(self):
@@ -208,13 +186,6 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(output, '')
                 self.assertEqual(statuses, [])
-
-    def test_gate_api_failure_remains_pending_and_unapproved_release_still_waits(self):
-        for overrides in [dict(open_error=True), dict(reviews=[])]:
-            with self.subTest(overrides=overrides):
-                _, _, statuses, _ = self.execute(self.gate_script, [[]], [[pull()]], **overrides)
-                self.assertTrue(statuses)
-                self.assertTrue(all(s['state'] == 'pending' for s in statuses))
 
     def test_metadata_is_data_even_when_fork_branch_contains_shell_syntax(self):
         marker = self.root / 'must-not-exist'
@@ -230,9 +201,9 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertEqual(release['if'], "needs.check-release-commit.outputs.is_release == 'true'")
         self.assertEqual(release['environment'], 'release')
         self.assertEqual(release['permissions'], {'contents': 'read', 'id-token': 'write'})
-        for script in [self.publish_script, self.gate_script]:
-            result = subprocess.run(['bash', '-n'], input=script, text=True, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+        result = subprocess.run(['bash', '-n'], input=self.publish_script, text=True,
+                                capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == '__main__':
