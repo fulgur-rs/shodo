@@ -17,8 +17,9 @@ the source API documentation for current contracts.
   whole-grapheme font fallback with harfrust OpenType shaping.
 - Incremental line breaking, alignment, justification, tabs, indentation,
   `::first-line` styles, intrinsic widths, and `balance` / `pretty` break plans.
-- Japanese line-break restrictions, punctuation spacing and hanging; vertical and
-  sideways writing, glyph orientation, and `text-combine-upright: all`.
+- Japanese line-break restrictions, punctuation spacing and hanging, and emphasis
+  marks; vertical and sideways writing, glyph orientation, and
+  `text-combine-upright: all`.
 - Ruby pairing, coordinated wrapping, alignment, placement and safe overhang
   in horizontal and vertical text. See the [ruby contract](docs/guides/ruby.md).
 - Retained glyph/font output, solid text paint and decoration geometry, source
@@ -48,10 +49,12 @@ deterministic missing-font fallback; pass `-- path/to/a-font.ttf` to use a real 
 
 To use the published crate from another project:
 
-```toml
-[dependencies]
-shodo = "0.0.1"
+```sh
+cargo add shodo
 ```
+
+Cargo treats a `0.0.x` requirement as an exact version, so upgrading to a newer
+release means editing the requirement (or running `cargo add shodo` again).
 
 To use a local checkout instead, add a path dependency, adjusting the path to
 your checkout:
@@ -120,9 +123,8 @@ output ownership, resource budgets, and coordinate conventions.
 
 For bundled sfnt/TTC fonts without system discovery or web-font decoding:
 
-```toml
-[dependencies]
-shodo = { path = "../shodo/crates/shodo", default-features = false, features = ["complex-scripts"] }
+```sh
+cargo add shodo --no-default-features --features complex-scripts
 ```
 
 Font matching, metrics, and OpenType shaping remain available with all default
