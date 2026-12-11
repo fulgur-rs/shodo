@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.48](https://github.com/fulgur-rs/shodo/compare/v0.0.47...v0.0.48) - 2026-12-11
+
+### Other
+
+- Merge branch 'main' into docs/readme-refresh
+- point README installs at cargo add and list emphasis marks
+
 ## [0.0.47](https://github.com/fulgur-rs/shodo/compare/v0.0.46...v0.0.47) - 2026-12-11
 
 ### Other
