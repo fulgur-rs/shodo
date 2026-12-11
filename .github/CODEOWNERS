@@ -1,0 +1,3 @@
+# Release PRs from release-plz always update CHANGELOG.md, so a maintainer
+# approval is required before they can merge. Ordinary PRs never touch it.
+/CHANGELOG.md @mitsuru
