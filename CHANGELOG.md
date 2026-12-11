@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.47](https://github.com/fulgur-rs/shodo/compare/v0.0.46...v0.0.47) - 2026-12-11
+
+### Other
+
+- Merge pull request #408 from fulgur-rs/feat/simple-cell-glyphs
+- Return the resolved font size with direct cell glyphs
+- Expose typed cell glyphs and verify their advances against full layout
+- Prototype direct ASCII cell glyphs and test width, variation and bidi boundaries
+
 ## [0.0.46](https://github.com/fulgur-rs/shodo/compare/v0.0.45...v0.0.46) - 2026-12-10
 
 ### Fixed
