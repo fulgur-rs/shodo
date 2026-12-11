@@ -879,3 +879,6 @@ pub enum LineResult {
     /// The token belongs to another paragraph or is out of range.
     InvalidToken,
 }
+
+mod direct_cells;
+pub use direct_cells::{CellGlyph, ShapedCell};

@@ -161,8 +161,8 @@ pub use output::{
     RubyTransform, TextCombination, Truncation,
 };
 pub use paragraph::{
-    AtomicIntrinsic, AtomicIntrinsics, AtomicSize, AtomicSizes, BreakPlan, BreakToken,
+    AtomicIntrinsic, AtomicIntrinsics, AtomicSize, AtomicSizes, BreakPlan, BreakToken, CellGlyph,
     ExternalLineMetrics, FloatClear, FloatCursor, FloatIntrinsic, FloatSide, IntrinsicSizes,
-    LineConstraint, LineResult, Paragraph, ParagraphAnalysis,
+    LineConstraint, LineResult, Paragraph, ParagraphAnalysis, ShapedCell,
 };
 pub use shape::orientation::GlyphOrientation;
