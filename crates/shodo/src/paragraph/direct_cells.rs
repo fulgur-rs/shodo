@@ -14,6 +14,8 @@ pub struct CellGlyph {
 pub struct ShapedCell {
     /// Font bytes and face index for the glyphs.
     pub font: peniko::FontData,
+    /// Resolved font size in CSS pixels, including font-size adjustment.
+    pub font_size: f32,
     /// Sum of the glyph advances in CSS pixels.
     pub advance: f32,
     /// One glyph per ASCII byte, in drawing order.
@@ -135,6 +137,7 @@ impl Paragraph {
             }
             out.push(ShapedCell {
                 font: d.fonts.font_data(font?)?,
+                font_size: size?,
                 advance,
                 glyphs,
             });
