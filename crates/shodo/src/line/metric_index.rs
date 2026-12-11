@@ -591,7 +591,9 @@ impl MetricIndex {
                 if !q.credited(data.units[k].parent_box, content) {
                     let p = data.units[k]
                         .parent_box
-                        .map_or(q.root(), |b| self.boxes[b as usize]);
+                        .map_or(quirk::root_strut(data, range.start), |b| {
+                            self.boxes[b as usize]
+                        });
                     side = side.join(quirk::Side::from(p, Default::default()));
                     if let Some(group) = p.group {
                         let i = self.group_keys[&u64::from(group)];
@@ -607,7 +609,10 @@ impl MetricIndex {
                 }
             }
             if data.style.force_root_strut || q.ruby(range) {
-                side = side.join(quirk::Side::from(q.root(), Default::default()));
+                side = side.join(quirk::Side::from(
+                    quirk::root_strut(data, range.start),
+                    Default::default(),
+                ));
             }
         }
         if let (Some(q), Some(t)) = (&self.quirk, trailing) {
@@ -748,7 +753,7 @@ impl MetricIndex {
                 }
             }
         }
-        let (above, below) = data.root_line_extents;
+        let (above, below) = data.root_line_extents_at(range.start);
         let bounds = if self.quirk.is_some() {
             // Root text and credited struts already joined `side`; a line
             // nothing sizes has a zero-height root.

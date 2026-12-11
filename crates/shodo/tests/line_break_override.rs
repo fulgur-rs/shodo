@@ -381,3 +381,72 @@ fn first_line_break_analysis_runs_during_context_free_analysis() {
 
     assert_eq!(calls.load(Ordering::Relaxed), 4);
 }
+
+#[test]
+fn contexts_tell_out_of_flow_boxes_from_atomic_inlines() {
+    // A length-changing transform moves the objects in the processed text,
+    // and a `::first-line` alternate builds its own text.
+    let mut uppercase = style();
+    uppercase.root.text_transform = TextTransform::Uppercase;
+    let mut first_line = style();
+    let mut first = first_line.root.clone();
+    first.text_transform = TextTransform::Uppercase;
+    first_line.first_line = Some(first);
+    for (paragraph, texts) in [
+        (style(), vec!["ß\u{FFFC}\u{FFFC}b\u{FFFC}c"]),
+        (uppercase, vec!["SS\u{FFFC}\u{FFFC}B\u{FFFC}C"]),
+        (
+            first_line,
+            vec![
+                "ß\u{FFFC}\u{FFFC}b\u{FFFC}c",
+                "SS\u{FFFC}\u{FFFC}B\u{FFFC}C",
+            ],
+        ),
+    ] {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        build(&paragraph, move |builder| {
+            builder.with_line_break_override(move |context| {
+                let objects: Vec<_> = context
+                    .text
+                    .char_indices()
+                    .filter(|(_, c)| *c == '\u{FFFC}')
+                    .map(|(i, _)| context.is_out_of_flow(i))
+                    .collect();
+                record
+                    .lock()
+                    .unwrap()
+                    .push((context.text.to_owned(), objects));
+                LineBreakOverride::UseStandard
+            });
+            builder.push_text(TextSource::Generated { node: NodeId(1) }, "ß");
+            builder.push_out_of_flow(NodeId(2), shodo::node::OutOfFlowKind::Float);
+            builder.push_atomic(NodeId(3), &style().root, Default::default());
+            builder.push_text(TextSource::Generated { node: NodeId(4) }, "b");
+            builder.push_out_of_flow(NodeId(5), shodo::node::OutOfFlowKind::Absolute);
+            builder.push_text(TextSource::Generated { node: NodeId(6) }, "c");
+        });
+        let seen = seen.lock().unwrap();
+        let mut seen_texts: Vec<_> = seen.iter().map(|(text, _)| text.as_str()).collect();
+        seen_texts.dedup();
+        assert_eq!(seen_texts, texts);
+        for (_, objects) in seen.iter() {
+            assert_eq!(objects, &[true, false, true]);
+        }
+    }
+}
+
+#[test]
+fn a_new_context_has_no_out_of_flow_boxes() {
+    let text = "a\u{FFFC}b";
+    let context = shodo::LineBreakContext::new(text, 1, SoftBreakOpportunity::Prohibited);
+    assert_eq!(context.text, text);
+    assert_eq!(context.offset, 1);
+    assert_eq!(context.standard, SoftBreakOpportunity::Prohibited);
+    assert!(!context.is_out_of_flow(1));
+    let starts = [1];
+    let context = context.with_out_of_flow(&starts);
+    assert!(context.is_out_of_flow(1));
+    assert!(!context.is_out_of_flow(0));
+    assert_eq!(context.offset, 1);
+}

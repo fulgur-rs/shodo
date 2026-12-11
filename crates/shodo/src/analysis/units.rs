@@ -326,7 +326,7 @@ pub(crate) fn build_units(
                 };
                 push(unit, BreakClass::Prohibited, parent_box);
             }
-            ItemKind::BlockInInline => push(
+            ItemKind::BlockInInline { .. } => push(
                 UnitKind::BlockInInline { node },
                 BreakClass::Prohibited,
                 parent_box,

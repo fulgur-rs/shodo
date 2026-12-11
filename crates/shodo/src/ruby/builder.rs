@@ -588,9 +588,12 @@ fn import_items(b: &mut ParagraphBuilder, input: &ContentInput, styles: &[u32]) 
                 *ruby += nested;
                 *style = styles[*style as usize];
             }
+            RawItem::BlockInInline { style, strut, .. } => {
+                *style = styles[*style as usize];
+                *strut = strut.map(|s| styles[s as usize]);
+            }
             RawItem::Open { style, .. }
             | RawItem::OutOfFlow { style, .. }
-            | RawItem::BlockInInline { style, .. }
             | RawItem::ForcedBreak { style, .. } => *style = styles[*style as usize],
             RawItem::Close => {}
         }

@@ -3,6 +3,12 @@
 mod build;
 #[cfg(test)]
 mod edge_percent_tests;
+#[cfg(test)]
+mod edge_side_tests;
+#[cfg(test)]
+mod shared_input_tests;
+#[cfg(test)]
+mod spare_capacity_tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -99,8 +105,11 @@ pub(crate) struct ParagraphData {
     pub(crate) edge_basis: f32,
     pub(crate) source_spans: Vec<crate::mapping::TransformSpan>,
     pub(crate) id: u64,
-    pub(crate) style: ParagraphStyle,
-    pub(crate) limits: Limits,
+    /// Shared with the paragraphs built before and after it with the same
+    /// context when they have the same style.
+    pub(crate) style: Arc<ParagraphStyle>,
+    /// Shared like [`Self::style`].
+    pub(crate) limits: Arc<Limits>,
     pub(crate) text: String,
     pub(crate) items: Vec<Item>,
     pub(crate) styles: Vec<InlineStyle>,
@@ -111,6 +120,9 @@ pub(crate) struct ParagraphData {
     pub(crate) root_font_extents: (f32, f32),
     /// Root strut edges including leading, resolved once per paragraph dataset.
     pub(crate) root_line_extents: (f32, f32),
+    /// The struts that block-level boxes pushed with their own strut set
+    /// for the lines after them, in text order. Only changes are recorded.
+    pub(crate) block_struts: Vec<BlockStrut>,
     pub(crate) autospace_spaces: Vec<(f32, f32)>,
     pub(crate) unit_spacing: Vec<crate::line::spacing::UnitSpacing>,
     /// Immutable selected-width tables, prepared during finalization.
@@ -153,7 +165,173 @@ pub(crate) struct ParagraphData {
     pub(crate) baselines: HashMap<NodeId, BaselineKind>,
 }
 
+/// The styles and limits of the paragraphs a context built last.
+///
+/// Paragraphs of one block of content, such as the cells of a table, are
+/// mostly given the same style and limits, so each shares the previous
+/// paragraph's instead of holding a copy. Styles are the same when no
+/// property tells them apart, the sign of a zero and the payload of a NaN
+/// included, which is how a builder interns its inline styles.
+#[derive(Debug, Default)]
+pub(crate) struct SharedInputs {
+    /// The two styles used last, the latest first: a paragraph with a
+    /// first-line style is built from two.
+    styles: [Option<Arc<ParagraphStyle>>; 2],
+    limits: Option<Arc<Limits>>,
+}
+
+impl SharedInputs {
+    pub(crate) fn style(&mut self, style: ParagraphStyle) -> Arc<ParagraphStyle> {
+        let found = self
+            .styles
+            .iter()
+            .flatten()
+            .find(|last| same_paragraph_style(last, &style))
+            .cloned();
+        let shared = found.unwrap_or_else(|| Arc::new(style));
+        if !matches!(&self.styles[0], Some(latest) if Arc::ptr_eq(latest, &shared)) {
+            self.styles.swap(0, 1);
+            self.styles[0] = Some(shared.clone());
+        }
+        shared
+    }
+
+    pub(crate) fn limits(&mut self, limits: &Limits) -> Arc<Limits> {
+        match &self.limits {
+            Some(last) if **last == *limits => last.clone(),
+            _ => self.limits.insert(Arc::new(limits.clone())).clone(),
+        }
+    }
+}
+
+fn same_paragraph_style(a: &ParagraphStyle, b: &ParagraphStyle) -> bool {
+    use crate::builder::same_inline;
+    let ParagraphStyle {
+        writing_mode,
+        direction,
+        unicode_bidi_plaintext,
+        root,
+        first_line,
+        line_height_quirk,
+        force_root_strut,
+    } = a;
+    *writing_mode == b.writing_mode
+        && *direction == b.direction
+        && *unicode_bidi_plaintext == b.unicode_bidi_plaintext
+        && *line_height_quirk == b.line_height_quirk
+        && *force_root_strut == b.force_root_strut
+        && same_inline(root, &b.root)
+        && match (first_line, &b.first_line) {
+            (None, None) => true,
+            (Some(a), Some(b)) => same_inline(a, b),
+            _ => false,
+        }
+}
+
+/// The most bytes a vector may hold for [`trim`] to move it.
+const TRIM_BYTES: usize = 1024;
+
+/// Give back the spare room of `values` when moving them is cheap.
+pub(crate) fn trim<T>(values: &mut Vec<T>) {
+    if std::mem::size_of_val(values.as_slice()) <= TRIM_BYTES {
+        values.shrink_to_fit();
+    }
+}
+
+/// The strut of the lines after a block-level box inside inline content.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BlockStrut {
+    /// Text offset of the block-level box.
+    pub(crate) token: u32,
+    /// Strut edges including leading, like `ParagraphData::root_line_extents`.
+    pub(crate) line: (f32, f32),
+    /// Font edges without leading, like `ParagraphData::root_font_extents`.
+    pub(crate) font: (f32, f32),
+}
+
 impl ParagraphData {
+    /// The strut edges of the root inline box for a line that starts at
+    /// `unit`: those of the last block-level box before it that set its own
+    /// strut, or the paragraph's root strut.
+    pub(crate) fn root_line_extents_at(&self, unit: usize) -> (f32, f32) {
+        self.block_strut_at(unit)
+            .map_or(self.root_line_extents, |s| s.line)
+    }
+
+    /// The root font edges without leading, like [`Self::root_font_extents`],
+    /// for a line that starts at `unit`.
+    pub(crate) fn root_font_extents_at(&self, unit: usize) -> (f32, f32) {
+        self.block_strut_at(unit)
+            .map_or(self.root_font_extents, |s| s.font)
+    }
+
+    fn block_strut_at(&self, unit: usize) -> Option<&BlockStrut> {
+        if self.block_struts.is_empty() {
+            return None;
+        }
+        // Text offsets, unlike unit indices, survive the slicing of shaped
+        // clusters into several units after the paragraph is built.
+        let offset = self
+            .units
+            .get(unit)
+            .map_or(self.text.len() as u32, |u| u.text.start);
+        let i = self.block_struts.partition_point(|s| s.token < offset);
+        i.checked_sub(1).map(|i| &self.block_struts[i])
+    }
+
+    /// The limits, as a copy of its own once it is changed.
+    #[cfg(test)]
+    pub(crate) fn limits_mut(&mut self) -> &mut Limits {
+        Arc::make_mut(&mut self.limits)
+    }
+
+    /// Give back the room its small vectors grew beyond their lengths. A
+    /// paragraph is not extended once it is built, and a vector grows to
+    /// four elements on its first push, so a paragraph of a few words would
+    /// otherwise keep several times the room its data needs. A larger vector
+    /// keeps its room, which is at most as large as its contents, rather
+    /// than be copied once more.
+    pub(crate) fn release_spare_capacity(&mut self) {
+        if self.text.len() <= TRIM_BYTES {
+            self.text.shrink_to_fit();
+        }
+        trim(&mut self.source_spans);
+        trim(&mut self.items);
+        trim(&mut self.styles);
+        trim(&mut self.combine_spans);
+        trim(&mut self.style_metrics);
+        trim(&mut self.autospace_spaces);
+        trim(&mut self.unit_spacing);
+        trim(&mut self.punctuation);
+        trim(&mut self.internal_autospace_gaps);
+        trim(&mut self.clusters);
+        trim(&mut self.selectable_clusters);
+        trim(&mut self.shaping_barriers);
+        trim(&mut self.glyph_clusters);
+        trim(&mut self.floats);
+        trim(&mut self.runs);
+        trim(&mut self.shape_items);
+        trim(&mut self.units);
+        trim(&mut self.boxes);
+        trim(&mut self.clone_widths);
+        trim(&mut self.bidi_paragraphs);
+        trim(&mut self.warnings);
+        let glyphs = &mut self.glyphs;
+        trim(&mut glyphs.id);
+        trim(&mut glyphs.advance);
+        trim(&mut glyphs.pen);
+        trim(&mut glyphs.offset_inline);
+        trim(&mut glyphs.offset_block);
+        trim(&mut glyphs.cluster);
+        trim(&mut glyphs.flags);
+        let breaks = &mut self.breaks;
+        trim(&mut breaks.graphemes);
+        trim(&mut breaks.typographic_starts);
+        trim(&mut breaks.authored_bidi_controls);
+        trim(&mut breaks.caret_cuts);
+        trim(&mut breaks.opportunities);
+    }
+
     /// Center a composition on its containing inline's text-over/under edges,
     /// before the inline's vertical-align displacement is applied.
     pub(crate) fn combine_center_shift(&self, style: u32) -> f32 {
@@ -701,3 +879,6 @@ pub enum LineResult {
     /// The token belongs to another paragraph or is out of range.
     InvalidToken,
 }
+
+mod direct_cells;
+pub use direct_cells::{CellGlyph, ShapedCell};

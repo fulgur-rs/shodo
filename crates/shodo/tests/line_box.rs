@@ -447,3 +447,392 @@ fn cloned_edges_are_reserved_and_painted_on_continuations() {
     }
     assert_eq!(count, 3);
 }
+
+#[test]
+fn fallback_face_grows_the_line_only_for_normal_line_height() {
+    use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
+    use shodo::geometry::BaselineKind;
+    use shodo::geometry::WritingMode;
+    use shodo::limits::Limits;
+    use shodo::style::{FontFamily, LineHeight, TextOrientation};
+    let fonts = FontCollection::with_options(
+        &Limits::default(),
+        FontOptions {
+            system_fonts: false,
+            ..Default::default()
+        },
+    );
+    for (bytes, family) in [
+        (
+            &include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf")[..],
+            "Latin",
+        ),
+        (
+            &include_bytes!("../../../dev/fixtures/assets/fonts/cjk.otf")[..],
+            "CJK",
+        ),
+    ] {
+        fonts
+            .register_face(
+                bytes.to_vec(),
+                0,
+                FontFaceDescriptor {
+                    family: family.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let laid_out = |line_height: LineHeight,
+                    text: &str,
+                    mode: WritingMode,
+                    orientation: TextOrientation,
+                    primary: &str,
+                    fallback: &str| {
+        let mut root = style();
+        root.writing_mode = mode;
+        root.root.text_orientation = orientation;
+        root.root.font_size = 40.0;
+        root.root.line_height = line_height;
+        root.root.font_families = vec![
+            FontFamily::Named(primary.into()),
+            FontFamily::Named(fallback.into()),
+        ];
+        let mut b = shodo::ParagraphBuilder::new(&root, &Limits::default());
+        b.push_text(TextSource::Generated { node: NodeId(1) }, text);
+        let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
+        let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+        (l.block_size(), l.baseline(BaselineKind::Alphabetic))
+    };
+    let line = |line_height: LineHeight, text: &str| {
+        laid_out(
+            line_height,
+            text,
+            WritingMode::HorizontalTb,
+            TextOrientation::Mixed,
+            "Latin",
+            "CJK",
+        )
+    };
+    // Like Blink: a used line-height other than `normal` sizes every text
+    // run from the primary face, so a fallback run neither grows the line
+    // nor moves its baseline (CSS 2.1 10.8.1, WPT line-height-201).
+    for fixed in [LineHeight::Px(100.0), LineHeight::Number(2.5)] {
+        let primary = line(fixed, "a");
+        assert!((primary.0 - 100.0).abs() < 0.02, "{primary:?}");
+        assert_eq!(line(fixed, "a日"), primary);
+        assert_eq!(line(fixed, "日"), primary);
+    }
+    // With `normal`, the fallback face's ascent and descent still count.
+    let primary = line(LineHeight::Normal, "a");
+    let mixed = line(LineHeight::Normal, "a日");
+    assert!(mixed.0 > primary.0, "{mixed:?} vs {primary:?}");
+    assert_eq!(line(LineHeight::Normal, "日").0, mixed.0);
+    // Vertical text: a sideways fallback run, whose glyphs center on the
+    // central baseline with their own face's metrics, still leaves the line
+    // at the fixed height, as does an alphabetic sideways line.
+    for orientation in [TextOrientation::Mixed, TextOrientation::Sideways] {
+        let vertical = |text: &str| {
+            laid_out(
+                LineHeight::Px(100.0),
+                text,
+                WritingMode::VerticalRl,
+                orientation,
+                "CJK",
+                "Latin",
+            )
+        };
+        let primary = vertical("日");
+        assert!((primary.0 - 100.0).abs() < 0.02, "{primary:?}");
+        assert_eq!(vertical("日a"), primary, "{orientation:?}");
+    }
+    // Upright fallback runs in vertical text use the primary face's vertical
+    // metrics too.
+    for orientation in [TextOrientation::Mixed, TextOrientation::Upright] {
+        let vertical = |text: &str| {
+            laid_out(
+                LineHeight::Px(100.0),
+                text,
+                WritingMode::VerticalRl,
+                orientation,
+                "Latin",
+                "CJK",
+            )
+        };
+        let primary = vertical("a");
+        assert!((primary.0 - 100.0).abs() < 0.02, "{primary:?}");
+        assert_eq!(vertical("a日"), primary, "{orientation:?}");
+    }
+}
+
+#[test]
+fn first_available_font_is_the_first_face_with_a_space() {
+    use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
+    use shodo::geometry::BaselineKind;
+    use shodo::limits::Limits;
+    use shodo::style::{FontFamily, LineHeight};
+    let shared = FontCollection::with_options(
+        &Limits::default(),
+        FontOptions {
+            system_fonts: false,
+            ..Default::default()
+        },
+    );
+    let latin = &include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf")[..];
+    let cjk = &include_bytes!("../../../dev/fixtures/assets/fonts/cjk.otf")[..];
+    let register = |fonts: &FontCollection, bytes: &[u8], family: &str, unicode_ranges| {
+        fonts
+            .register_face(
+                bytes.to_vec(),
+                0,
+                FontFaceDescriptor {
+                    family: family.into(),
+                    unicode_ranges,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    register(&shared, cjk, "A-no-space", vec![(0x61, 0x61)]);
+    register(&shared, latin, "B-no-space", vec![(0x61, 0x61)]);
+    register(&shared, latin, "B", vec![]);
+    // A face whose range includes U+0020.
+    register(
+        &shared,
+        cjk,
+        "C-range-space",
+        vec![(0x20, 0x20), (0x61, 0x61)],
+    );
+    // A face of "Split" without U+0020, and one with it at the same style.
+    register(&shared, cjk, "Split", vec![(0x61, 0x61)]);
+    register(&shared, latin, "Split", vec![(0x20, 0x20)]);
+    // Equally ranked faces at weight 400, with different weight ranges.
+    register(&shared, latin, "Ranked", vec![(0x20, 0x20)]);
+    shared
+        .register_face(
+            cjk.to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: "Ranked".into(),
+                weight: (100.0, 900.0),
+                unicode_ranges: vec![(0x61, 0x61)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    register(&shared, latin, "Layered", vec![]);
+    let document = FontCollection::for_document(&shared, &Limits::default());
+    register(&document, cjk, "Layered", vec![(0x61, 0x61)]);
+    let line = |fonts: &FontCollection, families: &[&str], text: &str| {
+        let mut root = style();
+        root.root.font_size = 100.0;
+        root.root.line_height = LineHeight::Px(100.0);
+        root.root.font_families = families
+            .iter()
+            .map(|family| FontFamily::Named((*family).into()))
+            .collect();
+        let mut b = shodo::ParagraphBuilder::new(&root, &Limits::default());
+        b.push_text(TextSource::Generated { node: NodeId(1) }, text);
+        let p = b.build(&mut shodo::LayoutContext::new(), fonts).unwrap();
+        let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+        (l.block_size(), l.baseline(BaselineKind::Alphabetic))
+    };
+    // Like Blink (WPT first-available-font-005 / 006): a registered face
+    // whose unicode-range leaves out U+0020 is not the primary font, so the
+    // baseline of a fixed line-height comes from the next family.
+    let latin_line = line(&shared, &["B"], "bb");
+    let cjk_line = line(&shared, &["C-range-space", "B"], "bb");
+    assert_ne!(latin_line, cjk_line);
+    assert_eq!(line(&shared, &["A-no-space", "B"], "bb"), latin_line);
+    assert_eq!(line(&shared, &["B-no-space", "B"], "bb"), latin_line);
+    assert_eq!(line(&shared, &["A-no-space", "B"], "aa"), latin_line);
+    assert_eq!(line(&shared, &["Split", "C-range-space"], "aa"), latin_line);
+    assert_eq!(
+        line(&shared, &["Ranked", "C-range-space"], "aa"),
+        latin_line
+    );
+    // Generic families resolve to their names first.
+    shared.set_generic_families(
+        shodo::style::GenericFamily::Serif,
+        vec!["A-no-space".into(), "B".into()],
+    );
+    let mut serif = style();
+    serif.root.font_size = 100.0;
+    serif.root.line_height = LineHeight::Px(100.0);
+    serif.root.font_families = vec![
+        FontFamily::Generic(shodo::style::GenericFamily::Serif),
+        FontFamily::Named("C-range-space".into()),
+    ];
+    let mut b = shodo::ParagraphBuilder::new(&serif, &Limits::default());
+    b.push_text(TextSource::Generated { node: NodeId(1) }, "bb");
+    let p = b.build(&mut shodo::LayoutContext::new(), &shared).unwrap();
+    let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+    assert_eq!(
+        (l.block_size(), l.baseline(BaselineKind::Alphabetic)),
+        latin_line
+    );
+    // The parent layer's face of a family still counts, as for clusters.
+    assert_eq!(
+        line(&document, &["Layered", "C-range-space"], "bb"),
+        latin_line
+    );
+    // Without any face that covers U+0020, the face U+0020 falls back to
+    // stands in for the default font.
+    assert_eq!(line(&shared, &["A-no-space"], "bb"), latin_line);
+}
+
+#[test]
+fn lines_after_a_block_with_its_own_strut_use_that_strut() {
+    // A block-level box whose lines this paragraph lays out (a `display:
+    // block` pseudo-element) has its own strut. A smaller one must not be
+    // joined by the paragraph's, which would make its lines taller.
+    // The quirk keeps the root strut only where a line credits it;
+    // `force_root_strut` credits it on every line, as standards mode does.
+    for quirk in [false, true] {
+        let mut root = style();
+        root.root.line_height = shodo::style::LineHeight::Px(10.0);
+        root.line_height_quirk = quirk;
+        root.force_root_strut = quirk;
+        let mut big = root.root.clone();
+        big.font_size = 20.0;
+        let lines = |with_strut: bool| {
+            let p = build(&root, |b| {
+                b.push_text(TextSource::Generated { node: NodeId(1) }, "a");
+                if with_strut {
+                    b.push_block_in_inline_with_strut(NodeId(2), &big);
+                } else {
+                    b.push_block_in_inline(NodeId(2));
+                }
+                b.open_inline(NodeId(3), &big, InlineEdges::default())
+                    .push_text(TextSource::Generated { node: NodeId(4) }, "xx")
+                    .close_inline()
+                    .push_block_in_inline(NodeId(5))
+                    .push_text(TextSource::Generated { node: NodeId(6) }, "b");
+            });
+            let mut cx = shodo::LayoutContext::new();
+            let c = shodo::LineConstraint::new(1000.0);
+            let mut token = p.start_token();
+            let mut out = Vec::new();
+            loop {
+                match p.next_line(
+                    &mut cx,
+                    token,
+                    &LineOptions::default(),
+                    &c,
+                    &AtomicSizes::EMPTY,
+                ) {
+                    shodo::LineResult::Line(l) => {
+                        out.push((
+                            l.block_size(),
+                            l.baseline(BaselineKind::Alphabetic),
+                            l.metrics().text_over,
+                        ));
+                        token = l.break_token();
+                    }
+                    shodo::LineResult::BlockInInline { token_after, .. } => token = token_after,
+                    shodo::LineResult::Done => break,
+                    other => panic!("{other:?}"),
+                }
+            }
+            out
+        };
+        // The same text as a paragraph of its own, whose root has that strut.
+        let mut own = root.clone();
+        own.root = big.clone();
+        let alone = build(&own, |b| {
+            b.push_text(TextSource::Generated { node: NodeId(4) }, "xx");
+        });
+        let alone = first_line(&alone, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+        let alone = (
+            alone.block_size(),
+            alone.baseline(BaselineKind::Alphabetic),
+            alone.metrics().text_over,
+        );
+
+        let plain = lines(false);
+        let strut = lines(true);
+        assert_eq!(plain.len(), 3);
+        assert_eq!(strut.len(), 3);
+        assert!(plain[1].0 > alone.0, "{plain:?} {alone:?}");
+        assert_eq!(strut[1], alone);
+        // The lines before the box and after the next one keep the root strut.
+        assert_eq!(strut[0], plain[0]);
+        assert_eq!(strut[2], plain[2]);
+        assert_eq!(strut[0].0, 10.0);
+    }
+}
+
+#[test]
+fn a_ruby_base_keeps_the_strut_of_its_own_block_in_inline() {
+    use shodo::limits::Limits;
+    use shodo::{
+        ParagraphBuilder, Ruby, RubyAnnotation, RubyBase, RubyContent, RubyLevel, RubySpan,
+    };
+    // The base's own style table is merged into the paragraph's, so its
+    // strut style must be renumbered with it.
+    let root = style();
+    let mut big = root.root.clone();
+    big.font_size = 20.0;
+    let mut other = root.root.clone();
+    other.font_size = 30.0;
+    let limits = Limits::default();
+    let mut inner = ParagraphBuilder::new(
+        &shodo::style::ParagraphStyle {
+            root: other.clone(),
+            ..Default::default()
+        },
+        &limits,
+    );
+    inner
+        .push_text(TextSource::Generated { node: NodeId(11) }, "a")
+        .push_block_in_inline_with_strut(NodeId(12), &big)
+        .push_text(TextSource::Generated { node: NodeId(13) }, "b");
+    let ruby = Ruby::new(
+        vec![RubyBase {
+            node: NodeId(10),
+            content: RubyContent::from_builder(inner),
+            align: Default::default(),
+        }],
+        vec![RubyLevel {
+            annotations: vec![RubyAnnotation {
+                node: NodeId(14),
+                content: RubyContent::text(
+                    TextSource::Generated { node: NodeId(15) },
+                    "r",
+                    &root.root,
+                    &limits,
+                ),
+                span: RubySpan::Auto,
+                visibility: Default::default(),
+            }],
+            style: Default::default(),
+        }],
+    )
+    .unwrap();
+    let p = build(&root, |b| {
+        b.push_ruby(NodeId(9), &root.root, ruby);
+    });
+    let mut cx = shodo::LayoutContext::new();
+    let c = shodo::LineConstraint::new(1000.0);
+    let mut token = p.start_token();
+    let mut lines = 0;
+    loop {
+        match p.next_line(
+            &mut cx,
+            token,
+            &LineOptions::default(),
+            &c,
+            &AtomicSizes::EMPTY,
+        ) {
+            shodo::LineResult::Line(l) => {
+                lines += 1;
+                assert!(l.block_size().is_finite());
+                token = l.break_token();
+            }
+            shodo::LineResult::BlockInInline { token_after, .. } => token = token_after,
+            shodo::LineResult::Done => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(lines >= 1);
+}

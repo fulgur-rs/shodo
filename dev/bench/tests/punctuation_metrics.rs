@@ -20,18 +20,22 @@ fn repeated_cjk_punctuation_has_stable_geometry_and_bounded_build_allocations() 
     // Allocator calls and output hashes stay unchanged. Metrics-construction
     // counts are checked independently by line::punctuation unit tests.
     // See docs/records/2026-10-26-shodo-56-allocation-oracles.md.
+    // A paragraph holds its style and limits behind shared pointers: the
+    // first paragraph a context builds allocates both, 48 bytes more than
+    // holding them inline. Its list of the struts that block-level boxes
+    // set for the lines after them adds an empty vector, 24 bytes more.
     let expected = [
         (
             "repeated-opening",
             "0b6273a00e17c89d417a3a4c9b77fa16fdfd2ddc2958dd1ba884c21dd5025559",
-            362_340_u64,
-            362_388_u64,
+            363_972_u64,
+            364_020_u64,
         ),
         (
             "repeated-closing-bracket",
             "e7262294ea05306467939781ad10b656828672d2e4a39f0bdd89cfe659e2f365",
-            359_044_u64,
-            359_092_u64,
+            360_676_u64,
+            360_724_u64,
         ),
     ];
 

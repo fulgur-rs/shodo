@@ -7,6 +7,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.47](https://github.com/fulgur-rs/shodo/compare/v0.0.46...v0.0.47) - 2026-12-11
+
+### Other
+
+- Merge pull request #408 from fulgur-rs/feat/simple-cell-glyphs
+- Return the resolved font size with direct cell glyphs
+- Expose typed cell glyphs and verify their advances against full layout
+- Prototype direct ASCII cell glyphs and test width, variation and bidi boundaries
+
+## [0.0.46](https://github.com/fulgur-rs/shodo/compare/v0.0.45...v0.0.46) - 2026-12-10
+
+### Fixed
+
+- measure a deferred hyphen cut before the box ends it pulls
+
+### Other
+
+- Keep a box end after a soft break on the line before in intrinsic sizes
+
+## [0.0.45](https://github.com/fulgur-rs/shodo/compare/v0.0.44...v0.0.45) - 2026-12-07
+
+### Added
+
+- let a block in inline content set the strut of the lines after it
+- tell out-of-flow boxes from atomic inlines in line-break overrides
+
+### Fixed
+
+- keep equally ranked faces when the primary face excludes U+0020
+- skip faces whose unicode-range excludes U+0020 for the primary font
+- size text with a fixed line-height from the primary font
+
+### Other
+
+- Merge pull request #406 from fulgur-rs/claude/project-thread-02q6py-1754
+- cover generic families for the primary font
+- normalize the primary font query once
+- cover upright fallback runs with a fixed line-height
+
+## [0.0.44](https://github.com/fulgur-rs/shodo/compare/v0.0.43...v0.0.44) - 2026-11-15
+
+### Other
+
+- share the style and limits of paragraphs built with one context
+
+## [0.0.43](https://github.com/fulgur-rs/shodo/compare/v0.0.42...v0.0.43) - 2026-11-14
+
+### Fixed
+
+- *(bidi)* place inline box edges on the sides of the box's own direction
+
+### Other
+
+- Iterate the selection oracle's lines without indexing
+- trim only the vectors that are cheap to move
+- Iterate the selection lines and break profiles without indexing
+- release the spare room of a built paragraph's vectors
+
+## [0.0.42](https://github.com/fulgur-rs/shodo/compare/v0.0.41...v0.0.42) - 2026-11-08
+
+### Fixed
+
+- *(bidi)* move line-end isolate controls past every closing edge
+- *(bidi)* keep reissued isolate controls outside cloned box edges
+- *(bidi)* keep isolate controls as separators when reordering a line
+
+### Other
+
+- Merge pull request #395 from fulgur-rs/claude/project-thread-sdrw91
+
+## [0.0.41](https://github.com/fulgur-rs/shodo/compare/v0.0.40...v0.0.41) - 2026-11-08
+
+### Fixed
+
+- shape probes ahead only when the loop could shape them itself
+
+### Other
+
+- keep only the instance inputs in window instance entries
+- take a window's shape from its safe right-hand probe
+- share edge-window font instances across paragraphs
+
 ## [0.0.40](https://github.com/fulgur-rs/shodo/compare/v0.0.39...v0.0.40) - 2026-11-03
 
 ### Added

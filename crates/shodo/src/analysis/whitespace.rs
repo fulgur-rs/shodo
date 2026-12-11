@@ -209,9 +209,10 @@ pub(crate) fn process_input_with_flags(
                     *node,
                 )?;
             }
-            RawItem::BlockInInline { node, style } => {
+            RawItem::BlockInInline { node, style, strut } => {
                 p.close_bidi_scopes()?;
-                p.generated(ItemKind::BlockInInline, PARAGRAPH_SEPARATOR, *style, *node)?;
+                let kind = ItemKind::BlockInInline { strut: *strut };
+                p.generated(kind, PARAGRAPH_SEPARATOR, *style, *node)?;
                 p.open_bidi_scopes()?;
                 p.after_space = true;
             }
