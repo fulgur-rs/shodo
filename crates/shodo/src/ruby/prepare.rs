@@ -222,7 +222,8 @@ pub(crate) fn annotations_have_percent_edges(inputs: &[RubyInput]) -> bool {
                             matches!(
                                 item,
                                 RawItem::Open { percents: Some(p), .. }
-                                    if crate::sanitize::edge_percents_nonzero(p)
+                                    if p.resolver.is_some()
+                                        || crate::sanitize::edge_percents_nonzero(&p.percents)
                             )
                         }) || annotations_have_percent_edges(&content.0.rubies)
                     })
