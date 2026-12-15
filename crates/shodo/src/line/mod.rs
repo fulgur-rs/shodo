@@ -362,12 +362,9 @@ impl Paragraph {
             cx,
             &mut sat,
         );
-        let offset = non_negative(
-            constraint.inline_start_offset,
-            "inline_start_offset",
-            cx,
-            &mut sat,
-        );
+        // A negative offset places the line before the content box's start,
+        // for a block-level box pulled out by a negative start margin.
+        let offset = LayoutUnit::from_f32_round(constraint.inline_start_offset, &mut sat);
         let options = crate::sanitize::line_options(options, &mut cx.warnings, &mut sat);
         let indent = text_indent(&options, token.flags, &mut sat);
         let planned_end = planned_end_override.or_else(|| {

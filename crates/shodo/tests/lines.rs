@@ -155,28 +155,42 @@ fn zero_and_negative_widths_still_progress() {
 }
 
 #[test]
-fn negative_inline_start_offset_is_normalized() {
-    let p = para("ab");
-    let mut cx = LayoutContext::new();
-    let constraint = LineConstraint {
-        inline_start_offset: -5.0,
-        ..LineConstraint::new(100.0)
+fn negative_inline_start_offset_starts_the_line_before_the_content_box() {
+    // A block-level box pulled out by a negative start margin can lie wholly
+    // before its container's content box; its lines start there too.
+    let p = para("aaaa bbbb");
+    let run_starts = |offset: f32| {
+        let mut cx = LayoutContext::new();
+        let constraint = LineConstraint {
+            inline_start_offset: offset,
+            ..LineConstraint::new(50.0)
+        };
+        let mut token = p.start_token();
+        let mut starts = Vec::new();
+        while let LineResult::Line(line) = p.next_line(
+            &mut cx,
+            token,
+            &LineOptions::default(),
+            &constraint,
+            &AtomicSizes::EMPTY,
+        ) {
+            starts.extend(line.fragments().filter_map(|f| match f {
+                shodo::Fragment::GlyphRun(run) => Some(run.inline_start()),
+                _ => None,
+            }));
+            token = line.break_token();
+        }
+        assert!(
+            !cx.take_warnings()
+                .iter()
+                .any(|w| w.kind == WarningKind::NegativeInput)
+        );
+        starts
     };
-    let LineResult::Line(line) = p.next_line(
-        &mut cx,
-        p.start_token(),
-        &LineOptions::default(),
-        &constraint,
-        &AtomicSizes::EMPTY,
-    ) else {
-        panic!()
-    };
-    assert_eq!(line.inline_size(), 20.0);
-    assert!(
-        cx.take_warnings()
-            .iter()
-            .any(|w| w.kind == WarningKind::NegativeInput)
-    );
+    let at_zero = run_starts(0.0);
+    assert_eq!(at_zero.len(), 2);
+    let shifted: Vec<f32> = at_zero.iter().map(|start| start - 200.0).collect();
+    assert_eq!(run_starts(-200.0), shifted);
 }
 
 #[test]

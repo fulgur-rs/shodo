@@ -734,7 +734,9 @@ pub struct ExternalLineMetrics {
 pub struct LineConstraint<'a> {
     /// Available logical inline size in px, after subtracting float insets.
     pub available_inline_size: f32,
-    /// Inline-start inset from floats, relative to the content box.
+    /// Inline-start inset from floats, relative to the content box. It may be
+    /// negative to start the line before the content box, for example in a
+    /// block-level box pulled out by a negative inline-start margin.
     pub inline_start_offset: f32,
     /// Block position of the line within the container; copied to the line.
     pub block_offset: f32,

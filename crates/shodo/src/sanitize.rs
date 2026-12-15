@@ -64,7 +64,7 @@ pub(crate) fn constraint<'a>(
     sat: &mut Saturation,
 ) -> LineConstraint<'a> {
     value.available_inline_size = layout_length(value.available_inline_size, true, warnings, sat);
-    value.inline_start_offset = layout_length(value.inline_start_offset, true, warnings, sat);
+    value.inline_start_offset = layout_length(value.inline_start_offset, false, warnings, sat);
     value.block_offset = layout_length(value.block_offset, false, warnings, sat);
     value.block_start_leading = layout_length(value.block_start_leading, true, warnings, sat);
     value.max_block_size = value
