@@ -523,17 +523,13 @@ pub(crate) fn analyze_breaks(
         let mut upstream_span = 0;
         let mut first_item = 0;
         let mut grapheme = 0;
-        // Only the profiles that take the browser ASCII table need the
-        // boundaries collected; the others stream them.
-        let boundaries: Box<dyn Iterator<Item = usize>> =
-            if matches!(profile.word, 0 | 2) && profile.strict != 3 {
-                Box::new(
-                    tailor_ascii_pairs(segment_text, line.segment_str(segment_text).collect())
-                        .into_iter(),
-                )
-            } else {
-                Box::new(line.segment_str(segment_text))
-            };
+        // Only the profiles that take the browser ASCII table tailor the
+        // boundaries; the others pass them through.
+        let boundaries = AsciiTailored::new(
+            segment_text,
+            line.segment_str(segment_text),
+            matches!(profile.word, 0 | 2) && profile.strict != 3,
+        );
         for at in boundaries {
             // ICU's Normal mode relaxes CJ as well as CJK hyphen-like
             // characters. CSS Text §6.2 only permits CJ (small kana and
@@ -729,10 +725,31 @@ pub(crate) fn analyze_breaks(
 /// for compatibility (Chromium `LineBreakData::FillAscii`). For example it
 /// keeps `!A` together, where UAX #14 breaks after the `!`, and breaks after
 /// `?` and before `(` following some punctuation.
-fn tailor_ascii_pairs(text: &str, icu: Vec<usize>) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let printable = |b: u8| (b'!'..=0x7f).contains(&b);
-    let pair = |at: usize| {
+/// Ascending segmenter boundaries tailored by the browser ASCII table: a
+/// boundary between two printable ASCII characters exists exactly when the
+/// table allows a break there. Streams without allocating.
+struct AsciiTailored<'a, I: Iterator<Item = usize>> {
+    bytes: &'a [u8],
+    icu: core::iter::Peekable<I>,
+    enabled: bool,
+    // The next position the table has not yet considered.
+    scan: usize,
+}
+
+impl<'a, I: Iterator<Item = usize>> AsciiTailored<'a, I> {
+    fn new(text: &'a str, icu: I, enabled: bool) -> Self {
+        Self {
+            bytes: text.as_bytes(),
+            icu: icu.peekable(),
+            enabled,
+            scan: 1,
+        }
+    }
+
+    /// The table's decision at `at`, when both neighbours are printable ASCII.
+    fn pair(&self, at: usize) -> Option<bool> {
+        let bytes = self.bytes;
+        let printable = |b: u8| (b'!'..=0x7f).contains(&b);
         (at > 0 && at < bytes.len() && printable(bytes[at - 1]) && printable(bytes[at])).then(
             || {
                 ascii_pair_breaks(
@@ -742,18 +759,38 @@ fn tailor_ascii_pairs(text: &str, icu: Vec<usize>) -> Vec<usize> {
                 )
             },
         )
-    };
-    let mut tailored: Vec<usize> = icu
-        .into_iter()
-        .filter(|at| pair(*at) != Some(false))
-        .collect();
-    let before = tailored.len();
-    tailored.extend((1..bytes.len()).filter(|at| pair(*at) == Some(true)));
-    if tailored.len() > before {
-        tailored.sort_unstable();
-        tailored.dedup();
     }
-    tailored
+}
+
+impl<I: Iterator<Item = usize>> Iterator for AsciiTailored<'_, I> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        if !self.enabled {
+            return self.icu.next();
+        }
+        // Drop segmenter boundaries the table forbids.
+        let icu_next = loop {
+            match self.icu.peek().copied() {
+                Some(at) if self.pair(at) == Some(false) => {
+                    self.icu.next();
+                }
+                other => break other,
+            }
+        };
+        // Add the table's breaks that come before the next kept boundary.
+        let limit = icu_next.unwrap_or(self.bytes.len());
+        while self.scan < limit {
+            let at = self.scan;
+            self.scan += 1;
+            if self.pair(at) == Some(true) {
+                return Some(at);
+            }
+        }
+        let at = self.icu.next()?;
+        self.scan = self.scan.max(at + 1);
+        Some(at)
+    }
 }
 
 /// Whether Blink's fast table allows a break between printable ASCII

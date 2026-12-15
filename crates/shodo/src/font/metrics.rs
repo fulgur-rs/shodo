@@ -209,43 +209,12 @@ impl FontCollection {
         super::record_metric_font_ref_open();
         let font = FontRef::from_index(data.data.as_ref(), data.index).ok()?;
         let vertical = vertical_metrics_from_font(&font, size, coords);
-        if self.metric_overrides(id).is_none() {
-            return vertical;
-        }
-        let horizontal =
-            self.overridden(id, size, horizontal_metrics_from_font(&font, size, coords));
-        self.overridden_vertical(id, size, horizontal, vertical)
-    }
-
-    /// Upright metrics of a face with metric override descriptors. An
-    /// overridden ascent or descent replaces the vhea (or em box) extents with
-    /// the overridden ascent + descent split evenly around the central
-    /// baseline, as Blink centers a font's height there; an overridden line
-    /// gap replaces the vertical line gap.
-    fn overridden_vertical(
-        &self,
-        id: FontId,
-        size: f32,
-        horizontal: FontMetrics,
-        vertical: Option<VerticalFontMetrics>,
-    ) -> Option<VerticalFontMetrics> {
-        let Some([ascent, descent, line_gap]) = self.metric_overrides(id) else {
+        let Some(overrides) = self.metric_overrides(id) else {
             return vertical;
         };
-        let mut v = vertical.unwrap_or(VerticalFontMetrics {
-            ascent: size / 2.0,
-            descent: size / 2.0,
-            line_gap: 0.0,
-        });
-        if ascent.is_some() || descent.is_some() {
-            let half = (horizontal.ascent + horizontal.descent) / 2.0;
-            v.ascent = half;
-            v.descent = half;
-        }
-        if let Some(line_gap) = line_gap {
-            v.line_gap = line_gap * size;
-        }
-        Some(v)
+        let horizontal =
+            self.overridden(id, size, horizontal_metrics_from_font(&font, size, coords));
+        overridden_vertical(overrides, size, horizontal, vertical)
     }
 
     /// Resolve both metric sets from the caller's already acquired face.
@@ -276,12 +245,12 @@ impl FontCollection {
         let vertical = font
             .as_ref()
             .and_then(|font| vertical_metrics_from_font(font, size, coords));
-        let vertical = match (&font, horizontal) {
-            (Some(font), Some(_)) if self.metric_overrides(id).is_some() => {
+        let vertical = match (&font, horizontal, self.metric_overrides(id)) {
+            (Some(font), Some(_), Some(overrides)) => {
                 // `horizontal` is rounded; center the unrounded height.
                 let exact =
                     self.overridden(id, size, horizontal_metrics_from_font(font, size, coords));
-                self.overridden_vertical(id, size, exact, vertical)
+                overridden_vertical(overrides, size, exact, vertical)
             }
             _ => vertical,
         };
@@ -407,6 +376,33 @@ impl FontCollection {
             advance: advance.to_f32(),
         }
     }
+}
+
+/// Upright metrics of a face with metric override descriptors. An
+/// overridden ascent or descent replaces the vhea (or em box) extents with
+/// the overridden ascent + descent split evenly around the central
+/// baseline, as Blink centers a font's height there; an overridden line
+/// gap replaces the vertical line gap.
+fn overridden_vertical(
+    [ascent, descent, line_gap]: [Option<f32>; 3],
+    size: f32,
+    horizontal: FontMetrics,
+    vertical: Option<VerticalFontMetrics>,
+) -> Option<VerticalFontMetrics> {
+    let mut v = vertical.unwrap_or(VerticalFontMetrics {
+        ascent: size / 2.0,
+        descent: size / 2.0,
+        line_gap: 0.0,
+    });
+    if ascent.is_some() || descent.is_some() {
+        let half = (horizontal.ascent + horizontal.descent) / 2.0;
+        v.ascent = half;
+        v.descent = half;
+    }
+    if let Some(line_gap) = line_gap {
+        v.line_gap = line_gap * size;
+    }
+    Some(v)
 }
 fn horizontal_metrics_from_font(
     font: &FontRef<'_>,

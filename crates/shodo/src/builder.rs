@@ -365,9 +365,6 @@ impl ParagraphBuilder {
     ///     .close_inline();
     /// ```
     pub fn set_inline_edge_percents(&mut self, percents: InlineEdgePercents) -> &mut Self {
-        if self.error.is_some() {
-            return self;
-        }
         self.update_basis_edges("set_inline_edge_percents", |edges| {
             edges.percents = percents;
         })
@@ -410,9 +407,6 @@ impl ParagraphBuilder {
     ///     .close_inline();
     /// ```
     pub fn set_inline_edge_resolver(&mut self, resolver: InlineEdgeResolver) -> &mut Self {
-        if self.error.is_some() {
-            return self;
-        }
         self.update_basis_edges("set_inline_edge_resolver", |edges| {
             edges.resolver = Some(resolver);
         })
@@ -423,6 +417,9 @@ impl ParagraphBuilder {
         what: &'static str,
         update: impl FnOnce(&mut BasisEdges),
     ) -> &mut Self {
+        if self.error.is_some() {
+            return self;
+        }
         match self.items.last_mut() {
             Some(RawItem::Open { percents: slot, .. }) => {
                 let mut edges = slot.take().map(|edges| *edges).unwrap_or_default();
