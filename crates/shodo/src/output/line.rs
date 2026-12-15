@@ -792,8 +792,23 @@ impl Line {
                 let border_start = record.inline_start.to_f32() + lead_margin;
                 let border_size = record.inline_size.to_f32() - lead_margin - trail_margin;
                 let baseline = (self.baseline + self.block_shifts[index]).to_f32();
-                let content_top = baseline - m.ascent;
                 let content_height = m.ascent + m.descent;
+                // The content area is the primary font's ascent + descent box,
+                // placed on the dominant baseline of the box's parent (CSS
+                // Writing Modes 4 §4.2). On a central baseline the box is
+                // centered on it; on an alphabetic baseline its ascent lies
+                // on the line-over side, which is block-end in vertical-lr.
+                let parent_style = info.parent.map_or(0, |p| self.data.boxes[p as usize].style);
+                let writing_mode = self.data.style.writing_mode;
+                let content_top = if writing_mode
+                    .is_upright(self.data.styles[parent_style as usize].text_orientation)
+                {
+                    baseline - content_height / 2.0
+                } else if writing_mode.line_over_is_block_end() {
+                    baseline - m.descent
+                } else {
+                    baseline - m.ascent
+                };
                 let above = e.padding.block_start + e.border.block_start;
                 let below = e.padding.block_end + e.border.block_end;
                 Fragment::InlineBox(InlineBoxFragment {

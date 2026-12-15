@@ -3832,3 +3832,95 @@ fn vertical_kerning_none_restores_nominal_vmtx_advance() {
     );
     assert_eq!(glyphs(&disabled_line)[0].advance, 16.0);
 }
+
+/// Places a span in the line and returns its content rectangle's block start
+/// and size, and the box's baseline.
+fn inline_box_block_extent(mode: WritingMode, orientation: TextOrientation) -> (f32, f32, f32) {
+    let limits = Limits::default();
+    let fonts = FontCollection::with_options(
+        &limits,
+        FontOptions {
+            system_fonts: false,
+            ..Default::default()
+        },
+    );
+    fonts
+        .register_face(
+            include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf").to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: "Shodo Fixture Latin".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut style = style(mode, orientation);
+    style.root.font_families = vec![FontFamily::Named("Shodo Fixture Latin".into())];
+    let child = style.root.clone();
+    let mut builder = ParagraphBuilder::new(&style, &limits);
+    builder
+        .open_inline(NodeId(2), &child, InlineEdges::default())
+        .push_text(TextSource::Generated { node: NodeId(3) }, "aa")
+        .close_inline();
+    let paragraph = builder.build(&mut LayoutContext::new(), &fonts).unwrap();
+    let line = first_line(
+        &paragraph,
+        100.0,
+        &LineOptions::default(),
+        &AtomicSizes::EMPTY,
+    );
+    let span = line
+        .fragments()
+        .find_map(|fragment| match fragment {
+            Fragment::InlineBox(span) => Some(span),
+            _ => None,
+        })
+        .unwrap();
+    (
+        span.content_rect.block_start,
+        span.content_rect.block_size,
+        span.baseline,
+    )
+}
+
+#[test]
+fn inline_box_content_area_follows_the_dominant_baseline() {
+    // The content area is the font's ascent + descent box in every mode.
+    let (top, size, baseline) =
+        inline_box_block_extent(WritingMode::HorizontalTb, TextOrientation::Mixed);
+    let ascent = baseline - top;
+    let descent = size - ascent;
+    assert!(ascent > descent, "fixture font must be asymmetric");
+    for (mode, orientation, expected_above_baseline) in [
+        // Central baseline: the box is centered on it (Chromium places the
+        // em box of a vertical span around the central baseline).
+        (WritingMode::VerticalRl, TextOrientation::Mixed, size / 2.0),
+        (WritingMode::VerticalLr, TextOrientation::Mixed, size / 2.0),
+        (
+            WritingMode::VerticalRl,
+            TextOrientation::Upright,
+            size / 2.0,
+        ),
+        (
+            WritingMode::VerticalLr,
+            TextOrientation::Upright,
+            size / 2.0,
+        ),
+        // Alphabetic baseline: the ascent is on the line-over side, which is
+        // block-start in vertical-rl and block-end in vertical-lr.
+        (WritingMode::VerticalRl, TextOrientation::Sideways, ascent),
+        (WritingMode::VerticalLr, TextOrientation::Sideways, descent),
+        (WritingMode::SidewaysRl, TextOrientation::Mixed, ascent),
+    ] {
+        let (top, actual_size, baseline) = inline_box_block_extent(mode, orientation);
+        assert!(
+            (actual_size - size).abs() < 1.0 / 64.0,
+            "{mode:?} {orientation:?}"
+        );
+        assert!(
+            (baseline - top - expected_above_baseline).abs() < 1.0 / 64.0,
+            "{mode:?} {orientation:?}: {} vs {expected_above_baseline}",
+            baseline - top
+        );
+    }
+}
