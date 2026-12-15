@@ -523,7 +523,11 @@ pub(crate) fn analyze_breaks(
         let mut upstream_span = 0;
         let mut first_item = 0;
         let mut grapheme = 0;
-        for at in line.segment_str(segment_text) {
+        let mut boundaries: Vec<usize> = line.segment_str(segment_text).collect();
+        if matches!(profile.word, 0 | 2) && profile.strict != 3 {
+            boundaries = tailor_ascii_pairs(segment_text, boundaries);
+        }
+        for at in boundaries {
             // ICU's Normal mode relaxes CJ as well as CJK hyphen-like
             // characters. CSS Text §6.2 only permits CJ (small kana and
             // prolonged sound marks) in Loose mode. Tailor the projected
@@ -713,6 +717,63 @@ pub(crate) fn analyze_breaks(
         opportunities,
     }
 }
+/// Replace the opportunities between two printable ASCII characters with
+/// Blink's fast line-break table, which browsers follow instead of UAX #14
+/// for compatibility (Chromium `LineBreakData::FillAscii`). For example it
+/// keeps `!A` together, where UAX #14 breaks after the `!`, and breaks after
+/// `?` and before `(` following some punctuation.
+fn tailor_ascii_pairs(text: &str, icu: Vec<usize>) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let printable = |b: u8| (b'!'..=0x7f).contains(&b);
+    let pair = |at: usize| {
+        (at > 0 && at < bytes.len() && printable(bytes[at - 1]) && printable(bytes[at])).then(
+            || {
+                ascii_pair_breaks(
+                    at.checked_sub(2).map(|i| bytes[i]),
+                    bytes[at - 1],
+                    bytes[at],
+                )
+            },
+        )
+    };
+    let mut tailored: Vec<usize> = icu
+        .into_iter()
+        .filter(|at| pair(*at) != Some(false))
+        .collect();
+    let before = tailored.len();
+    tailored.extend((1..bytes.len()).filter(|at| pair(*at) == Some(true)));
+    if tailored.len() > before {
+        tailored.sort_unstable();
+        tailored.dedup();
+    }
+    tailored
+}
+
+/// Whether Blink's fast table allows a break between printable ASCII
+/// characters `last` and `next`; `before` is the character before `last`.
+fn ascii_pair_breaks(before: Option<u8>, last: u8, next: u8) -> bool {
+    // Between '-' and a digit, a minus sign keeps the number, while
+    // 'ABCD-1234' and '1234-5678' may break (Blink `ShouldBreakFast`).
+    if last == b'-' && next.is_ascii_digit() {
+        return before.is_some_and(|b| b.is_ascii_alphanumeric());
+    }
+    if matches!(
+        last,
+        b'$' | b'\'' | b'(' | b'/' | b'0'..=b'9' | b'<' | b'@' | b'A'..=b'Z' | b'['
+            | b'^'..=b'`' | b'a'..=b'z' | b'{' | 0x7f
+    ) || matches!(
+        next,
+        b'!' | b')' | b',' | b'.' | b'/' | b':' | b';' | b'?' | b']' | b'}'
+    ) {
+        return false;
+    }
+    match last {
+        b'-' => next != b'$',
+        b'?' => !matches!(next, b'"' | b'\''),
+        _ => matches!(next, b'(' | b'<' | b'[' | b'{'),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BreakAnalysis, analyze_breaks};
@@ -989,6 +1050,48 @@ mod tests {
             // anywhere; source byte positions are not new character cuts.
             assert!(breaks.opportunities.iter().all(|o| o.offset != 9));
         }
+    }
+
+    #[test]
+    fn ascii_pairs_follow_the_browser_table() {
+        let class =
+            |text: &str, at: u32, style: InlineStyle| analyze(text, style, true).at(at).class;
+        let normal = InlineStyle::default;
+        // UAX #14 breaks after '!' before a letter; browsers keep "!A".
+        assert_eq!(class("!A", 1, normal()), BreakClass::Prohibited);
+        // Browsers break after '?' and before '(' after some punctuation,
+        // which UAX #14 does not.
+        assert_eq!(class("?A", 1, normal()), BreakClass::Allowed);
+        assert_eq!(class("?\"", 1, normal()), BreakClass::Prohibited);
+        assert_eq!(class("!(", 1, normal()), BreakClass::Allowed);
+        assert_eq!(class("a(", 1, normal()), BreakClass::Prohibited);
+        // A hyphen breaks before letters, and before digits only after an
+        // alphanumeric (not a minus sign).
+        assert_eq!(class("a-b", 2, normal()), BreakClass::Allowed);
+        assert_eq!(class("a-1", 2, normal()), BreakClass::Allowed);
+        assert_eq!(class("(-1", 2, normal()), BreakClass::Prohibited);
+        assert_eq!(class("-1", 1, normal()), BreakClass::Prohibited);
+        assert_eq!(class("a-$", 2, normal()), BreakClass::Prohibited);
+        // Spaces and non-ASCII neighbors keep UAX #14.
+        assert_eq!(class("a b", 2, normal()), BreakClass::Allowed);
+        assert_eq!(class("!\u{3042}", 1, normal()), BreakClass::Allowed);
+        // Keep-all uses the table; break-all and anywhere keep their own
+        // rules.
+        let keep_all = InlineStyle {
+            word_break: WordBreak::KeepAll,
+            ..InlineStyle::default()
+        };
+        assert_eq!(class("!A", 1, keep_all), BreakClass::Prohibited);
+        let break_all = InlineStyle {
+            word_break: WordBreak::BreakAll,
+            ..InlineStyle::default()
+        };
+        assert_eq!(class("aa", 1, break_all), BreakClass::Allowed);
+        let anywhere = InlineStyle {
+            line_break: LineBreak::Anywhere,
+            ..InlineStyle::default()
+        };
+        assert_eq!(class("!A", 1, anywhere), BreakClass::Allowed);
     }
 
     #[test]
