@@ -103,6 +103,8 @@ pub(crate) struct PartialLine {
     fallbacks: Candidates,
     emergencies: Candidates,
     hyphens: Candidates,
+    /// `auto-phrase` hyphens, tried with the fallback breaks.
+    fallback_hyphens: Candidates,
     floats: Vec<(usize, NodeId, u32)>,
     threshold_cursor: usize,
     float_index: usize,
@@ -171,6 +173,7 @@ impl PartialLine {
             + self.fallbacks.bytes()
             + self.emergencies.bytes()
             + self.hyphens.bytes()
+            + self.fallback_hyphens.bytes()
             + self.floats.capacity() * std::mem::size_of::<(usize, NodeId, u32)>()
     }
     /// Prepare prefix/frontier searches only when a float or a narrower
@@ -194,6 +197,7 @@ impl PartialLine {
             super::range::Cursor::new(data, start, self.offset.add(indent, sat), atomics, cx);
         let mut natural_widths = Vec::with_capacity(units.len());
         let mut hyphens = Candidates::default();
+        let mut fallback_hyphens = Candidates::default();
         let mut prefix = vec![decoration::width(data, start, true, sat)];
         let mut thresholds = Vec::new();
         let mut breaks = Candidates::default();
@@ -259,7 +263,12 @@ impl PartialLine {
                         cx,
                         sat,
                     );
-                    required.map(|required| (&mut hyphens, required))
+                    let list = if u.emergency_min_content {
+                        &mut hyphens
+                    } else {
+                        &mut fallback_hyphens
+                    };
+                    required.map(|required| (list, required))
                 }
                 BreakClass::Allowed if viable => Some((
                     &mut breaks,
@@ -302,6 +311,7 @@ impl PartialLine {
         self.fallbacks = fallbacks;
         self.emergencies = emergencies;
         self.hyphens = hyphens;
+        self.fallback_hyphens = fallback_hyphens;
         self.floats = floats;
         true
     }
@@ -326,7 +336,10 @@ impl PartialLine {
             i
         } else {
             let hyphen = (self.scan.reason == crate::output::BreakReason::Regular)
-                .then(|| self.hyphens.candidates.last().copied())
+                .then(|| {
+                    let last = |list: &Candidates| list.candidates.last().copied();
+                    last(&self.hyphens).max(last(&self.fallback_hyphens))
+                })
                 .flatten()
                 .filter(|(end, _)| {
                     super::pulled_end(&self.data, *end, self.scan.end) == self.scan.end
@@ -342,7 +355,10 @@ impl PartialLine {
             end
         };
         let normal = self.breaks.select(i, limit);
-        let fallback = self.fallbacks.select(i, limit);
+        let fallback = self
+            .fallbacks
+            .select(i, limit)
+            .max(self.fallback_hyphens.select(i, limit));
         let emergency = self.emergencies.select(i, limit);
         let fitting_hyphen = self.hyphens.select(i, limit);
         let preferred = normal.into_iter().chain(fitting_hyphen).max();
@@ -355,15 +371,14 @@ impl PartialLine {
                 .chain(self.fallbacks.candidates.first().map(|c| c.0))
                 .chain(self.emergencies.candidates.first().map(|c| c.0))
                 .chain(self.hyphens.candidates.first().map(|c| c.0))
+                .chain(self.fallback_hyphens.candidates.first().map(|c| c.0))
                 .min()
                 .unwrap_or(self.scan.end)
         });
-        let hyphen = self
-            .hyphens
-            .candidates
-            .binary_search_by_key(&end, |c| c.0)
-            .ok()
-            .map(|_| end);
+        let hyphen = [&self.hyphens, &self.fallback_hyphens]
+            .iter()
+            .any(|list| list.candidates.binary_search_by_key(&end, |c| c.0).is_ok())
+            .then_some(end);
         (super::pulled_end(&self.data, end, self.scan.end), hyphen)
     }
 }
@@ -473,6 +488,7 @@ pub(super) fn resolve(
             fallbacks: Candidates::default(),
             emergencies: Candidates::default(),
             hyphens: Candidates::default(),
+            fallback_hyphens: Candidates::default(),
             floats: Vec::new(),
             threshold_cursor: 0,
             float_index: 0,

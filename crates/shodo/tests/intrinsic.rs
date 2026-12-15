@@ -335,5 +335,51 @@ fn auto_phrase_soft_hyphens_break_only_an_overflowing_line() {
         // A line narrower than the word still hyphenates.
         let line = common::first_line(&p, 0.0, &LineOptions::default(), &shodo::AtomicSizes::EMPTY);
         assert_eq!(line.text_range(), 0..5, "{lang}");
+        // An unhyphenated break that fits comes first, as in browsers.
+        let p = build(&root, |b| {
+            b.push_text(
+                TextSource::Generated { node: NodeId(1) },
+                "a con\u{ad}sid\u{ad}era\u{ad}tion",
+            );
+        });
+        let mut cx = LayoutContext::new();
+        for (width, end) in [(200.0, 21), (60.0, 2), (40.0, 2), (5.0, 2)] {
+            let shodo::LineResult::Line(retry) = p.next_line(
+                &mut cx,
+                p.start_token(),
+                &LineOptions::default(),
+                &shodo::LineConstraint::new(width),
+                &shodo::AtomicSizes::EMPTY,
+            ) else {
+                panic!("line at {width}")
+            };
+            let fresh = common::first_line(
+                &p,
+                width,
+                &LineOptions::default(),
+                &shodo::AtomicSizes::EMPTY,
+            );
+            assert_eq!(fresh.text_range().end, end, "{lang} {width}");
+            assert_eq!(retry.text_range(), fresh.text_range(), "{lang} {width}");
+        }
+        // Past the space, a line too narrow for the word hyphenates at the
+        // last soft hyphen that fits.
+        let token = common::first_line(
+            &p,
+            60.0,
+            &LineOptions::default(),
+            &shodo::AtomicSizes::EMPTY,
+        )
+        .break_token();
+        let shodo::LineResult::Line(second) = p.next_line(
+            &mut LayoutContext::new(),
+            token,
+            &LineOptions::default(),
+            &shodo::LineConstraint::new(80.0),
+            &shodo::AtomicSizes::EMPTY,
+        ) else {
+            panic!("second line")
+        };
+        assert_eq!(second.text_range(), 2..12, "{lang}");
     }
 }
