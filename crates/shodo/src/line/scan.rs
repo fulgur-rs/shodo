@@ -101,7 +101,10 @@ impl CandidateMeasure {
         let (break_end, suffix) = if candidates
             && matches!(
                 unit.break_after,
-                BreakClass::Allowed | BreakClass::Emergency | BreakClass::Hyphen
+                BreakClass::Allowed
+                    | BreakClass::Emergency
+                    | BreakClass::Fallback
+                    | BreakClass::Hyphen
             ) {
             candidate_end(data, end, atomics, cx, sat)
         } else {
@@ -321,6 +324,7 @@ pub(super) fn scan(
     let mut taken_hyphen = None;
     let mut first_hyphen = None;
     let mut last_emergency: Option<usize> = None;
+    let mut last_fallback: Option<usize> = None;
     let mut overflowing = false;
     let mut tail = Tail::default();
     let mut spacing = super::spacing_summary::Cursor::default();
@@ -333,6 +337,10 @@ pub(super) fn scan(
     // Break candidates after the latest verified break whose measurement
     // waits until the line overflows, in line order.
     let mut pending: std::collections::VecDeque<Deferred> = Default::default();
+    // `auto-phrase` hyphens, which browsers try only once no unhyphenated
+    // phrase or normal break fits, wait in their own queue.
+    let mut fallback_pending: std::collections::VecDeque<Deferred> = Default::default();
+    let mut last_fallback_hyphen: Option<(usize, bool)> = None;
     let reason = loop {
         // A line that ends here without overflowing still has to fit at its
         // last opportunity, whose edge reshape may have been deferred. Box
@@ -368,6 +376,8 @@ pub(super) fn scan(
                 if let Some(reason) = take_fallback(
                     start,
                     &mut last_break,
+                    last_fallback_hyphen,
+                    last_fallback,
                     last_emergency,
                     &mut first_hyphen,
                     &mut taken_hyphen,
@@ -525,9 +535,26 @@ pub(super) fn scan(
             ) {
                 last_break = Some(b);
             }
+            if last_break.is_none()
+                && let Some(b) = settle(
+                    data,
+                    start,
+                    &mut fallback_pending,
+                    &mut first_hyphen,
+                    flags,
+                    options,
+                    available,
+                    cx,
+                    sat,
+                )
+            {
+                last_fallback_hyphen = Some(b);
+            }
             if let Some(reason) = take_fallback(
                 start,
                 &mut last_break,
+                last_fallback_hyphen,
+                last_fallback,
                 last_emergency,
                 &mut first_hyphen,
                 &mut taken_hyphen,
@@ -589,7 +616,7 @@ pub(super) fn scan(
                         taken_hyphen = Some(i);
                         break BreakReason::Regular;
                     }
-                } else {
+                } else if unit.emergency_min_content {
                     defer_candidate(
                         Deferred::Hyphen(hyphen),
                         data,
@@ -603,6 +630,30 @@ pub(super) fn scan(
                         cx,
                         sat,
                     );
+                } else {
+                    defer_candidate(
+                        Deferred::Hyphen(hyphen),
+                        data,
+                        start,
+                        &mut fallback_pending,
+                        &mut last_fallback_hyphen,
+                        &mut first_hyphen,
+                        flags,
+                        options,
+                        available,
+                        cx,
+                        sat,
+                    );
+                }
+            }
+            BreakClass::Fallback if viable => {
+                if overflowing {
+                    break BreakReason::Regular;
+                }
+                if measure.required_width(data, &spacing, edge_delta, flags, options, sat)
+                    <= available
+                {
+                    last_fallback = Some(i);
                 }
             }
             BreakClass::Emergency if viable => {
@@ -644,8 +695,9 @@ pub(super) fn scan(
 }
 
 /// The break an overflowing line falls back to, in priority order: the last
-/// verified break (hyphenated when its edge says so), the last emergency
-/// break, then the first measurable hyphen. The chosen break truncates
+/// verified break (hyphenated when its edge says so), the later of the last
+/// fallback hyphen and the last fallback break, the last emergency break,
+/// then the first measurable hyphen. The chosen break truncates
 /// `widths` and moves `i` back to it. Only the regular and hyphen arms set
 /// `taken_hyphen`; an emergency break leaves it unchanged. `None` changes
 /// nothing.
@@ -653,6 +705,8 @@ pub(super) fn scan(
 fn take_fallback(
     start: usize,
     last_break: &mut Option<(usize, bool)>,
+    last_fallback_hyphen: Option<(usize, bool)>,
+    last_fallback: Option<usize>,
     last_emergency: Option<usize>,
     first_hyphen: &mut Option<usize>,
     taken_hyphen: &mut Option<usize>,
@@ -661,6 +715,12 @@ fn take_fallback(
 ) -> Option<BreakReason> {
     let (b, hyphen, reason) = if let Some((b, edge)) = last_break.take() {
         (b, Some(edge.then_some(b)), BreakReason::Regular)
+    } else if let Some((b, edge)) =
+        last_fallback_hyphen.filter(|(b, _)| last_fallback.is_none_or(|f| *b > f))
+    {
+        (b, Some(edge.then_some(b)), BreakReason::Regular)
+    } else if let Some(b) = last_fallback {
+        (b, None, BreakReason::Regular)
     } else if let Some(b) = last_emergency {
         (b, None, BreakReason::Emergency)
     } else {

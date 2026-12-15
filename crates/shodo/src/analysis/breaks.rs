@@ -1,4 +1,5 @@
 //! Whole-IFC segmentation with CSS tailoring and explicit emergency breaks.
+use crate::analysis::phrase;
 use crate::analysis::units::BreakClass;
 use crate::analysis::whitespace::Processed;
 use crate::analysis::{Item, ItemKind};
@@ -194,7 +195,7 @@ impl BreakAnalysis {
             let standard = match opportunity.class {
                 BreakClass::Prohibited => SoftBreakOpportunity::Prohibited,
                 BreakClass::Allowed => SoftBreakOpportunity::Allowed,
-                BreakClass::Emergency => SoftBreakOpportunity::Emergency,
+                BreakClass::Emergency | BreakClass::Fallback => SoftBreakOpportunity::Emergency,
                 BreakClass::Hyphen => SoftBreakOpportunity::Hyphen,
                 BreakClass::Mandatory => unreachable!(),
             };
@@ -324,9 +325,11 @@ pub(crate) fn source_cursor_ranges(input: &Processed) -> Vec<std::ops::RangeIncl
         .collect()
 }
 
-// At most 4*4*2=32 active profiles can each run a segmenter pass,
-// independently of the number of distinct inline styles. Manual uses ICU's
-// normal word option but needs its own post-filtering profile.
+// At most 5*4*2=40 active profiles can each run a segmenter pass (two for
+// phrases), independently of the number of distinct inline styles. Manual
+// uses ICU's normal word option but needs its own post-filtering profile.
+// Japanese `auto-phrase` is its own profile; in other languages it breaks
+// like `normal`, as in browsers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Profile {
     strict: u8,
@@ -342,6 +345,7 @@ impl Profile {
             .split('-')
             .next()
             .unwrap_or("");
+        let ja = lang.eq_ignore_ascii_case("ja");
         Self {
             strict: match s.line_break {
                 LineBreak::Auto | LineBreak::Normal => 0,
@@ -350,12 +354,13 @@ impl Profile {
                 LineBreak::Anywhere => 3,
             },
             word: match s.word_break {
+                WordBreak::AutoPhrase if ja => PHRASE,
                 WordBreak::Normal | WordBreak::AutoPhrase | WordBreak::BreakWord => 0,
                 WordBreak::BreakAll => 1,
                 WordBreak::KeepAll => 2,
                 WordBreak::Manual => 3,
             },
-            ja_zh: lang.eq_ignore_ascii_case("ja") || lang.eq_ignore_ascii_case("zh"),
+            ja_zh: ja || lang.eq_ignore_ascii_case("zh"),
         }
     }
 }
@@ -389,6 +394,9 @@ fn item_before_at(items: &[Item], first: usize, offset: u32) -> Option<&Item> {
                 )
         })
 }
+
+/// The word profile of Japanese `word-break: auto-phrase`.
+const PHRASE: u8 = 4;
 
 pub(crate) fn analyze_breaks(
     input: &Processed,
@@ -448,12 +456,6 @@ pub(crate) fn analyze_breaks(
         .map(|i| profiles[i.style as usize])
         .collect();
     for s in styles {
-        if s.word_break == WordBreak::AutoPhrase {
-            warnings.push(
-                WarningKind::Unsupported,
-                "phrase segmentation unavailable; using normal word breaks",
-            );
-        }
         if s.hyphens == Hyphens::Auto {
             warnings.push(
                 WarningKind::Unsupported,
@@ -495,42 +497,37 @@ pub(crate) fn analyze_breaks(
                 .collect::<String>()
         });
     for profile in active {
-        let mut options = LineBreakOptions::default();
-        options.strictness = Some(match profile.strict {
-            0 => LineBreakStrictness::Normal,
-            1 => LineBreakStrictness::Loose,
-            2 => LineBreakStrictness::Strict,
-            _ => LineBreakStrictness::Anywhere,
-        });
-        options.word_option = Some(match profile.word {
-            1 => LineBreakWordOption::BreakAll,
-            2 => LineBreakWordOption::KeepAll,
-            _ => LineBreakWordOption::Normal,
-        });
-        options.content_locale = profile.ja_zh.then_some(&ja);
-        #[cfg(feature = "complex-scripts")]
-        let line = LineSegmenter::new_auto(options);
-        #[cfg(not(feature = "complex-scripts"))]
-        let line = LineSegmenter::new_for_non_complex_scripts(options);
+        let segmenter = |word: LineBreakWordOption| {
+            let mut options = LineBreakOptions::default();
+            options.strictness = Some(match profile.strict {
+                0 => LineBreakStrictness::Normal,
+                1 => LineBreakStrictness::Loose,
+                2 => LineBreakStrictness::Strict,
+                _ => LineBreakStrictness::Anywhere,
+            });
+            options.word_option = Some(word);
+            options.content_locale = profile.ja_zh.then_some(&ja);
+            #[cfg(feature = "complex-scripts")]
+            let line = LineSegmenter::new_auto(options);
+            #[cfg(not(feature = "complex-scripts"))]
+            let line = LineSegmenter::new_for_non_complex_scripts(options);
+            line
+        };
         let segment_text = if profile.word == 3 && profile.strict != 3 {
             manual_text.as_deref().unwrap_or(&projection.text)
         } else {
             &projection.text
         };
-        // Segmenter boundaries ascend, and so do their upstream offsets:
+        // Marks the opportunity at projected boundary `at` with `class`. A
+        // fallback opportunity only replaces a prohibited one, and a phrase
+        // break only promotes a fallback one, so phrases never break where
+        // `normal` would not. Each pass
+        // gives ascending boundaries, and so ascending upstream offsets:
         // upstream is injective over the projection, so `graphemes` strictly
-        // ascends and a forward scan finds the unique binary-search match.
-        let mut upstream_span = 0;
-        let mut first_item = 0;
-        let mut grapheme = 0;
-        // Only the profiles that take the browser ASCII table tailor the
-        // boundaries; the others pass them through.
-        let boundaries = AsciiTailored::new(
-            segment_text,
-            line.segment_str(segment_text),
-            matches!(profile.word, 0 | 2) && profile.strict != 3,
-        );
-        for at in boundaries {
+        // ascends and a forward scan with the pass's own cursor finds the
+        // unique binary-search match.
+        let mut mark = |at: usize, class: BreakClass, phrase: bool, cursor: &mut [usize; 3]| {
+            let [upstream_span, first_item, grapheme] = cursor;
             // ICU's Normal mode relaxes CJ as well as CJK hyphen-like
             // characters. CSS Text §6.2 only permits CJ (small kana and
             // prolonged sound marks) in Loose mode. Tailor the projected
@@ -541,20 +538,63 @@ pub(crate) fn analyze_breaks(
                     .next()
                     .is_some_and(|c| lb.get(c) == props::LineBreak::ConditionalJapaneseStarter)
             {
-                continue;
+                return;
             }
-            let offset = projection.upstream_from(&mut upstream_span, at);
-            if let Some(item) = item_before_from(&input.items, &mut first_item, offset)
+            let offset = projection.upstream_from(upstream_span, at);
+            if let Some(item) = item_before_from(&input.items, first_item, offset)
                 && profiles[item.style as usize] == profile
             {
-                while graphemes.get(grapheme).is_some_and(|g| *g < offset) {
-                    grapheme += 1;
+                while graphemes.get(*grapheme).is_some_and(|g| *g < offset) {
+                    *grapheme += 1;
                 }
-                if graphemes.get(grapheme) == Some(&offset) {
-                    opportunities[grapheme].class = BreakClass::Allowed;
-                    opportunities[grapheme].min_content = true;
+                let current = graphemes
+                    .get(*grapheme)
+                    .filter(|g| **g == offset)
+                    .map(|_| opportunities[*grapheme].class);
+                if match class {
+                    BreakClass::Fallback => current == Some(BreakClass::Prohibited),
+                    BreakClass::Allowed if phrase => current == Some(BreakClass::Fallback),
+                    _ => current.is_some(),
+                } {
+                    opportunities[*grapheme].class = class;
+                    opportunities[*grapheme].min_content = class == BreakClass::Allowed;
                 }
             }
+        };
+        let word = match profile.word {
+            1 => LineBreakWordOption::BreakAll,
+            2 | PHRASE => LineBreakWordOption::KeepAll,
+            _ => LineBreakWordOption::Normal,
+        };
+        // Only the profiles that take the browser ASCII table tailor the
+        // boundaries; the others pass them through.
+        let ascii = matches!(profile.word, 0 | 2 | PHRASE) && profile.strict != 3;
+        let mut cursor = [0; 3];
+        for at in AsciiTailored::new(
+            segment_text,
+            segmenter(word).segment_str(segment_text),
+            ascii,
+        ) {
+            mark(at, BreakClass::Allowed, false, &mut cursor);
+        }
+        if profile.word == PHRASE {
+            // Phrases keep kana and kanji together as `keep-all` does. The
+            // `normal` opportunities stay as a fallback for a line that
+            // overflows at every phrase break (Chromium retries such a line
+            // with normal breaks), which leaves min-content at the phrases.
+            let mut cursor = [0; 3];
+            for at in AsciiTailored::new(
+                segment_text,
+                segmenter(LineBreakWordOption::Normal).segment_str(segment_text),
+                ascii,
+            ) {
+                mark(at, BreakClass::Fallback, false, &mut cursor);
+            }
+            // The phrase model then adds the breaks between phrases.
+            let mut cursor = [0; 3];
+            phrase::phrase_boundaries(segment_text, |at| {
+                mark(at, BreakClass::Allowed, true, &mut cursor);
+            });
         }
     }
     let logical_end = projection.upstream(projection.text.len());
@@ -677,7 +717,14 @@ pub(crate) fn analyze_breaks(
             } else {
                 BreakClass::Hyphen
             };
-            o.min_content = o.class == BreakClass::Hyphen;
+            // Browsers lay `auto-phrase` text out without hyphenation and
+            // turn it back on only for a line that overflows, so its soft
+            // hyphens do not shrink min-content.
+            o.min_content = o.class == BreakClass::Hyphen && s.word_break != WordBreak::AutoPhrase;
+        } else if o.class == BreakClass::Fallback {
+            // `overflow-wrap: anywhere` makes every break count for
+            // min-content, the fallback ones included.
+            o.min_content = s.overflow_wrap == OverflowWrap::Anywhere;
         } else if o.class == BreakClass::Prohibited {
             #[cfg(not(feature = "complex-scripts"))]
             if s.word_break != WordBreak::Manual
@@ -1136,6 +1183,115 @@ mod tests {
             ..InlineStyle::default()
         };
         assert_eq!(class("!A", 1, anywhere), BreakClass::Allowed);
+    }
+
+    #[test]
+    fn japanese_auto_phrase_breaks_between_phrases_and_falls_back_to_normal() {
+        let style = |lang: &str| InlineStyle {
+            word_break: WordBreak::AutoPhrase,
+            lang: Some(lang.to_owned()),
+            ..InlineStyle::default()
+        };
+        // Offsets of each opportunity class, ignoring the paragraph start.
+        let classes = |text: &str, style: InlineStyle| {
+            let analysis = analyze(text, style, true);
+            let pick = |class| {
+                analysis
+                    .opportunities
+                    .iter()
+                    .filter(|o| o.class == class)
+                    .map(|o| (o.offset, o.min_content))
+                    .collect::<Vec<_>>()
+            };
+            (
+                pick(BreakClass::Allowed),
+                pick(BreakClass::Fallback),
+                pick(BreakClass::Emergency),
+            )
+        };
+        // 東京へ|行きましょう。: one phrase break, after へ (9 bytes); every
+        // other boundary that `normal` allows is a fallback break that does
+        // not count for min-content (none before the small kana ょ).
+        let text = "東京へ行きましょう。";
+        let (allowed, fallback, emergency) = classes(text, style("ja"));
+        assert_eq!(allowed, [(9, true)]);
+        assert_eq!(
+            fallback,
+            [3, 6, 12, 15, 18, 24].map(|at| (at, false)).to_vec()
+        );
+        assert_eq!(emergency, []);
+        // A phrase never breaks where `normal` does not, as after the
+        // opening quotation mark before a run.
+        assert_eq!(classes("\"東京\"へ", style("ja")).0, []);
+        // Japanese with a region subtag still takes phrases.
+        assert_eq!(classes(text, style("ja-JP")).0, [(9, true)]);
+        // Other languages break as normal.
+        let normal = classes(
+            text,
+            InlineStyle {
+                lang: Some("ja".to_owned()),
+                ..InlineStyle::default()
+            },
+        );
+        assert_eq!(
+            classes(text, style("zh")),
+            classes(
+                text,
+                InlineStyle {
+                    lang: Some("zh".to_owned()),
+                    ..InlineStyle::default()
+                }
+            )
+        );
+        assert_eq!(
+            normal.0.iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+            [3, 6, 9, 12, 15, 18, 24]
+        );
+        // A run of kana and kanji breaks before Latin letters.
+        let (allowed, _, _) = classes("ロゴがUnicode", style("ja"));
+        assert_eq!(allowed, [(9, true)]);
+        // overflow-wrap keeps the fallback breaks ahead of its own emergency
+        // breaks; `anywhere` makes both count for min-content.
+        for (overflow_wrap, min_content) in [
+            (OverflowWrap::BreakWord, false),
+            (OverflowWrap::Anywhere, true),
+        ] {
+            let (allowed, fallback, emergency) = classes(
+                text,
+                InlineStyle {
+                    overflow_wrap,
+                    ..style("ja")
+                },
+            );
+            assert_eq!(allowed, [(9, true)]);
+            assert_eq!(
+                fallback,
+                [3, 6, 12, 15, 18, 24].map(|at| (at, min_content)).to_vec()
+            );
+            assert_eq!(emergency, [(21, min_content), (27, min_content)]);
+        }
+    }
+
+    #[test]
+    fn auto_phrase_soft_hyphens_do_not_count_for_min_content() {
+        let normal = analyze("con\u{ad}sid", InlineStyle::default(), true).at(5);
+        assert_eq!(
+            (normal.class, normal.min_content),
+            (BreakClass::Hyphen, true)
+        );
+        for lang in ["en", "ja"] {
+            let style = InlineStyle {
+                word_break: WordBreak::AutoPhrase,
+                lang: Some(lang.to_owned()),
+                ..InlineStyle::default()
+            };
+            let phrase = analyze("con\u{ad}sid", style, true).at(5);
+            assert_eq!(
+                (phrase.class, phrase.min_content),
+                (BreakClass::Hyphen, false),
+                "{lang}"
+            );
+        }
     }
 
     #[test]

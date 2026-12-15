@@ -450,6 +450,7 @@ impl Paragraph {
                     class,
                     crate::analysis::units::BreakClass::Allowed
                         | crate::analysis::units::BreakClass::Emergency
+                        | crate::analysis::units::BreakClass::Fallback
                 ) {
                     // Preserve the transformed opportunity beyond markers
                     // inside a source grapheme whose trailing scalar was consumed.

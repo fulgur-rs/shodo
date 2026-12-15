@@ -691,7 +691,9 @@ impl Paragraph {
                     kept_total_spacing = total_spacing.summary(Some(data)).width(&mut sat);
                 }
             }
-            let hyphen = if u.break_after == BreakClass::Hyphen {
+            // A hyphen opportunity that does not count for min-content
+            // (`auto-phrase`) carries that in `emergency_min_content`.
+            let hyphen = if u.break_after == BreakClass::Hyphen && u.emergency_min_content {
                 super::hyphen::line(data, word_unit, i + 1, cx, &mut sat)
                     .map(|windows| super::windows::cost(data, &windows, i + 1, &mut sat))
             } else {
@@ -699,7 +701,8 @@ impl Paragraph {
             };
             let breaks_here = u.break_after == BreakClass::Allowed
                 || hyphen.is_some()
-                || u.break_after == BreakClass::Emergency && u.emergency_min_content;
+                || matches!(u.break_after, BreakClass::Emergency | BreakClass::Fallback)
+                    && u.emergency_min_content;
             let cut = deferred.take().or_else(|| {
                 breaks_here.then(|| (i + 1, hyphen.map(|delta| (delta, word_spacing.clone()))))
             });
