@@ -212,7 +212,8 @@ pub enum WordBreak {
     /// Japanese (`lang` `ja`) breaks between phrases found by a BudouX
     /// model, as browsers do, and keeps kana and kanji together elsewhere.
     /// A line that overflows at every phrase break breaks as `Normal`.
-    /// Other languages break as `Normal`. Soft hyphens do not break.
+    /// Other languages break as `Normal`. Soft hyphens do not count toward
+    /// min-content.
     AutoPhrase,
     /// Legacy keyword equivalent to `Normal` plus `OverflowWrap::Anywhere`.
     BreakWord,

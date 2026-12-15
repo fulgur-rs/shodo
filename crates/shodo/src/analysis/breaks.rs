@@ -712,17 +712,15 @@ pub(crate) fn analyze_breaks(
                     )
                 })
             });
-            // `auto-phrase` turns hyphenation off, as in browsers.
-            o.class = if s.hyphens == Hyphens::None
-                || s.word_break == WordBreak::AutoPhrase
-                || mandatory_follows
-                || space_follows
-            {
+            o.class = if s.hyphens == Hyphens::None || mandatory_follows || space_follows {
                 BreakClass::Prohibited
             } else {
                 BreakClass::Hyphen
             };
-            o.min_content = o.class == BreakClass::Hyphen;
+            // Browsers lay `auto-phrase` text out without hyphenation and
+            // turn it back on only for a line that overflows, so its soft
+            // hyphens do not shrink min-content.
+            o.min_content = o.class == BreakClass::Hyphen && s.word_break != WordBreak::AutoPhrase;
         } else if o.class == BreakClass::Fallback {
             // `overflow-wrap: anywhere` makes every break count for
             // min-content, the fallback ones included.
@@ -1275,22 +1273,24 @@ mod tests {
     }
 
     #[test]
-    fn auto_phrase_turns_soft_hyphens_off() {
+    fn auto_phrase_soft_hyphens_do_not_count_for_min_content() {
+        let normal = analyze("con\u{ad}sid", InlineStyle::default(), true).at(5);
+        assert_eq!(
+            (normal.class, normal.min_content),
+            (BreakClass::Hyphen, true)
+        );
         for lang in ["en", "ja"] {
             let style = InlineStyle {
                 word_break: WordBreak::AutoPhrase,
-                hyphens: Hyphens::Manual,
                 lang: Some(lang.to_owned()),
                 ..InlineStyle::default()
             };
-            let analysis = analyze("con\u{ad}sid", style, true);
+            let phrase = analyze("con\u{ad}sid", style, true).at(5);
             assert_eq!(
-                analyze("con\u{ad}sid", InlineStyle::default(), true)
-                    .at(5)
-                    .class,
-                BreakClass::Hyphen
+                (phrase.class, phrase.min_content),
+                (BreakClass::Hyphen, false),
+                "{lang}"
             );
-            assert_eq!(analysis.at(5).class, BreakClass::Prohibited, "{lang}");
         }
     }
 

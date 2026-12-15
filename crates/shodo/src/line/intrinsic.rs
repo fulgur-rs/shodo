@@ -691,7 +691,9 @@ impl Paragraph {
                     kept_total_spacing = total_spacing.summary(Some(data)).width(&mut sat);
                 }
             }
-            let hyphen = if u.break_after == BreakClass::Hyphen {
+            // A hyphen opportunity that does not count for min-content
+            // (`auto-phrase`) carries that in `emergency_min_content`.
+            let hyphen = if u.break_after == BreakClass::Hyphen && u.emergency_min_content {
                 super::hyphen::line(data, word_unit, i + 1, cx, &mut sat)
                     .map(|windows| super::windows::cost(data, &windows, i + 1, &mut sat))
             } else {

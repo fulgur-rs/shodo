@@ -308,3 +308,32 @@ fn min_content_matches_lines_whose_breaks_pull_nested_box_ends() {
         assert_eq!(widest, min, "{first:?}");
     }
 }
+
+#[test]
+fn auto_phrase_soft_hyphens_break_only_an_overflowing_line() {
+    for lang in ["en", "ja"] {
+        let mut root = style();
+        root.root.word_break = WordBreak::AutoPhrase;
+        root.root.lang = Some(lang.into());
+        let p = build(&root, |b| {
+            b.push_text(
+                TextSource::Generated { node: NodeId(1) },
+                "con\u{ad}sid\u{ad}era\u{ad}tion",
+            );
+        });
+        // Min-content keeps the word whole, without hyphenation.
+        let sizes = p.intrinsic_sizes(
+            &mut LayoutContext::new(),
+            &LineOptions::default(),
+            &AtomicIntrinsics::EMPTY,
+        );
+        assert_eq!(
+            (sizes.min_content, sizes.max_content),
+            (130.0, 130.0),
+            "{lang}"
+        );
+        // A line narrower than the word still hyphenates.
+        let line = common::first_line(&p, 0.0, &LineOptions::default(), &shodo::AtomicSizes::EMPTY);
+        assert_eq!(line.text_range(), 0..5, "{lang}");
+    }
+}
