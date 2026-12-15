@@ -101,7 +101,10 @@ impl CandidateMeasure {
         let (break_end, suffix) = if candidates
             && matches!(
                 unit.break_after,
-                BreakClass::Allowed | BreakClass::Emergency | BreakClass::Hyphen
+                BreakClass::Allowed
+                    | BreakClass::Emergency
+                    | BreakClass::Fallback
+                    | BreakClass::Hyphen
             ) {
             candidate_end(data, end, atomics, cx, sat)
         } else {
@@ -321,6 +324,7 @@ pub(super) fn scan(
     let mut taken_hyphen = None;
     let mut first_hyphen = None;
     let mut last_emergency: Option<usize> = None;
+    let mut last_fallback: Option<usize> = None;
     let mut overflowing = false;
     let mut tail = Tail::default();
     let mut spacing = super::spacing_summary::Cursor::default();
@@ -368,6 +372,7 @@ pub(super) fn scan(
                 if let Some(reason) = take_fallback(
                     start,
                     &mut last_break,
+                    last_fallback,
                     last_emergency,
                     &mut first_hyphen,
                     &mut taken_hyphen,
@@ -528,6 +533,7 @@ pub(super) fn scan(
             if let Some(reason) = take_fallback(
                 start,
                 &mut last_break,
+                last_fallback,
                 last_emergency,
                 &mut first_hyphen,
                 &mut taken_hyphen,
@@ -605,6 +611,16 @@ pub(super) fn scan(
                     );
                 }
             }
+            BreakClass::Fallback if viable => {
+                if overflowing {
+                    break BreakReason::Regular;
+                }
+                if measure.required_width(data, &spacing, edge_delta, flags, options, sat)
+                    <= available
+                {
+                    last_fallback = Some(i);
+                }
+            }
             BreakClass::Emergency if viable => {
                 if overflowing {
                     break BreakReason::Emergency;
@@ -644,8 +660,8 @@ pub(super) fn scan(
 }
 
 /// The break an overflowing line falls back to, in priority order: the last
-/// verified break (hyphenated when its edge says so), the last emergency
-/// break, then the first measurable hyphen. The chosen break truncates
+/// verified break (hyphenated when its edge says so), the last fallback
+/// break, the last emergency break, then the first measurable hyphen. The chosen break truncates
 /// `widths` and moves `i` back to it. Only the regular and hyphen arms set
 /// `taken_hyphen`; an emergency break leaves it unchanged. `None` changes
 /// nothing.
@@ -653,6 +669,7 @@ pub(super) fn scan(
 fn take_fallback(
     start: usize,
     last_break: &mut Option<(usize, bool)>,
+    last_fallback: Option<usize>,
     last_emergency: Option<usize>,
     first_hyphen: &mut Option<usize>,
     taken_hyphen: &mut Option<usize>,
@@ -661,6 +678,8 @@ fn take_fallback(
 ) -> Option<BreakReason> {
     let (b, hyphen, reason) = if let Some((b, edge)) = last_break.take() {
         (b, Some(edge.then_some(b)), BreakReason::Regular)
+    } else if let Some(b) = last_fallback {
+        (b, None, BreakReason::Regular)
     } else if let Some(b) = last_emergency {
         (b, None, BreakReason::Emergency)
     } else {

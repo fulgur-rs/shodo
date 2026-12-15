@@ -18,6 +18,9 @@ pub(crate) enum BreakClass {
     Allowed,
     Mandatory,
     Emergency,
+    /// A `normal` opportunity inside a Japanese `auto-phrase` phrase, taken
+    /// before any emergency break when no phrase break fits the line.
+    Fallback,
     Hyphen,
 }
 

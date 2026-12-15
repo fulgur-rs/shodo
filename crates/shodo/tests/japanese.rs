@@ -5,12 +5,13 @@ use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
 use shodo::limits::Limits;
 use shodo::node::{InlineEdges, NodeId, OutOfFlowKind, Sides, TextSource};
 use shodo::style::{
-    FontFamily, HangingPunctuation, InlineStyle, LineOptions, ParagraphStyle, TextSpacingTrim,
+    FontFamily, HangingPunctuation, InlineStyle, LineOptions, OverflowWrap, ParagraphStyle,
+    TextSpacingTrim,
 };
 use shodo::{
-    AtomicIntrinsics, AtomicSizes, LayoutContext, LineConstraint, LineResult, Paragraph,
-    ParagraphBuilder, Ruby, RubyAlign, RubyAnnotation, RubyBase, RubyContent, RubyLevel, RubySpan,
-    RubyStyle, RubyVisibility,
+    AtomicIntrinsics, AtomicSizes, BreakReason, LayoutContext, LineConstraint, LineResult,
+    Paragraph, ParagraphBuilder, Ruby, RubyAlign, RubyAnnotation, RubyBase, RubyContent, RubyLevel,
+    RubySpan, RubyStyle, RubyVisibility,
 };
 
 fn japanese_with(
@@ -1863,6 +1864,31 @@ fn line_ranges(para: &Paragraph, width: f32) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
+/// Narrowing retries of the first line, which reuse the first scan, end
+/// where a fresh layout does.
+fn retries_match_fresh_lines(para: &Paragraph) {
+    let mut cx = LayoutContext::new();
+    let line = |cx: &mut LayoutContext, width: f32| {
+        let LineResult::Line(line) = para.next_line(
+            cx,
+            para.start_token(),
+            &LineOptions::default(),
+            &LineConstraint::new(width),
+            &AtomicSizes::EMPTY,
+        ) else {
+            panic!("line at {width}")
+        };
+        (line.text_range(), line.break_reason())
+    };
+    for width in [400.0, 112.0, 60.0, 40.0, 20.0] {
+        assert_eq!(
+            line(&mut cx, width),
+            line(&mut LayoutContext::new(), width),
+            "{width}"
+        );
+    }
+}
+
 #[test]
 fn auto_phrase_breaks_japanese_between_phrases_and_falls_back_to_normal() {
     let text = "東京へ行きましょう。";
@@ -1878,6 +1904,40 @@ fn auto_phrase_breaks_japanese_between_phrases_and_falls_back_to_normal() {
         line_ranges(&para, 40.0),
         [0..6, 6..9, 9..15, 15..18, 18..24, 24..30]
     );
+    // overflow-wrap breaks inside a word only when no normal break fits.
+    for overflow_wrap in [OverflowWrap::BreakWord, OverflowWrap::Anywhere] {
+        let mut style = japanese_style(TextSpacingTrim::SpaceAll);
+        style.root.word_break = shodo::style::WordBreak::AutoPhrase;
+        style.root.overflow_wrap = overflow_wrap;
+        let para = japanese_with(style, Limits::default(), |builder| {
+            builder.push_text(TextSource::Generated { node: NodeId(1) }, text);
+        });
+        assert_eq!(
+            line_ranges(&para, 40.0),
+            [0..6, 6..9, 9..15, 15..18, 18..24, 24..30],
+            "{overflow_wrap:?}"
+        );
+        // A box narrower than しょ splits it, as overflow-wrap allows.
+        assert_eq!(line_ranges(&para, 20.0)[6..8], [18..21, 21..24]);
+        let line = first_line(&para, 40.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+        assert_eq!(line.break_reason(), BreakReason::Regular);
+        retries_match_fresh_lines(&para);
+        // `anywhere` counts every break for min-content; `break-word`
+        // leaves it at the longest phrase.
+        let min_content = para
+            .intrinsic_sizes(
+                &mut LayoutContext::new(),
+                &LineOptions::default(),
+                &AtomicIntrinsics::EMPTY,
+            )
+            .min_content;
+        if overflow_wrap == OverflowWrap::Anywhere {
+            assert!(min_content < 17.0, "{min_content}");
+        } else {
+            assert_eq!(min_content, 111.046875);
+        }
+    }
+    retries_match_fresh_lines(&para);
     // Min-content is the longest phrase, 行きましょう。, which is the
     // paragraph without 東京へ (three 16px ideographs).
     let sizes = para.intrinsic_sizes(

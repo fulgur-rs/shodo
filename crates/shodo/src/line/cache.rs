@@ -100,6 +100,7 @@ pub(crate) struct PartialLine {
     tracking: Vec<LayoutUnit>,
     thresholds: Vec<(usize, LayoutUnit)>,
     breaks: Candidates,
+    fallbacks: Candidates,
     emergencies: Candidates,
     hyphens: Candidates,
     floats: Vec<(usize, NodeId, u32)>,
@@ -167,6 +168,7 @@ impl PartialLine {
             + self.tracking.capacity() * std::mem::size_of::<LayoutUnit>()
             + self.thresholds.capacity() * std::mem::size_of::<(usize, LayoutUnit)>()
             + self.breaks.bytes()
+            + self.fallbacks.bytes()
             + self.emergencies.bytes()
             + self.hyphens.bytes()
             + self.floats.capacity() * std::mem::size_of::<(usize, NodeId, u32)>()
@@ -195,6 +197,7 @@ impl PartialLine {
         let mut prefix = vec![decoration::width(data, start, true, sat)];
         let mut thresholds = Vec::new();
         let mut breaks = Candidates::default();
+        let mut fallbacks = Candidates::default();
         let mut emergencies = Candidates::default();
         let mut floats = Vec::new();
         let mut max = LayoutUnit::ZERO;
@@ -262,6 +265,10 @@ impl PartialLine {
                     &mut breaks,
                     measure.required_width(data, &spacing, delta, token.flags, options, sat),
                 )),
+                BreakClass::Fallback if viable => Some((
+                    &mut fallbacks,
+                    measure.required_width(data, &spacing, delta, token.flags, options, sat),
+                )),
                 BreakClass::Emergency if viable => Some((
                     &mut emergencies,
                     measure.required_width(data, &spacing, delta, token.flags, options, sat),
@@ -292,6 +299,7 @@ impl PartialLine {
         self.tracking = tracking;
         self.thresholds = thresholds;
         self.breaks = breaks;
+        self.fallbacks = fallbacks;
         self.emergencies = emergencies;
         self.hyphens = hyphens;
         self.floats = floats;
@@ -334,15 +342,17 @@ impl PartialLine {
             end
         };
         let normal = self.breaks.select(i, limit);
+        let fallback = self.fallbacks.select(i, limit);
         let emergency = self.emergencies.select(i, limit);
         let fitting_hyphen = self.hyphens.select(i, limit);
         let preferred = normal.into_iter().chain(fitting_hyphen).max();
-        let end = preferred.or(emergency).unwrap_or_else(|| {
+        let end = preferred.or(fallback).or(emergency).unwrap_or_else(|| {
             self.breaks
                 .candidates
                 .first()
                 .map(|c| c.0)
                 .into_iter()
+                .chain(self.fallbacks.candidates.first().map(|c| c.0))
                 .chain(self.emergencies.candidates.first().map(|c| c.0))
                 .chain(self.hyphens.candidates.first().map(|c| c.0))
                 .min()
@@ -460,6 +470,7 @@ pub(super) fn resolve(
             tracking: Vec::new(),
             thresholds: Vec::new(),
             breaks: Candidates::default(),
+            fallbacks: Candidates::default(),
             emergencies: Candidates::default(),
             hyphens: Candidates::default(),
             floats: Vec::new(),
@@ -1307,6 +1318,10 @@ mod tests {
             partial.emergencies.frontier.capacity(),
             partial.emergencies.undo.capacity(),
             partial.emergencies.popped.capacity(),
+            partial.fallbacks.candidates.capacity(),
+            partial.fallbacks.frontier.capacity(),
+            partial.fallbacks.undo.capacity(),
+            partial.fallbacks.popped.capacity(),
             partial.hyphens.candidates.capacity(),
             partial.hyphens.frontier.capacity(),
             partial.hyphens.undo.capacity(),
@@ -1804,8 +1819,10 @@ mod tests {
             };
             assert!(cx.cache_visits <= p.data.units.len() * 2);
             let partial = cx.partial.as_ref().expect("retained float cache");
-            let visits =
-                partial.breaks.visits + partial.emergencies.visits + partial.hyphens.visits;
+            let visits = partial.breaks.visits
+                + partial.fallbacks.visits
+                + partial.emergencies.visits
+                + partial.hyphens.visits;
             assert!(visits <= p.data.units.len() * 8, "{count}: {visits}");
             let LineResult::Line(fresh) = p.next_line(
                 &mut LayoutContext::new(),

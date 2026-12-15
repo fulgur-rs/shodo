@@ -115,6 +115,16 @@ fn mandatory_and_emergency_classes_keep_their_precedence() {
     let paired = build(&base, &[lane]);
     assert_eq!(paired[1].class, BreakClass::Emergency);
     assert_eq!(paired[2].class, BreakClass::Mandatory);
+    // A phrase fallback yields to an emergency break and wins over an
+    // ordinary one.
+    assert_eq!(
+        crate::ruby::cuts::combined(BreakClass::Allowed, BreakClass::Fallback),
+        BreakClass::Fallback
+    );
+    assert_eq!(
+        crate::ruby::cuts::combined(BreakClass::Fallback, BreakClass::Emergency),
+        BreakClass::Emergency
+    );
 }
 
 #[test]

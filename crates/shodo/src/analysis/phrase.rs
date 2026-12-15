@@ -48,42 +48,42 @@ pub(crate) fn phrase_boundaries(text: &str, mut emit: impl FnMut(usize)) {
         }) {
             emit(start);
         }
-        // The model sees the run in NFKC, one scalar for one scalar; a
-        // scalar whose normalization is not a single scalar is kept as is.
-        let normalize = |c: char| {
+        // The model sees the run in NFKC. A scalar whose normalization is
+        // not a single scalar is kept as written; a halfwidth voiced or
+        // semi-voiced sound mark composes with the kana before it.
+        let read = |at: usize, c: char, chars: &mut Chars<'_>, end: &mut usize| {
+            *end = at + c.len_utf8();
+            if let Some(&(mark, m)) = chars.peek()
+                && matches!(m, '\u{ff9e}' | '\u{ff9f}')
+                && let Some(composed) = single_nfkc(&nfkc, &text[at..mark + m.len_utf8()])
+            {
+                chars.next();
+                *end = mark + m.len_utf8();
+                return (at, composed);
+            }
             let mut buf = [0; 4];
-            let s = c.encode_utf8(&mut buf);
-            if nfkc.is_normalized(s) {
-                return c;
-            }
-            let normalized = nfkc.normalize(s);
-            let mut scalars = normalized.chars();
-            match (scalars.next(), scalars.next()) {
-                (Some(n), None) => n,
-                _ => c,
-            }
+            (at, single_nfkc(&nfkc, c.encode_utf8(&mut buf)).unwrap_or(c))
         };
         // Window of the six scalars around the boundary before slot 3:
         // three before it and three from it on.
         let mut window: [Option<char>; 6] = [None; 6];
         let mut offsets = [0usize; 6];
-        let mut end = start + first.len_utf8();
-        let mut next = Some((start, first));
+        let mut end = start;
+        let mut next = Some(read(start, first, &mut chars, &mut end));
         let push = |window: &mut [Option<char>; 6], offsets: &mut [usize; 6], item| {
             window.rotate_left(1);
             offsets.rotate_left(1);
             window[5] = None;
             if let Some((at, c)) = item {
-                window[5] = Some(normalize(c));
+                window[5] = Some(c);
                 offsets[5] = at;
             }
         };
-        let mut advance = |chars: &mut core::iter::Peekable<core::str::CharIndices<'_>>| {
+        let mut advance = |chars: &mut Chars<'_>| {
             let item = next.take();
-            next = chars.next_if(|(_, c)| in_run(*c));
-            if let Some((at, c)) = next {
-                end = at + c.len_utf8();
-            }
+            next = chars
+                .next_if(|(_, c)| in_run(*c))
+                .map(|(at, c)| read(at, c, chars, &mut end));
             item
         };
         for _ in 0..4 {
@@ -111,6 +111,19 @@ pub(crate) fn phrase_boundaries(text: &str, mut emit: impl FnMut(usize)) {
             emit(end);
         }
     }
+}
+
+type Chars<'a> = core::iter::Peekable<core::str::CharIndices<'a>>;
+
+/// The NFKC form of `s` when it is a single scalar.
+fn single_nfkc(nfkc: &ComposingNormalizerBorrowed<'_>, s: &str) -> Option<char> {
+    if nfkc.is_normalized(s) {
+        let mut scalars = s.chars();
+        return scalars.next().filter(|_| scalars.next().is_none());
+    }
+    let normalized = nfkc.normalize(s);
+    let mut scalars = normalized.chars();
+    scalars.next().filter(|_| scalars.next().is_none())
 }
 
 /// The model's score for a break before `window[3]`; positive breaks.
@@ -215,9 +228,11 @@ mod tests {
 
     #[test]
     fn halfwidth_katakana_is_scored_as_its_fullwidth_form() {
-        let full = phrases("テキストを使う");
-        let half = phrases("ﾃｷｽﾄを使う");
+        // Voiced sound marks compose with the kana before them.
+        let full = phrases("テクノロジーを使う");
+        let half = phrases("ﾃｸﾉﾛｼﾞｰを使う");
         assert_eq!(full.len(), half.len(), "{full:?} {half:?}");
+        assert_eq!(phrases("ﾊﾟｿｺﾝで見る").len(), phrases("パソコンで見る").len());
         // A Katakana square word normalizes to several scalars; the model
         // then scores it as written.
         assert_eq!(phrases("㌀を使う").concat(), "㌀を使う");

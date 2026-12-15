@@ -335,6 +335,8 @@ pub(super) fn combined(a: BreakClass, b: BreakClass) -> BreakClass {
         BreakClass::Mandatory
     } else if a == BreakClass::Emergency || b == BreakClass::Emergency {
         BreakClass::Emergency
+    } else if a == BreakClass::Fallback || b == BreakClass::Fallback {
+        BreakClass::Fallback
     } else if a == BreakClass::Hyphen || b == BreakClass::Hyphen {
         BreakClass::Hyphen
     } else {

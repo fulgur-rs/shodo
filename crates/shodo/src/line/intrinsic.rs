@@ -699,7 +699,8 @@ impl Paragraph {
             };
             let breaks_here = u.break_after == BreakClass::Allowed
                 || hyphen.is_some()
-                || u.break_after == BreakClass::Emergency && u.emergency_min_content;
+                || matches!(u.break_after, BreakClass::Emergency | BreakClass::Fallback)
+                    && u.emergency_min_content;
             let cut = deferred.take().or_else(|| {
                 breaks_here.then(|| (i + 1, hyphen.map(|delta| (delta, word_spacing.clone()))))
             });

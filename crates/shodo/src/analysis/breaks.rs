@@ -195,7 +195,7 @@ impl BreakAnalysis {
             let standard = match opportunity.class {
                 BreakClass::Prohibited => SoftBreakOpportunity::Prohibited,
                 BreakClass::Allowed => SoftBreakOpportunity::Allowed,
-                BreakClass::Emergency => SoftBreakOpportunity::Emergency,
+                BreakClass::Emergency | BreakClass::Fallback => SoftBreakOpportunity::Emergency,
                 BreakClass::Hyphen => SoftBreakOpportunity::Hyphen,
                 BreakClass::Mandatory => unreachable!(),
             };
@@ -518,13 +518,15 @@ pub(crate) fn analyze_breaks(
         } else {
             &projection.text
         };
-        // Marks the opportunity at projected boundary `at` with `class`;
-        // an emergency opportunity never replaces an ordinary one. Each pass
+        // Marks the opportunity at projected boundary `at` with `class`. A
+        // fallback opportunity only replaces a prohibited one, and a phrase
+        // break only promotes a fallback one, so phrases never break where
+        // `normal` would not. Each pass
         // gives ascending boundaries, and so ascending upstream offsets:
         // upstream is injective over the projection, so `graphemes` strictly
         // ascends and a forward scan with the pass's own cursor finds the
         // unique binary-search match.
-        let mut mark = |at: usize, class: BreakClass, cursor: &mut [usize; 3]| {
+        let mut mark = |at: usize, class: BreakClass, phrase: bool, cursor: &mut [usize; 3]| {
             let [upstream_span, first_item, grapheme] = cursor;
             // ICU's Normal mode relaxes CJ as well as CJK hyphen-like
             // characters. CSS Text §6.2 only permits CJ (small kana and
@@ -545,10 +547,15 @@ pub(crate) fn analyze_breaks(
                 while graphemes.get(*grapheme).is_some_and(|g| *g < offset) {
                     *grapheme += 1;
                 }
-                if graphemes.get(*grapheme) == Some(&offset)
-                    && (class == BreakClass::Allowed
-                        || opportunities[*grapheme].class == BreakClass::Prohibited)
-                {
+                let current = graphemes
+                    .get(*grapheme)
+                    .filter(|g| **g == offset)
+                    .map(|_| opportunities[*grapheme].class);
+                if match class {
+                    BreakClass::Fallback => current == Some(BreakClass::Prohibited),
+                    BreakClass::Allowed if phrase => current == Some(BreakClass::Fallback),
+                    _ => current.is_some(),
+                } {
                     opportunities[*grapheme].class = class;
                     opportunities[*grapheme].min_content = class == BreakClass::Allowed;
                 }
@@ -568,26 +575,26 @@ pub(crate) fn analyze_breaks(
             segmenter(word).segment_str(segment_text),
             ascii,
         ) {
-            mark(at, BreakClass::Allowed, &mut cursor);
+            mark(at, BreakClass::Allowed, false, &mut cursor);
         }
         if profile.word == PHRASE {
-            // Phrases keep kana and kanji together as `keep-all` does, and
-            // the phrase model adds the breaks between phrases.
-            let mut cursor = [0; 3];
-            phrase::phrase_boundaries(segment_text, |at| {
-                mark(at, BreakClass::Allowed, &mut cursor);
-            });
-            // A line that overflows at every phrase break breaks as `normal`
-            // instead (Chromium retries such a line with normal breaks),
-            // which leaves min-content at the phrases.
+            // Phrases keep kana and kanji together as `keep-all` does. The
+            // `normal` opportunities stay as a fallback for a line that
+            // overflows at every phrase break (Chromium retries such a line
+            // with normal breaks), which leaves min-content at the phrases.
             let mut cursor = [0; 3];
             for at in AsciiTailored::new(
                 segment_text,
                 segmenter(LineBreakWordOption::Normal).segment_str(segment_text),
                 ascii,
             ) {
-                mark(at, BreakClass::Emergency, &mut cursor);
+                mark(at, BreakClass::Fallback, false, &mut cursor);
             }
+            // The phrase model then adds the breaks between phrases.
+            let mut cursor = [0; 3];
+            phrase::phrase_boundaries(segment_text, |at| {
+                mark(at, BreakClass::Allowed, true, &mut cursor);
+            });
         }
     }
     let logical_end = projection.upstream(projection.text.len());
@@ -716,16 +723,19 @@ pub(crate) fn analyze_breaks(
                 BreakClass::Hyphen
             };
             o.min_content = o.class == BreakClass::Hyphen;
-        } else if matches!(o.class, BreakClass::Prohibited | BreakClass::Emergency) {
+        } else if o.class == BreakClass::Fallback {
+            // `overflow-wrap: anywhere` makes every break count for
+            // min-content, the fallback ones included.
+            o.min_content = s.overflow_wrap == OverflowWrap::Anywhere;
+        } else if o.class == BreakClass::Prohibited {
             #[cfg(not(feature = "complex-scripts"))]
-            if o.class == BreakClass::Prohibited
-                && s.word_break != WordBreak::Manual
+            if s.word_break != WordBreak::Manual
                 && last.is_some_and(|c| lb.get(c) == props::LineBreak::ComplexContext)
             {
                 o.class = BreakClass::Allowed;
                 o.min_content = true;
             }
-            if o.class != BreakClass::Allowed
+            if o.class == BreakClass::Prohibited
                 && (s.overflow_wrap != OverflowWrap::Normal || s.word_break == WordBreak::BreakWord)
             {
                 o.class = BreakClass::Emergency;
@@ -1195,18 +1205,26 @@ mod tests {
                     .map(|o| (o.offset, o.min_content))
                     .collect::<Vec<_>>()
             };
-            (pick(BreakClass::Allowed), pick(BreakClass::Emergency))
+            (
+                pick(BreakClass::Allowed),
+                pick(BreakClass::Fallback),
+                pick(BreakClass::Emergency),
+            )
         };
         // 東京へ|行きましょう。: one phrase break, after へ (9 bytes); every
-        // other boundary that `normal` allows is an emergency break that
-        // does not count for min-content (none before the small kana ょ).
+        // other boundary that `normal` allows is a fallback break that does
+        // not count for min-content (none before the small kana ょ).
         let text = "東京へ行きましょう。";
-        let (allowed, emergency) = classes(text, style("ja"));
+        let (allowed, fallback, emergency) = classes(text, style("ja"));
         assert_eq!(allowed, [(9, true)]);
         assert_eq!(
-            emergency,
+            fallback,
             [3, 6, 12, 15, 18, 24].map(|at| (at, false)).to_vec()
         );
+        assert_eq!(emergency, []);
+        // A phrase never breaks where `normal` does not, as after the
+        // opening quotation mark before a run.
+        assert_eq!(classes("\"東京\"へ", style("ja")).0, []);
         // Japanese with a region subtag still takes phrases.
         assert_eq!(classes(text, style("ja-JP")).0, [(9, true)]);
         // Other languages break as normal.
@@ -1232,17 +1250,28 @@ mod tests {
             [3, 6, 9, 12, 15, 18, 24]
         );
         // A run of kana and kanji breaks before Latin letters.
-        let (allowed, _) = classes("ロゴがUnicode", style("ja"));
+        let (allowed, _, _) = classes("ロゴがUnicode", style("ja"));
         assert_eq!(allowed, [(9, true)]);
-        // overflow-wrap: anywhere still lets every emergency break count
-        // for min-content.
-        let anywhere = InlineStyle {
-            overflow_wrap: OverflowWrap::Anywhere,
-            ..style("ja")
-        };
-        let (allowed, emergency) = classes(text, anywhere);
-        assert_eq!(allowed, [(9, true)]);
-        assert!(emergency.iter().all(|(_, min)| *min), "{emergency:?}");
+        // overflow-wrap keeps the fallback breaks ahead of its own emergency
+        // breaks; `anywhere` makes both count for min-content.
+        for (overflow_wrap, min_content) in [
+            (OverflowWrap::BreakWord, false),
+            (OverflowWrap::Anywhere, true),
+        ] {
+            let (allowed, fallback, emergency) = classes(
+                text,
+                InlineStyle {
+                    overflow_wrap,
+                    ..style("ja")
+                },
+            );
+            assert_eq!(allowed, [(9, true)]);
+            assert_eq!(
+                fallback,
+                [3, 6, 12, 15, 18, 24].map(|at| (at, min_content)).to_vec()
+            );
+            assert_eq!(emergency, [(21, min_content), (27, min_content)]);
+        }
     }
 
     #[test]
