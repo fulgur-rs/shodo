@@ -1164,6 +1164,7 @@ fn intrinsic_descriptor(info: &FontInfo, family: String) -> super::RegisteredDes
             fontique::FontStyle::Oblique(a) => FontStyle::Oblique(a.unwrap_or(14.)),
         },
         unicode_ranges: vec![],
+        ..FontFaceDescriptor::default()
     };
     for axis in info.axes() {
         match &axis.tag.to_be_bytes() {

@@ -118,6 +118,68 @@ impl InlineEdgePercents {
     pub(crate) const INLINE_END: u8 = 2;
 }
 
+/// Margin and padding lengths in px, as an [`InlineEdgeResolver`] returns
+/// them for one percentage basis.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InlineEdgeLengths {
+    pub margin: Sides,
+    pub padding: Sides,
+}
+
+/// Margin and padding that depend on the percentage basis in a way
+/// [`InlineEdgePercents`] cannot express, such as `max(3px, 5%)` or
+/// `clamp(1px, 10%, 30px)`: CSS comparison functions are piecewise linear in
+/// the basis.
+///
+/// Record one with [`crate::ParagraphBuilder::set_inline_edge_resolver`]. The
+/// paragraph calls it with each basis it resolves against (`0` at build, the
+/// basis of [`crate::Paragraph::with_edge_basis`] after that) and adds the
+/// returned lengths to the px and percentage parts of the same sides. It must
+/// be a pure function of the basis.
+#[derive(Clone)]
+pub struct InlineEdgeResolver(std::sync::Arc<dyn Fn(f32) -> InlineEdgeLengths + Send + Sync>);
+
+impl InlineEdgeResolver {
+    pub fn new(resolve: impl Fn(f32) -> InlineEdgeLengths + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(resolve))
+    }
+
+    pub(crate) fn resolve(&self, basis: f32) -> InlineEdgeLengths {
+        (self.0)(basis)
+    }
+}
+
+impl std::fmt::Debug for InlineEdgeResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InlineEdgeResolver(..)")
+    }
+}
+
+/// The basis-dependent edges recorded for one inline box: linear
+/// percentages and an optional resolver for nonlinear ones.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BasisEdges {
+    pub(crate) percents: InlineEdgePercents,
+    pub(crate) resolver: Option<InlineEdgeResolver>,
+}
+
+impl BasisEdges {
+    /// Whether nothing depends on the basis.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.percents.is_zero() && self.resolver.is_none()
+    }
+
+    /// Logical inline sides whose length may depend on the basis. A resolver
+    /// may change either side.
+    pub(crate) fn inline_sides(&self) -> u8 {
+        if self.resolver.is_some() {
+            InlineEdgePercents::INLINE_START | InlineEdgePercents::INLINE_END
+        } else {
+            self.percents.inline_sides()
+        }
+    }
+}
+
 /// Out-of-flow boxes anchored in the inline content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OutOfFlowKind {

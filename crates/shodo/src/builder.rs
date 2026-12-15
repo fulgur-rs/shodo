@@ -7,7 +7,10 @@ use std::sync::Arc;
 use crate::context::LayoutContext;
 use crate::font::FontCollection;
 use crate::limits::{LimitExceeded, LimitKind, Limits, WarningKind, WarningSink};
-use crate::node::{InlineEdgePercents, InlineEdges, NodeId, OutOfFlowKind, TextSource};
+use crate::node::{
+    BasisEdges, InlineEdgePercents, InlineEdgeResolver, InlineEdges, NodeId, OutOfFlowKind,
+    TextSource,
+};
 use crate::paragraph::Paragraph;
 use crate::style::{InlineStyle, ParagraphStyle};
 
@@ -34,7 +37,7 @@ pub(crate) enum RawItem {
         edges: InlineEdges,
         /// Percentage margin and padding; boxed and absent when all are zero,
         /// so ordinary items keep their size.
-        percents: Option<Box<InlineEdgePercents>>,
+        percents: Option<Box<BasisEdges>>,
     },
     Close,
     Atomic {
@@ -362,17 +365,70 @@ impl ParagraphBuilder {
     ///     .close_inline();
     /// ```
     pub fn set_inline_edge_percents(&mut self, percents: InlineEdgePercents) -> &mut Self {
+        self.update_basis_edges("set_inline_edge_percents", |edges| {
+            edges.percents = percents;
+        })
+    }
+
+    /// Give the inline box opened by the immediately preceding
+    /// [`Self::open_inline`] or [`Self::open_inline_with_first_line`] call
+    /// margins and padding that depend nonlinearly on the percentage basis,
+    /// such as `margin-inline-start: max(3px, 5%)`.
+    ///
+    /// The resolver's lengths add to the px parts from the box's
+    /// [`InlineEdges`] and to the [`Self::set_inline_edge_percents`] parts,
+    /// and resolve like them: at a basis of `0` in the built paragraph and in
+    /// [`Paragraph::intrinsic_sizes`], and at the basis given to
+    /// [`Paragraph::with_edge_basis`]. Non-finite lengths become zero with a
+    /// warning. Either inline side of the box may change with the basis, so
+    /// both separate shaping at the box boundary as a percentage would.
+    ///
+    /// A call that does not directly follow an inline open is ignored with an
+    /// [`WarningKind::UnbalancedInline`] warning.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use shodo::limits::Limits;
+    /// use shodo::node::{InlineEdgeLengths, InlineEdgeResolver, InlineEdges, NodeId, Sides, TextSource};
+    /// use shodo::style::ParagraphStyle;
+    /// use shodo::ParagraphBuilder;
+    ///
+    /// let style = ParagraphStyle::default();
+    /// let mut builder = ParagraphBuilder::new(&style, &Limits::default());
+    /// // margin-inline-start: max(3px, 5%)
+    /// builder
+    ///     .open_inline(NodeId(1), &style.root, InlineEdges::default())
+    ///     .set_inline_edge_resolver(InlineEdgeResolver::new(|basis| InlineEdgeLengths {
+    ///         margin: Sides { inline_start: f32::max(3.0, 0.05 * basis), ..Sides::default() },
+    ///         ..InlineEdgeLengths::default()
+    ///     }))
+    ///     .push_text(TextSource::Generated { node: NodeId(1) }, "text")
+    ///     .close_inline();
+    /// ```
+    pub fn set_inline_edge_resolver(&mut self, resolver: InlineEdgeResolver) -> &mut Self {
+        self.update_basis_edges("set_inline_edge_resolver", |edges| {
+            edges.resolver = Some(resolver);
+        })
+    }
+
+    fn update_basis_edges(
+        &mut self,
+        what: &'static str,
+        update: impl FnOnce(&mut BasisEdges),
+    ) -> &mut Self {
         if self.error.is_some() {
             return self;
         }
         match self.items.last_mut() {
             Some(RawItem::Open { percents: slot, .. }) => {
-                *slot = (!percents.is_zero()).then(|| Box::new(percents));
+                let mut edges = slot.take().map(|edges| *edges).unwrap_or_default();
+                update(&mut edges);
+                *slot = (!edges.is_empty()).then(|| Box::new(edges));
             }
-            _ => self.warnings.push(
-                WarningKind::UnbalancedInline,
-                "set_inline_edge_percents without a preceding open_inline ignored",
-            ),
+            _ => self.warnings.push_lazy(WarningKind::UnbalancedInline, || {
+                format!("{what} without a preceding open_inline ignored")
+            }),
         }
         self
     }

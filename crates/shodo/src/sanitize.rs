@@ -5,7 +5,7 @@
 use crate::builder::RawItem;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::limits::{WarningKind, WarningSink};
-use crate::node::{InlineEdgePercents, InlineEdges, Sides};
+use crate::node::{InlineEdgeLengths, InlineEdgePercents, InlineEdges, Sides};
 use crate::paragraph::{AtomicSize, LineConstraint};
 use crate::style::{InlineStyle, LineHeight, LineOptions, TabSize, VerticalAlign};
 
@@ -64,7 +64,7 @@ pub(crate) fn constraint<'a>(
     sat: &mut Saturation,
 ) -> LineConstraint<'a> {
     value.available_inline_size = layout_length(value.available_inline_size, true, warnings, sat);
-    value.inline_start_offset = layout_length(value.inline_start_offset, true, warnings, sat);
+    value.inline_start_offset = layout_length(value.inline_start_offset, false, warnings, sat);
     value.block_offset = layout_length(value.block_offset, false, warnings, sat);
     value.block_start_leading = layout_length(value.block_start_leading, true, warnings, sat);
     value.max_block_size = value
@@ -277,13 +277,16 @@ pub(crate) fn edge_basis(basis: f32, warnings: &mut WarningSink) -> f32 {
 pub(crate) fn resolve_edge_percents(
     e: &mut InlineEdges,
     p: &InlineEdgePercents,
+    extra: Option<InlineEdgeLengths>,
     basis: f32,
     warnings: &mut WarningSink,
 ) {
     sides(&mut e.margin, "margin", true, warnings);
     sides(&mut e.border, "border width", false, warnings);
+    // With a resolver every padding side may depend on the basis, so a
+    // negative px part is kept until the resolved sum is clamped.
     for (v, pct) in e.padding.values_mut().into_iter().zip(p.padding.values()) {
-        *v = if pct == 0.0 {
+        *v = if pct == 0.0 && extra.is_none() {
             non_negative_length(*v, "padding", warnings)
         } else {
             length(*v, "padding", warnings)
@@ -294,12 +297,39 @@ pub(crate) fn resolve_edge_percents(
             *v += pct * basis;
         }
     }
+    if let Some(extra) = extra {
+        for (px, add) in [
+            (&mut e.margin, extra.margin),
+            (&mut e.padding, extra.padding),
+        ] {
+            for (v, add) in px.values_mut().into_iter().zip(add.values()) {
+                *v += add;
+            }
+        }
+    }
     sides(&mut e.margin, "resolved margin", true, warnings);
     for v in e.padding.values_mut() {
         // A percentage can legitimately cancel the px part, or the reverse;
         // the used padding is then zero, without a warning.
         *v = length(v.max(0.0), "resolved padding", warnings);
     }
+}
+
+/// Lengths from an edge resolver, with non-finite values replaced by zero
+/// and magnitudes clamped like any signed length.
+fn resolved_lengths(
+    mut lengths: InlineEdgeLengths,
+    warnings: &mut WarningSink,
+) -> InlineEdgeLengths {
+    for (s, what) in [
+        (&mut lengths.margin, "resolved margin length"),
+        (&mut lengths.padding, "resolved padding length"),
+    ] {
+        for v in s.values_mut() {
+            *v = length(*v, what, warnings);
+        }
+    }
+    lengths
 }
 
 /// Sanitize recorded edges, then resolve percentage edges against `basis`.
@@ -312,15 +342,19 @@ pub(crate) fn items(items: &mut [RawItem], basis: f32, warnings: &mut WarningSin
                 edges: e, percents, ..
             } => {
                 if let Some(p) = percents.as_deref_mut() {
-                    edge_percents(p, warnings);
-                    if p.is_zero() {
+                    edge_percents(&mut p.percents, warnings);
+                    if p.is_empty() {
                         *percents = None;
                     }
                 }
                 match percents.as_deref() {
                     Some(p) => {
                         has_percents = true;
-                        resolve_edge_percents(e, p, basis, warnings);
+                        let extra = p
+                            .resolver
+                            .as_ref()
+                            .map(|r| resolved_lengths(r.resolve(basis), warnings));
+                        resolve_edge_percents(e, &p.percents, extra, basis, warnings);
                     }
                     None => edges(e, warnings),
                 }

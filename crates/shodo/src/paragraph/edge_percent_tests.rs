@@ -734,3 +734,105 @@ fn first_line_annotation_keeps_percent_metadata() {
     assert_ne!(rebuilt.id(), annotation.id());
     assert_eq!(rebuilt.edge_basis(), 0.0);
 }
+
+fn build_with_resolver(
+    edges: InlineEdges,
+    percents: InlineEdgePercents,
+    resolver: crate::node::InlineEdgeResolver,
+) -> Paragraph {
+    let style = style();
+    let limits = Limits::unlimited();
+    let fonts = fonts(&limits);
+    let mut b = ParagraphBuilder::new(&style, &limits);
+    let source = |offset: u32| TextSource::Dom {
+        node: NodeId(0),
+        offset,
+    };
+    b.push_text(source(0), "ab")
+        .open_inline(NodeId(1), &style.root, edges)
+        .set_inline_edge_percents(percents)
+        .set_inline_edge_resolver(resolver)
+        .push_text(source(2), "cd")
+        .close_inline()
+        .push_text(source(4), "ef");
+    b.build(&mut LayoutContext::new(), &fonts).unwrap()
+}
+
+#[test]
+fn resolver_edges_resolve_comparisons_against_each_basis() {
+    use crate::node::{InlineEdgeLengths, InlineEdgeResolver};
+    let plain = line(&build(
+        InlineEdges::default(),
+        InlineEdgePercents::default(),
+    ));
+    // margin-inline-start: max(3px, 5%); padding-inline-end: clamp(1px, 10%, 30px)
+    let resolver = InlineEdgeResolver::new(|basis| InlineEdgeLengths {
+        margin: inline_start(f32::max(3.0, 0.05 * basis)),
+        padding: inline_end((0.1 * basis).clamp(1.0, 30.0)),
+    });
+    let p = build_with_resolver(
+        InlineEdges::default(),
+        InlineEdgePercents::default(),
+        resolver.clone(),
+    );
+    assert!(p.has_percent_edges());
+    assert!(format!("{resolver:?}").contains("InlineEdgeResolver"));
+    // At the build basis of 0 only the px branches count.
+    let at_zero = line(&p);
+    assert!(close(at_zero.inline_size(), plain.inline_size() + 4.0));
+    for (basis, start, end) in [(BASIS, 10.0, 20.0), (1000.0, 50.0, 30.0)] {
+        let l = line(&resolve(&p, basis));
+        assert!(close(l.inline_size(), plain.inline_size() + start + end));
+        assert!(close(run_start(&l, 2), run_start(&plain, 2) + start));
+        assert!(close(run_start(&l, 4), run_start(&plain, 4) + start + end));
+    }
+}
+
+#[test]
+fn resolver_lengths_add_to_px_and_percent_parts() {
+    use crate::node::{InlineEdgeLengths, InlineEdgeResolver};
+    let plain = line(&build(
+        InlineEdges::default(),
+        InlineEdgePercents::default(),
+    ));
+    let mut edges = InlineEdges::default();
+    edges.padding.inline_start = -4.0;
+    // padding-inline-start: calc(-4px + 10% + max(0px, 5%)); a non-finite
+    // resolver length becomes zero with a warning.
+    let p = build_with_resolver(
+        edges,
+        padding(inline_start(0.1)),
+        InlineEdgeResolver::new(|basis| InlineEdgeLengths {
+            padding: inline_start(f32::max(0.0, 0.05 * basis)),
+            margin: inline_end(f32::NAN),
+        }),
+    );
+    let resolved = resolve(&p, BASIS);
+    let l = line(&resolved);
+    assert!(close(run_start(&l, 2), run_start(&plain, 2) + 26.0));
+    assert!(
+        resolved
+            .warnings()
+            .iter()
+            .any(|w| w.kind == WarningKind::NonFiniteInput)
+    );
+    // The negative px part is kept until the resolved sum is clamped.
+    let at_zero = line(&p);
+    assert!(close(run_start(&at_zero, 2), run_start(&plain, 2)));
+}
+
+#[test]
+fn resolver_without_an_open_inline_is_ignored() {
+    use crate::node::{InlineEdgeLengths, InlineEdgeResolver};
+    let limits = Limits::unlimited();
+    let mut b = ParagraphBuilder::new(&style(), &limits);
+    b.push_text(TextSource::Generated { node: NodeId(0) }, "ab")
+        .set_inline_edge_resolver(InlineEdgeResolver::new(|_| InlineEdgeLengths::default()));
+    let p = b.build(&mut LayoutContext::new(), &fonts(&limits)).unwrap();
+    assert!(!p.has_percent_edges());
+    assert!(
+        p.warnings()
+            .iter()
+            .any(|w| w.kind == WarningKind::UnbalancedInline)
+    );
+}
