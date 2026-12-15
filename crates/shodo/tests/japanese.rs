@@ -1845,3 +1845,46 @@ fn inline_hanging_does_not_hang_the_ruby_annotation_lane() {
         }
     }
 }
+
+fn line_ranges(para: &Paragraph, width: f32) -> Vec<std::ops::Range<usize>> {
+    let mut cx = LayoutContext::new();
+    let mut token = para.start_token();
+    let mut ranges = Vec::new();
+    while let LineResult::Line(line) = para.next_line(
+        &mut cx,
+        token,
+        &LineOptions::default(),
+        &LineConstraint::new(width),
+        &AtomicSizes::EMPTY,
+    ) {
+        ranges.push(line.text_range());
+        token = line.break_token();
+    }
+    ranges
+}
+
+#[test]
+fn auto_phrase_breaks_japanese_between_phrases_and_falls_back_to_normal() {
+    let text = "東京へ行きましょう。";
+    let mut style = japanese_style(TextSpacingTrim::SpaceAll);
+    style.root.word_break = shodo::style::WordBreak::AutoPhrase;
+    let para = japanese_with(style, Limits::default(), |builder| {
+        builder.push_text(TextSource::Generated { node: NodeId(1) }, text);
+    });
+    // 東京へ|行きましょう。 when the phrases fit.
+    assert_eq!(line_ranges(&para, 112.0), [0..9, 9..30]);
+    // A line that no phrase fits on breaks as normal instead.
+    assert_eq!(
+        line_ranges(&para, 40.0),
+        [0..6, 6..9, 9..15, 15..18, 18..24, 24..30]
+    );
+    // Min-content is the longest phrase, 行きましょう。, which is the
+    // paragraph without 東京へ (three 16px ideographs).
+    let sizes = para.intrinsic_sizes(
+        &mut LayoutContext::new(),
+        &LineOptions::default(),
+        &AtomicIntrinsics::EMPTY,
+    );
+    assert_eq!(sizes.min_content, 111.046875);
+    assert!((sizes.max_content - sizes.min_content - 48.0).abs() < 1e-3);
+}

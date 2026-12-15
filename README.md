@@ -179,5 +179,7 @@ in [GitHub Issues](https://github.com/fulgur-rs/shodo/issues).
 
 Code and original sample text are licensed under either
 [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+The Japanese phrase-break model in `crates/shodo/src/analysis/phrase/ja_model.rs`
+is derived from ICU data under the [Unicode License v3](crates/shodo/src/analysis/phrase/LICENSE-UNICODE).
 Bundled development font assets have separate SIL Open Font License 1.1 notices;
 see the [fixture provenance and licenses](dev/fixtures/README.md).

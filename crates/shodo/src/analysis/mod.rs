@@ -5,6 +5,7 @@ pub(crate) mod breaks;
 pub(crate) mod combine;
 pub(crate) mod first_letter;
 pub(crate) mod itemize;
+pub(crate) mod phrase;
 mod transform;
 mod transform_context;
 pub(crate) mod units;
