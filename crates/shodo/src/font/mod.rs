@@ -646,6 +646,19 @@ impl FontCollection {
         }
     }
 
+    /// The `ascent-override`, `descent-override` and `line-gap-override`
+    /// descriptors of a registered face, when any is set.
+    pub(super) fn metric_overrides(&self, id: FontId) -> Option<[Option<f32>; 3]> {
+        if id.layer == self.layer.id {
+            let state = self.state();
+            let d = state.descriptors.get(id.index as usize)?.as_ref()?;
+            let overrides = [d.ascent_override, d.descent_override, d.line_gap_override];
+            overrides.iter().any(Option::is_some).then_some(overrides)
+        } else {
+            self.layer.parent.as_ref()?.metric_overrides(id)
+        }
+    }
+
     /// Intrinsic OpenType family name for a face in this layer or its shared layer.
     ///
     /// The typographic family name is preferred when present, matching the

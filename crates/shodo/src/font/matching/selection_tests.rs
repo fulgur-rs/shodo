@@ -67,6 +67,7 @@ impl Face {
                 width: self.width,
                 style: self.style,
                 unicode_ranges: Vec::new(),
+                ..Default::default()
             }),
             info: self.info.clone(),
             data: self.data.clone(),

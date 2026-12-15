@@ -26,6 +26,14 @@ pub struct FontFaceDescriptor {
     pub width: (f32, f32),
     pub style: FontStyle,
     pub unicode_ranges: Vec<(u32, u32)>,
+    /// `ascent-override` as a fraction of the used font size (`0.8` for
+    /// `80%`); `None` is `normal`, the face's own ascent (CSS Fonts 4
+    /// §4.11). Finite and non-negative.
+    pub ascent_override: Option<f32>,
+    /// `descent-override`, like [`Self::ascent_override`].
+    pub descent_override: Option<f32>,
+    /// `line-gap-override`, like [`Self::ascent_override`].
+    pub line_gap_override: Option<f32>,
 }
 
 impl Default for FontFaceDescriptor {
@@ -36,6 +44,9 @@ impl Default for FontFaceDescriptor {
             width: (100., 100.),
             style: FontStyle::Normal,
             unicode_ranges: Vec::new(),
+            ascent_override: None,
+            descent_override: None,
+            line_gap_override: None,
         }
     }
 }
@@ -63,6 +74,14 @@ impl FontFaceDescriptor {
                 .unicode_ranges
                 .iter()
                 .any(|&(min, max)| min > max || max > 0x10ffff)
+            || [
+                self.ascent_override,
+                self.descent_override,
+                self.line_gap_override,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v < 0.)
         {
             return Err(FontError::Malformed("invalid CSS font descriptor"));
         }
