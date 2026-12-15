@@ -1904,6 +1904,8 @@ fn auto_phrase_breaks_japanese_between_phrases_and_falls_back_to_normal() {
         line_ranges(&para, 40.0),
         [0..6, 6..9, 9..15, 15..18, 18..24, 24..30]
     );
+    // Narrower than one ideograph, each line ends at the first normal break.
+    assert_eq!(line_ranges(&para, 10.0)[..2], [0..3, 3..6]);
     // overflow-wrap breaks inside a word only when no normal break fits.
     for overflow_wrap in [OverflowWrap::BreakWord, OverflowWrap::Anywhere] {
         let mut style = japanese_style(TextSpacingTrim::SpaceAll);
