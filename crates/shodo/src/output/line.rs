@@ -794,14 +794,15 @@ impl Line {
                 let baseline = (self.baseline + self.block_shifts[index]).to_f32();
                 let content_height = m.ascent + m.descent;
                 // The content area is the primary font's ascent + descent box,
-                // placed on the dominant baseline of the box's parent (CSS
-                // Writing Modes 4 §4.2). On a central baseline the box is
-                // centered on it; on an alphabetic baseline its ascent lies
-                // on the line-over side, which is block-end in vertical-lr.
-                let parent_style = info.parent.map_or(0, |p| self.data.boxes[p as usize].style);
+                // placed on the box's dominant baseline (CSS Writing Modes 4
+                // §4.2). The block shift has already converted the parent's
+                // baseline to this box's own, so the box's orientation picks
+                // it. On a central baseline the box is centered on it; on an
+                // alphabetic baseline its ascent lies on the line-over side,
+                // which is block-end in vertical-lr.
                 let writing_mode = self.data.style.writing_mode;
                 let content_top = if writing_mode
-                    .is_upright(self.data.styles[parent_style as usize].text_orientation)
+                    .is_upright(self.data.styles[info.style as usize].text_orientation)
                 {
                     baseline - content_height / 2.0
                 } else if writing_mode.line_over_is_block_end() {

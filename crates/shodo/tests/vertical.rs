@@ -3836,6 +3836,15 @@ fn vertical_kerning_none_restores_nominal_vmtx_advance() {
 /// Places a span in the line and returns its content rectangle's block start
 /// and size, and the box's baseline.
 fn inline_box_block_extent(mode: WritingMode, orientation: TextOrientation) -> (f32, f32, f32) {
+    inline_box_block_extent_in(mode, orientation, orientation)
+}
+
+/// Like `inline_box_block_extent`, with the span's own text orientation.
+fn inline_box_block_extent_in(
+    mode: WritingMode,
+    orientation: TextOrientation,
+    child_orientation: TextOrientation,
+) -> (f32, f32, f32) {
     let limits = Limits::default();
     let fonts = FontCollection::with_options(
         &limits,
@@ -3856,7 +3865,8 @@ fn inline_box_block_extent(mode: WritingMode, orientation: TextOrientation) -> (
         .unwrap();
     let mut style = style(mode, orientation);
     style.root.font_families = vec![FontFamily::Named("Shodo Fixture Latin".into())];
-    let child = style.root.clone();
+    let mut child = style.root.clone();
+    child.text_orientation = child_orientation;
     let mut builder = ParagraphBuilder::new(&style, &limits);
     builder
         .open_inline(NodeId(2), &child, InlineEdges::default())
@@ -3920,6 +3930,53 @@ fn inline_box_content_area_follows_the_dominant_baseline() {
         assert!(
             (baseline - top - expected_above_baseline).abs() < 1.0 / 64.0,
             "{mode:?} {orientation:?}: {} vs {expected_above_baseline}",
+            baseline - top
+        );
+    }
+}
+
+#[test]
+fn inline_box_content_area_uses_its_own_baseline_when_orientation_changes() {
+    let (top, size, baseline) =
+        inline_box_block_extent(WritingMode::HorizontalTb, TextOrientation::Mixed);
+    let ascent = baseline - top;
+    let descent = size - ascent;
+    // The box's baseline is already converted to its own dominant baseline,
+    // so the content area follows the box's orientation, not its parent's.
+    for (mode, parent, child, expected_above_baseline) in [
+        (
+            WritingMode::VerticalRl,
+            TextOrientation::Mixed,
+            TextOrientation::Sideways,
+            ascent,
+        ),
+        (
+            WritingMode::VerticalLr,
+            TextOrientation::Mixed,
+            TextOrientation::Sideways,
+            descent,
+        ),
+        (
+            WritingMode::VerticalRl,
+            TextOrientation::Sideways,
+            TextOrientation::Mixed,
+            size / 2.0,
+        ),
+        (
+            WritingMode::VerticalLr,
+            TextOrientation::Sideways,
+            TextOrientation::Upright,
+            size / 2.0,
+        ),
+    ] {
+        let (top, actual_size, baseline) = inline_box_block_extent_in(mode, parent, child);
+        assert!(
+            (actual_size - size).abs() < 1.0 / 64.0,
+            "{mode:?} {parent:?} {child:?}"
+        );
+        assert!(
+            (baseline - top - expected_above_baseline).abs() < 1.0 / 64.0,
+            "{mode:?} {parent:?} {child:?}: {} vs {expected_above_baseline}",
             baseline - top
         );
     }
