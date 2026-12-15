@@ -208,7 +208,44 @@ impl FontCollection {
         #[cfg(test)]
         super::record_metric_font_ref_open();
         let font = FontRef::from_index(data.data.as_ref(), data.index).ok()?;
-        vertical_metrics_from_font(&font, size, coords)
+        let vertical = vertical_metrics_from_font(&font, size, coords);
+        if self.metric_overrides(id).is_none() {
+            return vertical;
+        }
+        let horizontal =
+            self.overridden(id, size, horizontal_metrics_from_font(&font, size, coords));
+        self.overridden_vertical(id, size, horizontal, vertical)
+    }
+
+    /// Upright metrics of a face with metric override descriptors. An
+    /// overridden ascent or descent replaces the vhea (or em box) extents with
+    /// the overridden ascent + descent split evenly around the central
+    /// baseline, as Blink centers a font's height there; an overridden line
+    /// gap replaces the vertical line gap.
+    fn overridden_vertical(
+        &self,
+        id: FontId,
+        size: f32,
+        horizontal: FontMetrics,
+        vertical: Option<VerticalFontMetrics>,
+    ) -> Option<VerticalFontMetrics> {
+        let Some([ascent, descent, line_gap]) = self.metric_overrides(id) else {
+            return vertical;
+        };
+        let mut v = vertical.unwrap_or(VerticalFontMetrics {
+            ascent: size / 2.0,
+            descent: size / 2.0,
+            line_gap: 0.0,
+        });
+        if ascent.is_some() || descent.is_some() {
+            let half = (horizontal.ascent + horizontal.descent) / 2.0;
+            v.ascent = half;
+            v.descent = half;
+        }
+        if let Some(line_gap) = line_gap {
+            v.line_gap = line_gap * size;
+        }
+        Some(v)
     }
 
     /// Resolve both metric sets from the caller's already acquired face.
@@ -239,6 +276,15 @@ impl FontCollection {
         let vertical = font
             .as_ref()
             .and_then(|font| vertical_metrics_from_font(font, size, coords));
+        let vertical = match (&font, horizontal) {
+            (Some(font), Some(_)) if self.metric_overrides(id).is_some() => {
+                // `horizontal` is rounded; center the unrounded height.
+                let exact =
+                    self.overridden(id, size, horizontal_metrics_from_font(font, size, coords));
+                self.overridden_vertical(id, size, exact, vertical)
+            }
+            _ => vertical,
+        };
         (horizontal, vertical)
     }
 
@@ -1088,6 +1134,36 @@ mod tests {
             line.baseline(crate::geometry::BaselineKind::Alphabetic),
             16.0 + nominal.line_gap / 2.0,
         );
+        // Upright vertical text centers the overridden height on the
+        // central baseline; the fixture face has no vhea.
+        let tall = register("Tall", [Some(0.9), Some(0.3), None]).unwrap();
+        assert_eq!(fonts.vertical_metrics(plain, 20.0, &[]), None);
+        let v = fonts.vertical_metrics(tall, 20.0, &[]).unwrap();
+        close(v.ascent, 12.0);
+        close(v.descent, 12.0);
+        close(v.line_gap, 0.0);
+        let data = fonts.font_data(tall).unwrap();
+        assert_eq!(fonts.metrics_from_data(tall, &data, 20.0, &[]).1, Some(v));
+        let v = fonts.vertical_metrics(gap, 20.0, &[]).unwrap();
+        close(v.ascent, 10.0);
+        close(v.line_gap, 10.0);
+        let mut vertical = ParagraphStyle {
+            writing_mode: crate::geometry::WritingMode::VerticalRl,
+            ..style.clone()
+        };
+        vertical.root.font_families = vec![FontFamily::Named("Tall".into())];
+        let mut b = ParagraphBuilder::new(&vertical, &limits);
+        b.push_text(TextSource::Generated { node: NodeId(1) }, "a");
+        let paragraph = b.build(&mut LayoutContext::new(), &fonts).unwrap();
+        let line = paragraph
+            .break_all(
+                &mut LayoutContext::new(),
+                &crate::style::LineOptions::default(),
+                100.0,
+                &AtomicSizes::EMPTY,
+            )
+            .remove(0);
+        close(line.block_size(), 24.0);
         // Negative and non-finite overrides are invalid descriptors.
         for bad in [-0.1, f32::NAN, f32::INFINITY] {
             assert!(register("Bad", [Some(bad), None, None]).is_err());

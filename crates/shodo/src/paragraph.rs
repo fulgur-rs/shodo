@@ -474,7 +474,9 @@ impl Paragraph {
     }
 
     /// Whether some inline box has a nonzero percentage margin or padding,
-    /// recorded with [`ParagraphBuilder::set_inline_edge_percents`]. Inline
+    /// recorded with [`ParagraphBuilder::set_inline_edge_percents`], or an
+    /// edge resolver recorded with
+    /// [`ParagraphBuilder::set_inline_edge_resolver`]. Inline
     /// boxes inside ruby annotation content count too; their percentages
     /// resolve against the same basis.
     ///
@@ -498,14 +500,16 @@ impl Paragraph {
     ///
     /// Without percentage edges this returns a clone with the same
     /// [`Self::id`]. Otherwise the recorded input is analyzed and shaped again
-    /// with each side's length set to its px part plus `percent * basis`
-    /// (padding below zero becomes zero), including the first-line dataset.
+    /// with each side's length set to its px part plus `percent * basis`,
+    /// plus the lengths an edge resolver returns for `basis` (padding below
+    /// zero becomes zero), including the first-line dataset.
     /// The result has a new id, so break tokens and plans of this paragraph
     /// are not valid for it. It still reports [`Self::has_percent_edges`] and
     /// keeps the original input: calling this again on the result resolves
     /// against the new basis, not on top of the previous one. Shaping is the
     /// same for every basis. Keep using the paragraph built with basis `0`
-    /// for [`Self::intrinsic_sizes`], where percentages contribute nothing.
+    /// for [`Self::intrinsic_sizes`], where percentages contribute nothing
+    /// and resolvers contribute their lengths at basis `0`.
     ///
     /// A non-finite or negative `basis` is treated as `0` and a basis above
     /// `1e7` px is clamped; both are reported in the result's warnings.

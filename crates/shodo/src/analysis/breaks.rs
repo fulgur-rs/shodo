@@ -523,10 +523,17 @@ pub(crate) fn analyze_breaks(
         let mut upstream_span = 0;
         let mut first_item = 0;
         let mut grapheme = 0;
-        let mut boundaries: Vec<usize> = line.segment_str(segment_text).collect();
-        if matches!(profile.word, 0 | 2) && profile.strict != 3 {
-            boundaries = tailor_ascii_pairs(segment_text, boundaries);
-        }
+        // Only the profiles that take the browser ASCII table need the
+        // boundaries collected; the others stream them.
+        let boundaries: Box<dyn Iterator<Item = usize>> =
+            if matches!(profile.word, 0 | 2) && profile.strict != 3 {
+                Box::new(
+                    tailor_ascii_pairs(segment_text, line.segment_str(segment_text).collect())
+                        .into_iter(),
+                )
+            } else {
+                Box::new(line.segment_str(segment_text))
+            };
         for at in boundaries {
             // ICU's Normal mode relaxes CJ as well as CJK hyphen-like
             // characters. CSS Text §6.2 only permits CJ (small kana and
