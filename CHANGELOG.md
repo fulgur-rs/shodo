@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.48](https://github.com/fulgur-rs/shodo/compare/v0.0.47...v0.0.48) - 2026-12-15
+
+### Added
+
+- apply @font-face ascent, descent and line-gap overrides
+- resolve nonlinear inline edges against the percentage basis
+- follow the browser line-break table between ASCII characters
+- accept a negative inline_start_offset
+
+### Fixed
+
+- center override metrics in upright text and document edge resolvers
+- place a vertical inline box on its parent's dominant baseline
+
+### Other
+
+- Stream the ASCII break tailoring and drop unreachable override guards
+- Place an inline box's content area on its own dominant baseline
+- Merge branch 'main' into docs/readme-refresh
+- point README installs at cargo add and list emphasis marks
+
 ## [0.0.47](https://github.com/fulgur-rs/shodo/compare/v0.0.46...v0.0.47) - 2026-12-11
 
 ### Other
