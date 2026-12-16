@@ -2312,3 +2312,101 @@ fn reading_emphasis_marks_widen_the_line_and_lift_outer_levels() {
     };
     assert_eq!(outer(&marked), outer(&plain) + 6.0);
 }
+
+#[test]
+fn outer_levels_rest_outside_a_nested_rubys_moved_emphasis_marks() {
+    use shodo::style::{TextEmphasis, TextEmphasisPosition, TextEmphasisShape};
+    let root = ParagraphStyle {
+        root: style(24.0),
+        ..Default::default()
+    };
+    let over = RubyStyle {
+        position: RubyPosition::Over,
+        overhang: RubyOverhang::None,
+        ..Default::default()
+    };
+    let build = |marked: bool| {
+        let reading_root = ParagraphStyle {
+            root: style(12.0),
+            ..Default::default()
+        };
+        let mut nested_base = style(12.0);
+        if marked {
+            nested_base.text_emphasis = Some(TextEmphasis {
+                shape: TextEmphasisShape::Dot,
+                filled: true,
+                position: TextEmphasisPosition::OverRight,
+            });
+        }
+        let mut reading = ParagraphBuilder::new(&reading_root, &Limits::default());
+        reading.push_ruby(
+            NodeId(30),
+            &style(12.0),
+            Ruby::new(
+                vec![RubyBase {
+                    node: NodeId(31),
+                    content: RubyContent::text(
+                        TextSource::Generated { node: NodeId(31) },
+                        "に",
+                        &nested_base,
+                        &Limits::default(),
+                    ),
+                    align: RubyAlign::default(),
+                }],
+                vec![RubyLevel {
+                    annotations: vec![RubyAnnotation {
+                        node: NodeId(32),
+                        content: content(32, "い", 6.0),
+                        span: RubySpan::All,
+                        visibility: RubyVisibility::Visible,
+                    }],
+                    style: over,
+                }],
+            )
+            .unwrap(),
+        );
+        let mut b = ParagraphBuilder::new(&root, &Limits::default());
+        b.push_ruby(
+            NodeId(8),
+            &style(24.0),
+            Ruby::new(
+                vec![RubyBase {
+                    node: NodeId(10),
+                    content: content(10, "日", 24.0),
+                    align: RubyAlign::default(),
+                }],
+                vec![
+                    RubyLevel {
+                        annotations: vec![RubyAnnotation {
+                            node: NodeId(20),
+                            content: RubyContent::from_builder(reading),
+                            span: RubySpan::All,
+                            visibility: RubyVisibility::Visible,
+                        }],
+                        style: over,
+                    },
+                    RubyLevel {
+                        annotations: vec![RubyAnnotation {
+                            node: NodeId(21),
+                            content: content(21, "ほ", 12.0),
+                            span: RubySpan::All,
+                            visibility: RubyVisibility::Visible,
+                        }],
+                        style: over,
+                    },
+                ],
+            )
+            .unwrap(),
+        );
+        layout(b, &AtomicSizes::EMPTY)
+    };
+    let outer = |line: &Line| {
+        let a = line.ruby_annotations().find(|a| a.level() == 1).unwrap();
+        line.metrics().baseline - a.origin().1
+    };
+    let (plain, marked) = (build(false), build(true));
+    // The nested base's 6px marks move outside its 6px reading, so the
+    // second outer level rests 6px further out.
+    assert_eq!(outer(&marked), outer(&plain) + 6.0);
+    assert_eq!(marked.block_size(), plain.block_size() + 6.0);
+}

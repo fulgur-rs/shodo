@@ -70,6 +70,8 @@ pub(crate) struct RubyFragmentMeasure {
     /// Em edges of the bases and annotations together, from the baseline;
     /// see [`super::geometry::Tracks::stack`].
     pub(crate) stack: super::geometry::Bounds,
+    /// See [`super::geometry::Tracks::marked_stack`].
+    pub(crate) marked_stack: super::geometry::Bounds,
     pub(crate) has_content: bool,
 }
 
@@ -783,6 +785,7 @@ pub(super) fn measure_one(
         contribution: tracks.contribution,
         em: geometry.em,
         stack: tracks.stack,
+        marked_stack: tracks.marked_stack,
         has_content,
     })
 }

@@ -423,6 +423,30 @@ pub(crate) fn record_mark_extents(
     }
 }
 
+/// The thickest emphasis mark of the bases on the block-start (`start`) or
+/// block-end side: half the font size, the height of the mark font. Marks
+/// moved outside the annotations extend this far beyond their edge.
+fn mark_thickness(
+    data: &ParagraphData,
+    bases: &[Range<usize>],
+    start: bool,
+    sat: &mut Saturation,
+) -> LayoutUnit {
+    let mode = data.style.writing_mode;
+    let mut thickness = 0.0_f32;
+    for unit in bases.iter().flat_map(|range| &data.units[range.clone()]) {
+        let style = data.items[unit.item as usize].style as usize;
+        if let Some(mark) = data.styles[style].text_emphasis
+            && (crate::line::metrics::emphasis_over(mark.position, mode)
+                != mode.line_over_is_block_end())
+                == start
+        {
+            thickness = thickness.max(data.style_metrics[style].size / 2.0);
+        }
+    }
+    LayoutUnit::from_f32_round(thickness, sat)
+}
+
 /// One annotation line as the track stack sees it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LaneStack {
@@ -497,9 +521,14 @@ pub(crate) struct Tracks {
     pub(crate) annotation_extents: (LayoutUnit, LayoutUnit),
     annotation_edges: [Option<LayoutUnit>; 2],
     /// The em edges the ruby's annotations stack out to (its base em edges
-    /// without annotations). A container line's em includes them, so outer
-    /// levels and marks rest outside a nested ruby's readings.
+    /// without annotations). A container ruby's base em includes them, so
+    /// its levels rest outside a nested ruby's readings; it moves the
+    /// nested base's marks again itself.
     pub(crate) stack: Bounds,
+    /// [`Self::stack`] with the base's emphasis marks moved outside the
+    /// annotations. An annotation line's em includes them, so outer levels
+    /// rest outside the marks of a ruby nested in a reading.
+    pub(crate) marked_stack: Bounds,
 }
 
 /// The same track stack serves indexed clearance and retained child output.
@@ -547,6 +576,7 @@ pub(crate) fn tracks(
             annotation_extents: (LayoutUnit::ZERO, LayoutUnit::ZERO),
             annotation_edges: [None, None],
             stack: empty,
+            marked_stack: empty,
         };
     }
     let mut stack_base = em_base.unwrap_or(base);
@@ -652,25 +682,36 @@ pub(crate) fn tracks(
     ];
     // Only the occupied side moves its marks to the outer annotation edge.
     // Independent marks are already included by the ordinary line profile.
-    if annotation_extents.0 != LayoutUnit::ZERO
-        && let Some(mark) = emphasis[0]
-    {
-        let edge = whole.top.add(mark.top, sat);
+    // Moved marks also bound the stack that an annotation line occupies.
+    let stack = Bounds {
+        top: over,
+        bottom: under,
+    };
+    let mut marked_stack = Bounds {
+        top: over,
+        bottom: under,
+    };
+    if annotation_extents.0 != LayoutUnit::ZERO && emphasis[0].is_some() {
+        let edge = whole.top.sub(mark_thickness(data, bases, true, sat), sat);
         annotation_edges[0] = Some(edge);
-        own = own.union(Bounds {
+        let edge = Bounds {
             top: edge,
             bottom: edge,
-        });
+        };
+        own = own.union(edge);
+        marked_stack = marked_stack.union(edge);
     }
-    if annotation_extents.1 != LayoutUnit::ZERO
-        && let Some(mark) = emphasis[1]
-    {
-        let edge = whole.bottom.add(mark.bottom, sat);
+    if annotation_extents.1 != LayoutUnit::ZERO && emphasis[1].is_some() {
+        let edge = whole
+            .bottom
+            .add(mark_thickness(data, bases, false, sat), sat);
         annotation_edges[1] = Some(edge);
-        own = own.union(Bounds {
+        let edge = Bounds {
             top: edge,
             bottom: edge,
-        });
+        };
+        own = own.union(edge);
+        marked_stack = marked_stack.union(edge);
     }
     Tracks {
         lanes: selected,
@@ -679,10 +720,8 @@ pub(crate) fn tracks(
         contribution: own,
         annotation_extents,
         annotation_edges,
-        stack: Bounds {
-            top: over,
-            bottom: under,
-        },
+        stack,
+        marked_stack,
     }
 }
 

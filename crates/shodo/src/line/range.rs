@@ -328,9 +328,10 @@ fn measure_block(
     for fragment in &ruby.fragments {
         if fragment.has_content {
             bounds = bounds.union(fragment.contribution);
-            // Outer levels rest on a nested ruby's readings, as Blink stacks
-            // nested annotation levels above their container's.
-            em = Some(em.map_or(fragment.stack, |e| e.union(fragment.stack)));
+            // Outer levels rest on a nested ruby's readings and moved marks,
+            // as Blink stacks nested annotation levels above their container's.
+            let stack = fragment.marked_stack;
+            em = Some(em.map_or(stack, |e| e.union(stack)));
         }
     }
     BlockMeasure {
