@@ -400,6 +400,29 @@ pub(crate) fn record_stack_extents(
     }
 }
 
+/// Emphasis mark thickness of a glyph record, before and after it in the
+/// block direction: half the font size on the marked side, as Blink's
+/// `ComputeEmphasisHeights` adds the mark font's height.
+pub(crate) fn record_mark_extents(
+    data: &ParagraphData,
+    record: &FragmentRecord,
+    sat: &mut Saturation,
+) -> (LayoutUnit, LayoutUnit) {
+    let RecordKind::Glyphs { item, .. } = &record.kind else {
+        return (LayoutUnit::ZERO, LayoutUnit::ZERO);
+    };
+    let style = data.items[*item as usize].style;
+    let Some(mark) = data.styles[style as usize].text_emphasis else {
+        return (LayoutUnit::ZERO, LayoutUnit::ZERO);
+    };
+    let size = data.style_metrics[style as usize].size / 2.0;
+    if crate::line::metrics::emphasis_over(mark.position, data.style.writing_mode) {
+        fixed_extents(data, size, 0.0, sat)
+    } else {
+        fixed_extents(data, 0.0, size, sat)
+    }
+}
+
 /// One annotation line as the track stack sees it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LaneStack {

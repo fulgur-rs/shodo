@@ -2250,3 +2250,65 @@ fn outer_reading_rests_on_a_nested_ruby_base_em_like_a_plain_base() {
     assert_eq!(rise(&plain), 24.0);
     assert_eq!(rise(&nested), rise(&plain));
 }
+
+#[test]
+fn reading_emphasis_marks_widen_the_line_and_lift_outer_levels() {
+    use shodo::style::{TextEmphasis, TextEmphasisPosition, TextEmphasisShape};
+    let root = ParagraphStyle {
+        root: style(24.0),
+        ..Default::default()
+    };
+    let over = RubyStyle {
+        position: RubyPosition::Over,
+        overhang: RubyOverhang::None,
+        ..Default::default()
+    };
+    let build = |marked: bool| {
+        let mut reading = style(12.0);
+        if marked {
+            reading.text_emphasis = Some(TextEmphasis {
+                shape: TextEmphasisShape::Dot,
+                filled: true,
+                position: TextEmphasisPosition::OverRight,
+            });
+        }
+        let level = |node: u64, style: &InlineStyle| RubyLevel {
+            annotations: vec![RubyAnnotation {
+                node: NodeId(node),
+                content: RubyContent::text(
+                    TextSource::Generated { node: NodeId(node) },
+                    "に",
+                    style,
+                    &Limits::default(),
+                ),
+                span: RubySpan::All,
+                visibility: RubyVisibility::Visible,
+            }],
+            style: over,
+        };
+        let mut b = ParagraphBuilder::new(&root, &Limits::default());
+        b.push_ruby(
+            NodeId(8),
+            &style(24.0),
+            Ruby::new(
+                vec![RubyBase {
+                    node: NodeId(10),
+                    content: content(10, "日", 24.0),
+                    align: RubyAlign::default(),
+                }],
+                vec![level(20, &reading), level(21, &style(12.0))],
+            )
+            .unwrap(),
+        );
+        layout(b, &AtomicSizes::EMPTY)
+    };
+    let (plain, marked) = (build(false), build(true));
+    // The first reading's 6px marks (half its font size) sit on its em box,
+    // so the second level rests 6px further out and the line grows by 6px.
+    assert_eq!(marked.block_size(), plain.block_size() + 6.0);
+    let outer = |line: &Line| {
+        let a = line.ruby_annotations().find(|a| a.level() == 1).unwrap();
+        line.metrics().baseline - a.origin().1
+    };
+    assert_eq!(outer(&marked), outer(&plain) + 6.0);
+}

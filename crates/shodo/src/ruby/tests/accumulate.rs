@@ -276,11 +276,13 @@ fn selection_digest_differences_name_their_source_ranges() {
                     (1, 2),
                     [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                     [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
+                    [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                 )),
                 None,
                 None,
                 Some((
                     (1, 2),
+                    [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                     [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                     [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                 )),

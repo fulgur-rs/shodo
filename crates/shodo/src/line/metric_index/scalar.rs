@@ -187,7 +187,7 @@ pub(crate) fn measure(
 }
 
 /// [`measure`] with the em edges of the selected glyphs and atomic inlines,
-/// from the baseline.
+/// from the baseline, extended by their emphasis marks.
 pub(crate) fn measure_em(
     data: &ParagraphData,
     range: Range<usize>,
@@ -207,7 +207,7 @@ pub(crate) fn measure_em(
     let selection = index.select(data, &range, &windows, cx, sat);
     let em = index
         .selected_content(data, &selection, &range, cx)
-        .and_then(|b| b.fixed_em(sat));
+        .and_then(|b| b.fixed_marked_em(sat));
     super::put_index(data, index, cx);
     (selection.metrics, em)
 }

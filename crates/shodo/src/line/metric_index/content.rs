@@ -21,6 +21,9 @@ pub(super) struct ContentBounds {
     // Edges that ruby annotations stack on (Blink's em heights of glyphs and
     // atomic inlines). Infinite identity edges mean no such content.
     em: [f64; 2],
+    // `em` extended by the glyphs' emphasis marks, which an annotation line
+    // stacks out to (Blink adds `ComputeEmphasisHeights` to its em height).
+    marked: [f64; 2],
 }
 impl ContentBounds {
     fn join(a: Option<Self>, b: Option<Self>) -> Option<Self> {
@@ -30,6 +33,7 @@ impl ContentBounds {
                 bottom: a.bottom.max(b.bottom),
                 marks: [a.marks[0].min(b.marks[0]), a.marks[1].max(b.marks[1])],
                 em: [a.em[0].min(b.em[0]), a.em[1].max(b.em[1])],
+                marked: [a.marked[0].min(b.marked[0]), a.marked[1].max(b.marked[1])],
             }),
             (a, None) | (None, a) => a,
         }
@@ -40,13 +44,18 @@ impl ContentBounds {
             bottom: self.bottom + delta,
             marks: self.marks,
             em: self.em.map(|edge| edge + delta),
+            marked: self.marked.map(|edge| edge + delta),
         }
     }
     pub(super) fn fixed_em(self, sat: &mut Saturation) -> Option<crate::ruby::geometry::Bounds> {
-        (self.em[0] <= self.em[1]).then(|| crate::ruby::geometry::Bounds {
-            top: LayoutUnit::from_f32_round(self.em[0] as f32, sat),
-            bottom: LayoutUnit::from_f32_round(self.em[1] as f32, sat),
-        })
+        fixed_edges(self.em, sat)
+    }
+    /// [`Self::fixed_em`] extended by the emphasis marks.
+    pub(super) fn fixed_marked_em(
+        self,
+        sat: &mut Saturation,
+    ) -> Option<crate::ruby::geometry::Bounds> {
+        fixed_edges(self.marked, sat)
     }
     fn fixed_marks(self, sat: &mut Saturation) -> [Option<crate::ruby::geometry::Bounds>; 2] {
         self.marks.map(|edge| {
@@ -65,6 +74,15 @@ impl ContentBounds {
             bottom: LayoutUnit::from_f32_round(self.bottom as f32, sat),
         }
     }
+}
+fn fixed_edges(
+    [top, bottom]: [f64; 2],
+    sat: &mut Saturation,
+) -> Option<crate::ruby::geometry::Bounds> {
+    (top <= bottom).then(|| crate::ruby::geometry::Bounds {
+        top: LayoutUnit::from_f32_round(top as f32, sat),
+        bottom: LayoutUnit::from_f32_round(bottom as f32, sat),
+    })
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ContentSummary {
@@ -96,6 +114,7 @@ pub(super) fn content_bounds(
         bottom: center + f64::from(d.to_f32()),
         marks: [f64::INFINITY, f64::NEG_INFINITY],
         em: [f64::INFINITY, f64::NEG_INFINITY],
+        marked: [f64::INFINITY, f64::NEG_INFINITY],
     }
 }
 
@@ -111,6 +130,11 @@ pub(super) fn record_content_bounds(
     if let Some((a, d)) = crate::ruby::geometry::record_stack_extents(data, record, runs, sat) {
         let em = content_bounds(data, profile, a, d);
         bounds.em = [em.top, em.bottom];
+        let (over, under) = crate::ruby::geometry::record_mark_extents(data, record, sat);
+        bounds.marked = [
+            em.top - f64::from(over.to_f32()),
+            em.bottom + f64::from(under.to_f32()),
+        ];
     }
     for (side, mark) in crate::ruby::geometry::record_emphasis(data, record, runs, sat)
         .into_iter()
@@ -294,6 +318,7 @@ impl MetricIndex {
                     (b.top.to_bits(), b.bottom.to_bits()),
                     b.marks.map(f64::to_bits),
                     b.em.map(f64::to_bits),
+                    b.marked.map(f64::to_bits),
                 )
             })
         };
@@ -488,7 +513,7 @@ pub(crate) struct SelectionDigest {
 }
 
 /// `ContentSummary` bounds (normal, top, bottom, raw), including mark and em edges, as bits.
-type ContentBits = ((u64, u64), [u64; 2], [u64; 2]);
+type ContentBits = ((u64, u64), [u64; 2], [u64; 2], [u64; 2]);
 pub(crate) type SummaryBits = [Option<ContentBits>; 4];
 
 impl SelectionDigest {
