@@ -178,30 +178,40 @@ impl Intervals {
 }
 
 #[derive(Default)]
-pub(super) struct CompletedBounds(BTreeMap<(usize, usize), (usize, Bounds)>);
+pub(super) struct CompletedBounds(BTreeMap<(usize, usize), (usize, Bounds, Bounds)>);
 impl CompletedBounds {
-    /// Union of the completed children enclosed by `units`, consumed once.
-    pub(super) fn take_children(&mut self, units: &Range<usize>) -> Option<Bounds> {
+    /// Unions of the whole bounds and of the annotation stack edges of the
+    /// completed children enclosed by `units`, consumed once.
+    pub(super) fn take_children(&mut self, units: &Range<usize>) -> Option<(Bounds, Bounds)> {
         let mut base: Option<Bounds> = None;
+        let mut stack: Option<Bounds> = None;
         // Fragments arrive children first. Their whole bounds already include
         // descendants; consume enclosed roots once instead of rescanning them
         // in every ancestor. Identity preserves equal clipped starts.
         let children: Vec<_> = self
             .0
             .range((units.start, 0)..(units.end, 0))
-            .filter_map(|(key, (end, area))| {
+            .filter_map(|(key, (end, area, edges))| {
                 visit();
-                (*end <= units.end).then_some((*key, *area))
+                (*end <= units.end).then_some((*key, *area, *edges))
             })
             .collect();
-        for (key, area) in children {
+        for (key, area, edges) in children {
             self.0.remove(&key);
             include(&mut base, area);
+            include(&mut stack, edges);
         }
-        base
+        base.zip(stack)
     }
-    pub(super) fn insert(&mut self, units: Range<usize>, container: usize, bounds: Bounds) {
-        self.0.insert((units.start, container), (units.end, bounds));
+    pub(super) fn insert(
+        &mut self,
+        units: Range<usize>,
+        container: usize,
+        bounds: Bounds,
+        stack: Bounds,
+    ) {
+        self.0
+            .insert((units.start, container), (units.end, bounds, stack));
     }
 }
 

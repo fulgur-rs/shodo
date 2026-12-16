@@ -258,7 +258,7 @@ fn vertical_ruby_positions_use_line_over_and_line_under() {
 }
 
 #[test]
-fn over_and_under_stacks_share_available_leading_without_overlap_on_repeat() {
+fn over_and_under_stacks_fit_in_the_leading_without_overlap_on_repeat() {
     let base_style = style(20.0);
     let container_style = InlineStyle {
         line_height: LineHeight::Px(50.0),
@@ -304,7 +304,11 @@ fn over_and_under_stacks_share_available_leading_without_overlap_on_repeat() {
     assert_eq!(line.block_size(), 50.0);
     let over = line.ruby_annotations().find(|a| a.level() == 0).unwrap();
     let under = line.ruby_annotations().find(|a| a.level() == 1).unwrap();
-    assert!(over.origin().1 >= 0.0, "{}", over.origin().1);
+    // The readings' baselines sit 18+2px over and 3+9px under the 33.71875px
+    // baseline; their 11.59375px ascents place the line boxes.
+    assert_eq!(line.metrics().baseline, 33.71875);
+    assert_eq!(over.origin().1, 2.125);
+    assert_eq!(under.origin().1, 34.125);
     assert!(
         under.origin().1 + under.line().block_size() <= line.block_size() + over.origin().1,
         "identical repeated line stacks do not overlap"
@@ -2170,4 +2174,79 @@ fn small_marked_base_clears_annotations_of_a_larger_base_column() {
         assert_eq!(mark.offset, 36.0);
         assert_eq!(line.block_size(), 72.0);
     }
+}
+
+#[test]
+fn outer_reading_rests_on_a_nested_ruby_base_em_like_a_plain_base() {
+    let over = RubyStyle {
+        position: RubyPosition::Over,
+        overhang: RubyOverhang::None,
+        ..Default::default()
+    };
+    let root = ParagraphStyle {
+        root: style(24.0),
+        ..Default::default()
+    };
+    let mut nested = ParagraphBuilder::new(&root, &Limits::default());
+    nested.push_ruby(
+        NodeId(30),
+        &style(24.0),
+        pair(
+            "日",
+            "に",
+            RubyAlign::default(),
+            RubyStyle {
+                position: RubyPosition::Under,
+                ..over
+            },
+        ),
+    );
+    let mut b = ParagraphBuilder::new(&root, &Limits::default());
+    b.push_ruby(
+        NodeId(8),
+        &style(24.0),
+        Ruby::new(
+            vec![RubyBase {
+                node: NodeId(40),
+                content: RubyContent::from_builder(nested),
+                align: RubyAlign::default(),
+            }],
+            vec![RubyLevel {
+                annotations: vec![RubyAnnotation {
+                    node: NodeId(41),
+                    content: content(41, "ほ", 12.0),
+                    span: RubySpan::All,
+                    visibility: RubyVisibility::Visible,
+                }],
+                style: over,
+            }],
+        )
+        .unwrap(),
+    );
+    let mut plain = ParagraphBuilder::new(&root, &Limits::default());
+    plain.push_ruby(
+        NodeId(8),
+        &style(24.0),
+        pair("日", "ほ", RubyAlign::default(), over),
+    );
+    // The outer reading's baseline above the line's, in each line.
+    let rise = |line: &Line| {
+        let reading = line
+            .ruby_annotations()
+            .min_by(|a, b| a.origin().1.total_cmp(&b.origin().1))
+            .unwrap();
+        line.metrics().baseline
+            - (reading.origin().1
+                + reading
+                    .line()
+                    .baseline(shodo::geometry::BaselineKind::Alphabetic))
+    };
+    let (nested, plain) = (
+        layout(b, &AtomicSizes::EMPTY),
+        layout(plain, &AtomicSizes::EMPTY),
+    );
+    // A nested under reading does not lift the outer over reading off the
+    // base's 22px em ascent (plus the reading's 2px em descent).
+    assert_eq!(rise(&plain), 24.0);
+    assert_eq!(rise(&nested), rise(&plain));
 }

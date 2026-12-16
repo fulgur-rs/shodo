@@ -330,20 +330,29 @@ pub(crate) fn record_primary_extents(
     Some(fixed_extents(data, a, d, sat))
 }
 
-/// Glyph edges that ruby annotations rest on, after Blink's `ComputeEmHeight`:
-/// the used face's normalized em edges rounded up to whole pixels and capped
-/// at the style's primary-font edges. Typographic vertical lines, whose
-/// central baseline Blink centers on the em box, keep the run font edges;
-/// sideways lines keep the alphabetic baseline and use the em edges.
+/// Horizontal glyph edges of a ruby base, as [`em_extents`]. Vertical lines
+/// keep the run font edges.
 pub(crate) fn record_em_extents(
     data: &ParagraphData,
     record: &FragmentRecord,
     runs: &[ShapedRun],
     sat: &mut Saturation,
 ) -> Option<(LayoutUnit, LayoutUnit)> {
-    if data.style.writing_mode.is_typographic_vertical() {
+    if data.style.writing_mode != crate::geometry::WritingMode::HorizontalTb {
         return None;
     }
+    em_extents(data, record, runs, sat)
+}
+
+/// Glyph edges after Blink's `ComputeEmHeight`: the used face's normalized
+/// em edges rounded up to whole pixels and capped at the style's
+/// primary-font edges.
+fn em_extents(
+    data: &ParagraphData,
+    record: &FragmentRecord,
+    runs: &[ShapedRun],
+    sat: &mut Saturation,
+) -> Option<(LayoutUnit, LayoutUnit)> {
     let RecordKind::Glyphs {
         run, source, item, ..
     } = &record.kind
@@ -378,9 +387,15 @@ pub(crate) fn record_stack_extents(
     sat: &mut Saturation,
 ) -> Option<(LayoutUnit, LayoutUnit)> {
     match record.kind {
-        RecordKind::Glyphs { .. } => record_em_extents(data, record, runs, sat)
-            .or_else(|| record_extents(data, record, runs, sat)),
-        RecordKind::Atomic { .. } => record_extents(data, record, runs, sat),
+        // Typographic vertical lines, whose central baseline Blink centers
+        // on the em box, keep the run font edges; sideways lines keep the
+        // alphabetic baseline and its em edges.
+        RecordKind::Glyphs { .. } if !data.style.writing_mode.is_typographic_vertical() => {
+            em_extents(data, record, runs, sat)
+        }
+        RecordKind::Glyphs { .. } | RecordKind::Atomic { .. } => {
+            record_extents(data, record, runs, sat)
+        }
         RecordKind::InlineBox { .. } | RecordKind::Anchor { .. } => None,
     }
 }
@@ -692,10 +707,10 @@ pub(crate) fn layout(
         let original_base = base;
         let emphasis = bounds.emphasis(frame, &fragment.units);
         if fragment.has_content
-            && let Some(children) = whole.take_children(&fragment.units)
+            && let Some((children, stack)) = whole.take_children(&fragment.units)
         {
             base = base.union(children);
-            em = em.map(|e| e.union(children));
+            em = em.map(|e| e.union(stack));
         }
         let contents: Vec<_> = (0..fragment.bases.len())
             .map(|i| frame.column_content(fragment, i, sat))
@@ -723,7 +738,12 @@ pub(crate) fn layout(
             sat,
         );
         if fragment.has_content {
-            whole.insert(fragment.units.clone(), fragment.container, result.whole);
+            whole.insert(
+                fragment.units.clone(),
+                fragment.container,
+                result.whole,
+                result.stack,
+            );
             contribution = contribution.union(result.contribution);
             for (side, edge) in result.annotation_edges.into_iter().enumerate() {
                 if let Some(edge) = edge {

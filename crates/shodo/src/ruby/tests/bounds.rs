@@ -223,11 +223,23 @@ fn completed_bounds_preserve_nested_equal_starts_and_skip_siblings() {
                 want = want.union(*bounds);
             }
         }
+        let one = LayoutUnit::from_raw(1);
         let got = indexed
             .take_children(&units)
-            .map_or(base, |children| base.union(children));
+            .map_or(base, |(children, stack)| {
+                // Each inserted stack is its whole bounds moved by one unit.
+                assert_eq!(
+                    (stack.top, stack.bottom),
+                    (children.top + one, children.bottom + one)
+                );
+                base.union(children)
+            });
         assert_eq!((got.top, got.bottom), (want.top, want.bottom));
-        indexed.insert(units.clone(), i, got);
+        let stack = Bounds {
+            top: got.top + one,
+            bottom: got.bottom + one,
+        };
+        indexed.insert(units.clone(), i, got, stack);
         reference.push((units, want));
     }
 }
