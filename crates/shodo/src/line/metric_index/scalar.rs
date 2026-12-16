@@ -185,3 +185,29 @@ pub(crate) fn measure(
     super::put_index(data, index, cx);
     metrics
 }
+
+/// [`measure`] with the em edges of the selected glyphs and atomic inlines,
+/// from the baseline.
+pub(crate) fn measure_em(
+    data: &ParagraphData,
+    range: Range<usize>,
+    atomics: &AtomicSizes,
+    cx: &mut LayoutContext,
+    sat: &mut Saturation,
+) -> (ScalarMetrics, Option<crate::ruby::geometry::Bounds>) {
+    if range.is_empty() {
+        return (measure(data, range, atomics, cx, sat), None);
+    }
+    count!(cx.ruby_scalar_calls += 1);
+    let mut index = super::take_index(data, atomics, cx);
+    let end = super::super::plan::hyphen_end(data, range.end).filter(|e| *e > range.start);
+    let windows = end
+        .and_then(|end| super::super::hyphen::line(data, range.start, end, cx, sat))
+        .unwrap_or_else(|| super::super::windows::measure(data, range.start, range.end, cx, sat));
+    let selection = index.select(data, &range, &windows, cx, sat);
+    let em = index
+        .selected_content(data, &selection, &range, cx)
+        .and_then(|b| b.fixed_em(sat));
+    super::put_index(data, index, cx);
+    (selection.metrics, em)
+}

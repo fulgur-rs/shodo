@@ -180,7 +180,9 @@ impl Intervals {
 #[derive(Default)]
 pub(super) struct CompletedBounds(BTreeMap<(usize, usize), (usize, Bounds)>);
 impl CompletedBounds {
-    pub(super) fn include_children(&mut self, units: &Range<usize>, mut base: Bounds) -> Bounds {
+    /// Union of the completed children enclosed by `units`, consumed once.
+    pub(super) fn take_children(&mut self, units: &Range<usize>) -> Option<Bounds> {
+        let mut base: Option<Bounds> = None;
         // Fragments arrive children first. Their whole bounds already include
         // descendants; consume enclosed roots once instead of rescanning them
         // in every ancestor. Identity preserves equal clipped starts.
@@ -194,7 +196,7 @@ impl CompletedBounds {
             .collect();
         for (key, area) in children {
             self.0.remove(&key);
-            base = base.union(area);
+            include(&mut base, area);
         }
         base
     }

@@ -298,16 +298,16 @@ fn over_and_under_stacks_share_available_leading_without_overlap_on_repeat() {
     );
     b.push_ruby(NodeId(8), &container_style, ruby);
     let line = layout(b, &AtomicSizes::EMPTY);
-    // Actual pinned content B28.96875 plus O14.484375/U14.484375.
-    assert_eq!(line.block_size(), 57.9375);
+    // Both readings' em boxes stay inside the 50px leaded box (29px over
+    // and 14px under the baseline against 33.69px and 16.28px of room), so
+    // the line keeps its line-height.
+    assert_eq!(line.block_size(), 50.0);
     let over = line.ruby_annotations().find(|a| a.level() == 0).unwrap();
     let under = line.ruby_annotations().find(|a| a.level() == 1).unwrap();
-    assert_eq!(over.origin().1, 0.0);
-    assert_eq!(under.origin().1, 43.453125);
-    assert_eq!(
-        under.origin().1 + under.line().block_size(),
-        line.block_size() + over.origin().1,
-        "identical repeated line stacks touch without overlapping"
+    assert!(over.origin().1 >= 0.0, "{}", over.origin().1);
+    assert!(
+        under.origin().1 + under.line().block_size() <= line.block_size() + over.origin().1,
+        "identical repeated line stacks do not overlap"
     );
 }
 
@@ -1563,8 +1563,11 @@ fn opposite_annotation_direction_maps_its_actual_inline_axis_into_the_parent() {
 
 #[test]
 fn annotation_line_height_is_ignored_while_actual_descendant_font_size_is_retained() {
+    // Horizontally the 18px reading's em box (16px ascent, 3px descent)
+    // rests on the base's 22px em ascent and passes the 27.84px base
+    // ascent by 13.16px; the reading's own line box is not reserved.
     for (mode, advance, child_height) in [
-        (WritingMode::HorizontalTb, 60.828125, 26.078125),
+        (WritingMode::HorizontalTb, 47.921875, 26.078125),
         (WritingMode::VerticalRl, 42.0, 18.0),
         (WritingMode::VerticalLr, 42.0, 18.0),
     ] {
@@ -1760,9 +1763,11 @@ fn sideways_modes_retain_actual_alphabetic_font_content_metrics() {
             ),
         );
         let line = layout(b, &AtomicSizes::EMPTY);
+        // The reading's em box (11px ascent on a 2px descent) rests on the
+        // base's 22px em ascent and passes the 27.84px hhea ascent by 7.16px.
         assert_eq!(
             line.block_size(),
-            52.140625,
+            41.921875,
             "{mode:?} actual hhea content at24px/12px"
         );
         assert_eq!(
@@ -1845,7 +1850,6 @@ fn emphasis_stacks_outside_same_side_ruby_without_doubling_line_height() {
                     _ => None,
                 })
                 .unwrap();
-            let annotation_extent = line.ruby_annotations().next().unwrap().line().block_size();
             let primary_edge = if mode == WritingMode::HorizontalTb {
                 if mark.line_over {
                     run_plain.metrics().ascent
@@ -1855,10 +1859,18 @@ fn emphasis_stacks_outside_same_side_ruby_without_doubling_line_height() {
             } else {
                 12.0
             };
+            // Ruby stacks on em boxes, so a same-side mark rests on the
+            // reading's em edge. The fixture's 880/120 typo metrics give the
+            // 24px base a 22/3px em and the 12px reading an 11/2px em, both
+            // rounded up; vertical em boxes are centered.
+            let expected = match (same_side, mode, position) {
+                (false, ..) => primary_edge,
+                (true, WritingMode::HorizontalTb, RubyPosition::Over) => 22.0 + 2.0 + 11.0,
+                (true, WritingMode::HorizontalTb, _) => 3.0 + 11.0 + 2.0,
+                (true, ..) => 12.0 + 12.0,
+            };
             assert!(
-                (mark.offset - primary_edge - if same_side { annotation_extent } else { 0.0 })
-                    .abs()
-                    < 0.02,
+                (mark.offset - expected).abs() < 0.02,
                 "{mode:?}/{position:?}: {mark:?}"
             );
             if mode != WritingMode::HorizontalTb {

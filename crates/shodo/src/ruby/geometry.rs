@@ -332,15 +332,16 @@ pub(crate) fn record_primary_extents(
 
 /// Glyph edges that ruby annotations rest on, after Blink's `ComputeEmHeight`:
 /// the used face's normalized em edges rounded up to whole pixels and capped
-/// at the style's primary-font edges. Vertical lines, whose central baseline
-/// Blink centers on the em box, keep the run font edges.
+/// at the style's primary-font edges. Typographic vertical lines, whose
+/// central baseline Blink centers on the em box, keep the run font edges;
+/// sideways lines keep the alphabetic baseline and use the em edges.
 pub(crate) fn record_em_extents(
     data: &ParagraphData,
     record: &FragmentRecord,
     runs: &[ShapedRun],
     sat: &mut Saturation,
 ) -> Option<(LayoutUnit, LayoutUnit)> {
-    if data.style.writing_mode != crate::geometry::WritingMode::HorizontalTb {
+    if data.style.writing_mode.is_typographic_vertical() {
         return None;
     }
     let RecordKind::Glyphs {
@@ -365,6 +366,32 @@ pub(crate) fn record_em_extents(
     let a = em.ceil().min(primary.0);
     let d = (size - em).ceil().min(primary.1);
     Some(fixed_extents(data, a, d, sat))
+}
+
+/// Edges an annotation stacks against, after Blink's `ComputeEmHeight`:
+/// the em edges of a glyph record and the margin box of an atomic inline.
+/// Inline boxes and anchors have none.
+pub(crate) fn record_stack_extents(
+    data: &ParagraphData,
+    record: &FragmentRecord,
+    runs: &[ShapedRun],
+    sat: &mut Saturation,
+) -> Option<(LayoutUnit, LayoutUnit)> {
+    match record.kind {
+        RecordKind::Glyphs { .. } => record_em_extents(data, record, runs, sat)
+            .or_else(|| record_extents(data, record, runs, sat)),
+        RecordKind::Atomic { .. } => record_extents(data, record, runs, sat),
+        RecordKind::InlineBox { .. } | RecordKind::Anchor { .. } => None,
+    }
+}
+
+/// One annotation line as the track stack sees it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LaneStack {
+    /// Its baseline, from its block start.
+    pub(crate) baseline: LayoutUnit,
+    /// Em edges of its glyphs and atomic inlines, from its baseline.
+    pub(crate) em: Option<Bounds>,
 }
 
 pub(crate) struct LaneBlock {
@@ -431,9 +458,19 @@ pub(crate) struct Tracks {
     pub(crate) contribution: Bounds,
     pub(crate) annotation_extents: (LayoutUnit, LayoutUnit),
     annotation_edges: [Option<LayoutUnit>; 2],
+    /// The em edges the ruby's annotations stack out to (its base em edges
+    /// without annotations). A container line's em includes them, so outer
+    /// levels and marks rest outside a nested ruby's readings.
+    pub(crate) stack: Bounds,
 }
 
 /// The same track stack serves indexed clearance and retained child output.
+///
+/// As in Blink's `RubyBlockPositionCalculator`, each level rests on the em
+/// edges of the content inside it (`em_base` for the first level, the outer
+/// em edge of the previous level after that), and annotations widen the line
+/// only where their em edges pass the ruby's own leaded box
+/// (`ComputeAnnotationOverflow`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tracks(
     data: &ParagraphData,
@@ -442,9 +479,10 @@ pub(crate) fn tracks(
     bases: &[Range<usize>],
     lanes: &[super::measure::LaneMeasure],
     mut base: Bounds,
+    em_base: Option<Bounds>,
     contents: &[Bounds],
     right_columns: &std::collections::HashMap<(usize, usize), usize>,
-    heights: &[LayoutUnit],
+    stacks: &[LaneStack],
     before: &[bool],
     has_content: bool,
     original_base: Bounds,
@@ -470,10 +508,13 @@ pub(crate) fn tracks(
             contribution: empty,
             annotation_extents: (LayoutUnit::ZERO, LayoutUnit::ZERO),
             annotation_edges: [None, None],
+            stack: empty,
         };
     }
-    let mut levels = vec![LayoutUnit::ZERO; ruby.levels.len()];
-    for (i, (lane, height)) in lanes.iter().zip(heights).enumerate() {
+    let mut stack_base = em_base.unwrap_or(base);
+    // Em ascent and descent of each level, as the union of its lanes.
+    let mut levels: Vec<Option<(LayoutUnit, LayoutUnit)>> = vec![None; ruby.levels.len()];
+    for (i, (lane, stack)) in lanes.iter().zip(stacks).enumerate() {
         let source = &ruby.lanes[lane.lane];
         let style = ruby.levels[source.level];
         if super::measure::inter_character(data, style) {
@@ -491,67 +532,75 @@ pub(crate) fn tracks(
                 block: top,
                 inline_size: Some(height),
             };
-            base = base.union(Bounds {
+            let beside = Bounds {
                 top,
                 bottom: top.add(height, sat),
-            });
-        } else {
-            levels[source.level] = levels[source.level].max(*height);
+            };
+            base = base.union(beside);
+            stack_base = stack_base.union(beside);
+        } else if let Some(em) = stack.em {
+            let (a, d) = (LayoutUnit::ZERO.sub(em.top, sat), em.bottom);
+            let level = &mut levels[source.level];
+            *level = Some(level.map_or((a, d), |(la, ld)| (la.max(a), ld.max(d))));
         }
     }
-    let mut over = LayoutUnit::ZERO;
-    let mut under = LayoutUnit::ZERO;
-    // Keep each side's prefix separate: empty levels still affect the side
-    // alternation, and inter-character lanes have already expanded `base`.
-    let mut offsets = Vec::with_capacity(levels.len());
-    for (level, height) in levels.iter().enumerate() {
+    let mut over = stack_base.top;
+    let mut under = stack_base.bottom;
+    // Keep each side's stack separate: empty levels still affect the side
+    // alternation, and inter-character lanes have already expanded the base.
+    let mut baselines = Vec::with_capacity(levels.len());
+    for (level, metrics) in levels.iter().enumerate() {
         #[cfg(test)]
         track_tests::visit();
-        offsets.push(if before[level] { over } else { under });
+        let (a, d) = metrics.unwrap_or((LayoutUnit::ZERO, LayoutUnit::ZERO));
         if before[level] {
-            over = over.add(*height, sat);
+            let baseline = over.sub(d, sat);
+            over = baseline.sub(a, sat);
+            baselines.push(baseline);
         } else {
-            under = under.add(*height, sat);
+            let baseline = under.add(a, sat);
+            under = baseline.add(d, sat);
+            baselines.push(baseline);
         }
     }
-    for (i, (lane, child_height)) in lanes.iter().zip(heights).enumerate() {
+    for (i, (lane, stack)) in lanes.iter().zip(stacks).enumerate() {
         #[cfg(test)]
         track_tests::visit();
         if selected[i].inline_size.is_some() {
             continue;
         }
         let level = ruby.lanes[lane.lane].level;
-        selected[i].block = if before[level] {
-            base.top.sub(offsets[level], sat).sub(*child_height, sat)
-        } else {
-            base.bottom.add(offsets[level], sat)
-        };
+        selected[i].block = baselines[level].sub(stack.baseline, sat);
     }
+    let has_over = over < stack_base.top;
+    let has_under = under > stack_base.bottom;
     let whole = Bounds {
-        top: base.top.sub(over, sat),
-        bottom: base.bottom.add(under, sat),
+        top: if has_over {
+            over.min(base.top)
+        } else {
+            base.top
+        },
+        bottom: if has_under {
+            under.max(base.bottom)
+        } else {
+            base.bottom
+        },
     };
     let leading = line_height(data, ruby, sat)
         .sub(base.height(sat), sat)
         .max(LayoutUnit::ZERO);
     let half = LayoutUnit::from_raw(leading.raw() / 2);
     let remainder = leading.sub(half, sat);
-    let total = over.add(under, sat);
-    let extra = total.sub(leading, sat).max(LayoutUnit::ZERO);
-    let extra_over = if total == LayoutUnit::ZERO {
-        LayoutUnit::ZERO
-    } else {
-        LayoutUnit::from_raw(
-            ((i64::from(extra.raw()) * i64::from(over.raw())) / i64::from(total.raw())) as i32,
-        )
-    };
     let mut own = Bounds {
-        top: base.top.sub(half, sat).sub(extra_over, sat),
-        bottom: base
-            .bottom
-            .add(remainder, sat)
-            .add(extra.sub(extra_over, sat), sat),
+        top: base.top.sub(half, sat),
+        bottom: base.bottom.add(remainder, sat),
     };
+    if has_over {
+        own.top = own.top.min(over);
+    }
+    if has_under {
+        own.bottom = own.bottom.max(under);
+    }
     let annotation_extents = (
         original_base.top.sub(whole.top, sat).max(LayoutUnit::ZERO),
         whole
@@ -592,14 +641,18 @@ pub(crate) fn tracks(
         contribution: own,
         annotation_extents,
         annotation_edges,
+        stack: Bounds {
+            top: over,
+            bottom: under,
+        },
     }
 }
 
-/// `heights` are actual scalar child measurements or retained child advances.
+/// `stacks` describe the retained child lines of each fragment's lanes.
 pub(crate) fn layout(
     frame: &Frame<'_>,
     measure: &RubyMeasure,
-    heights: &[Vec<LayoutUnit>],
+    stacks: &[Vec<LaneStack>],
     sat: &mut Saturation,
 ) -> BlockLayout {
     let data = frame.data;
@@ -612,9 +665,15 @@ pub(crate) fn layout(
         top: LayoutUnit::ZERO,
         bottom: frame.block_size,
     };
-    for (fragment, heights) in measure.fragments.iter().zip(heights) {
+    for (fragment, stacks) in measure.fragments.iter().zip(stacks) {
         let ruby = &data.ruby.containers[fragment.container];
         let mut base: Option<Bounds> = None;
+        // The measured em edges, so that retained layout and line probes
+        // stack on the same edges.
+        let mut em = fragment.em.map(|em| Bounds {
+            top: frame.baseline.add(em.top, sat),
+            bottom: frame.baseline.add(em.bottom, sat),
+        });
         for (i, units) in fragment.bases.iter().enumerate() {
             if units.is_empty() {
                 continue;
@@ -632,8 +691,11 @@ pub(crate) fn layout(
         let mut base = base.unwrap_or_else(|| frame.box_content(ruby.box_index, sat));
         let original_base = base;
         let emphasis = bounds.emphasis(frame, &fragment.units);
-        if fragment.has_content {
-            base = whole.include_children(&fragment.units, base);
+        if fragment.has_content
+            && let Some(children) = whole.take_children(&fragment.units)
+        {
+            base = base.union(children);
+            em = em.map(|e| e.union(children));
         }
         let contents: Vec<_> = (0..fragment.bases.len())
             .map(|i| frame.column_content(fragment, i, sat))
@@ -650,9 +712,10 @@ pub(crate) fn layout(
             &fragment.bases,
             &fragment.lanes,
             base,
+            em,
             &contents,
             &fragment.right_columns,
-            heights,
+            stacks,
             &sides,
             fragment.has_content,
             original_base,

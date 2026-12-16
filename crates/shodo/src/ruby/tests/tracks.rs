@@ -85,9 +85,20 @@ fn measured_tracks(p: &Paragraph) -> (Tracks, usize) {
         &f.bases,
         &f.lanes,
         base,
+        None,
         &vec![base; f.bases.len()],
         &f.right_columns,
-        &vec![unit(2.0); f.lanes.len()],
+        // A two-pixel em box whose baseline is the line's block end.
+        &vec![
+            LaneStack {
+                baseline: unit(2.0),
+                em: Some(Bounds {
+                    top: unit(-2.0),
+                    bottom: unit(0.0),
+                }),
+            };
+            f.lanes.len()
+        ],
         &super::super::geometry::level_sides(data, &data.ruby.containers[f.container]),
         true,
         base,

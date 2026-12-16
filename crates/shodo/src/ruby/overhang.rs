@@ -242,6 +242,8 @@ pub(crate) fn rightmost_column(
 pub(crate) struct ColumnGeometry {
     pub(crate) contents: Vec<Bounds>,
     pub(crate) area: Bounds,
+    /// Em edges of the selected bases' glyphs and atomic inlines.
+    pub(crate) em: Option<Bounds>,
     pub(crate) marks: [Option<Bounds>; 2],
 }
 
@@ -272,12 +274,17 @@ pub(crate) fn columns(
         sat,
     );
     let mut area = None;
-    for (base, (content, bounds)) in bases
-        .iter()
-        .zip(geometry.contents.iter().zip(&geometry.areas))
-    {
+    let mut em = None;
+    for (base, ((content, bounds), base_em)) in bases.iter().zip(
+        geometry
+            .contents
+            .iter()
+            .zip(&geometry.areas)
+            .zip(&geometry.ems),
+    ) {
         if !base.is_empty() {
             area = combine(area, combine(Some(*content), *bounds));
+            em = combine(em, *base_em);
         }
     }
     let area = area.unwrap_or_else(|| {
@@ -300,6 +307,7 @@ pub(crate) fn columns(
         marks,
         contents: geometry.contents,
         area,
+        em,
     }
 }
 

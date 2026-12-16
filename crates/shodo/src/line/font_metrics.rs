@@ -316,14 +316,12 @@ pub(crate) fn resolve(
         let (metrics, vertical_metrics) =
             fonts.metrics_from_data(font, &data, size, &instance.coords);
         let metrics = metrics.expect("retained primary face");
-        // Only emphasis marks read the em box; skip the face otherwise.
-        let typo_ratio = style.text_emphasis.and_then(|_| {
-            #[cfg(test)]
-            crate::font::record_metric_font_ref_open();
-            FontRef::from_index(data.data.as_ref(), data.index)
-                .ok()
-                .and_then(|face| em_ascent_ratio(&face))
-        });
+        // Emphasis marks and ruby annotations rest on the em box.
+        #[cfg(test)]
+        crate::font::record_metric_font_ref_open();
+        let typo_ratio = FontRef::from_index(data.data.as_ref(), data.index)
+            .ok()
+            .and_then(|face| em_ascent_ratio(&face));
         let em_ascent =
             typo_ratio.unwrap_or_else(|| hhea_ratio(metrics.ascent, metrics.descent)) * size;
         return StyleMetrics {
@@ -804,7 +802,7 @@ mod tests {
         assert!(warnings.as_slice().is_empty());
         assert_eq!(resolve_counts::snapshot(), (1, 1));
         assert_eq!(resolve_counts::matches(), 4);
-        assert_eq!(crate::font::metric_font_ref_opens(), 9);
+        assert_eq!(crate::font::metric_font_ref_opens(), 10);
     }
 
     #[test]
@@ -849,7 +847,7 @@ mod tests {
         assert_eq!(resolve_counts::matches(), 4);
         // `match_primary` above already matched U+0020, so the space probe
         // reuses that match.
-        assert_eq!(crate::font::metric_font_ref_opens(), 7);
+        assert_eq!(crate::font::metric_font_ref_opens(), 8);
         assert!(warnings.as_slice().is_empty());
     }
 

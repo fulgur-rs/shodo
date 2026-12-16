@@ -15,7 +15,7 @@ use content::{ContentBounds, ContentSummary, content_bounds, record_content_boun
 pub(crate) use content::{ProfileShare, SelectionDigest, content_shared};
 use ghost::Ghost;
 use scalar::{Bounds, Summary, union};
-pub(crate) use scalar::{ScalarMetrics, measure};
+pub(crate) use scalar::{ScalarMetrics, measure, measure_em};
 
 use super::fragments::{FragmentRecord, GlyphSource, RecordKind};
 use super::metrics::{ProfileResolver, RecordProfile};

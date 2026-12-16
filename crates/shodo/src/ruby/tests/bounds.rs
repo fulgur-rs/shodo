@@ -223,7 +223,9 @@ fn completed_bounds_preserve_nested_equal_starts_and_skip_siblings() {
                 want = want.union(*bounds);
             }
         }
-        let got = indexed.include_children(&units, base);
+        let got = indexed
+            .take_children(&units)
+            .map_or(base, |children| base.union(children));
         assert_eq!((got.top, got.bottom), (want.top, want.bottom));
         indexed.insert(units.clone(), i, got);
         reference.push((units, want));

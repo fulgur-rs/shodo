@@ -18,6 +18,9 @@ pub(super) struct ContentBounds {
     // Only the outward outset sizes the line. Infinite identity edges mean
     // this subtree has no marks on that side, avoiding optional box payloads.
     marks: [f64; 2],
+    // Edges that ruby annotations stack on (Blink's em heights of glyphs and
+    // atomic inlines). Infinite identity edges mean no such content.
+    em: [f64; 2],
 }
 impl ContentBounds {
     fn join(a: Option<Self>, b: Option<Self>) -> Option<Self> {
@@ -26,6 +29,7 @@ impl ContentBounds {
                 top: a.top.min(b.top),
                 bottom: a.bottom.max(b.bottom),
                 marks: [a.marks[0].min(b.marks[0]), a.marks[1].max(b.marks[1])],
+                em: [a.em[0].min(b.em[0]), a.em[1].max(b.em[1])],
             }),
             (a, None) | (None, a) => a,
         }
@@ -35,7 +39,14 @@ impl ContentBounds {
             top: self.top + delta,
             bottom: self.bottom + delta,
             marks: self.marks,
+            em: self.em.map(|edge| edge + delta),
         }
+    }
+    pub(super) fn fixed_em(self, sat: &mut Saturation) -> Option<crate::ruby::geometry::Bounds> {
+        (self.em[0] <= self.em[1]).then(|| crate::ruby::geometry::Bounds {
+            top: LayoutUnit::from_f32_round(self.em[0] as f32, sat),
+            bottom: LayoutUnit::from_f32_round(self.em[1] as f32, sat),
+        })
     }
     fn fixed_marks(self, sat: &mut Saturation) -> [Option<crate::ruby::geometry::Bounds>; 2] {
         self.marks.map(|edge| {
@@ -84,6 +95,7 @@ pub(super) fn content_bounds(
         top: center - f64::from(a.to_f32()),
         bottom: center + f64::from(d.to_f32()),
         marks: [f64::INFINITY, f64::NEG_INFINITY],
+        em: [f64::INFINITY, f64::NEG_INFINITY],
     }
 }
 
@@ -96,6 +108,10 @@ pub(super) fn record_content_bounds(
 ) -> Option<ContentBounds> {
     let (a, d) = crate::ruby::geometry::record_extents(data, record, runs, sat)?;
     let mut bounds = content_bounds(data, profile, a, d);
+    if let Some((a, d)) = crate::ruby::geometry::record_stack_extents(data, record, runs, sat) {
+        let em = content_bounds(data, profile, a, d);
+        bounds.em = [em.top, em.bottom];
+    }
     for (side, mark) in crate::ruby::geometry::record_emphasis(data, record, runs, sat)
         .into_iter()
         .enumerate()
@@ -216,7 +232,7 @@ impl MetricIndex {
             self.group_delta(data, selection, self.group_keys[&u64::from(g)])
         })
     }
-    fn selected_content(
+    pub(super) fn selected_content(
         &self,
         data: &ParagraphData,
         selection: &Selection,
@@ -277,6 +293,7 @@ impl MetricIndex {
                 (
                     (b.top.to_bits(), b.bottom.to_bits()),
                     b.marks.map(f64::to_bits),
+                    b.em.map(f64::to_bits),
                 )
             })
         };
@@ -317,6 +334,8 @@ pub(crate) struct ContentGeometry {
     pub(crate) paints: Vec<crate::ruby::geometry::Bounds>,
     pub(crate) contents: Vec<crate::ruby::geometry::Bounds>,
     pub(crate) marks: Vec<[Option<crate::ruby::geometry::Bounds>; 2]>,
+    /// Em edges of each range's glyphs and atomic inlines.
+    pub(crate) ems: Vec<Option<crate::ruby::geometry::Bounds>>,
 }
 
 /// Edge windows and selected line profile of one `selected` range, shared by
@@ -468,8 +487,8 @@ pub(crate) struct SelectionDigest {
     pub(crate) replacements: Vec<(usize, SummaryBits)>,
 }
 
-/// `ContentSummary` bounds (normal, top, bottom, raw), including mark edges, as bits.
-type ContentBits = ((u64, u64), [u64; 2]);
+/// `ContentSummary` bounds (normal, top, bottom, raw), including mark and em edges, as bits.
+type ContentBits = ((u64, u64), [u64; 2], [u64; 2]);
 pub(crate) type SummaryBits = [Option<ContentBits>; 4];
 
 impl SelectionDigest {
@@ -711,6 +730,10 @@ pub(crate) fn content_shared(
         .iter()
         .map(|b| b.map_or([None, None], |b| b.fixed_marks(sat)))
         .collect();
+    let ems = leaf_areas
+        .iter()
+        .map(|b| b.and_then(|b| b.fixed_em(sat)))
+        .collect();
     let leaf_areas = leaf_areas
         .into_iter()
         .map(|b| b.map(|b| b.fixed(sat)))
@@ -722,5 +745,6 @@ pub(crate) fn content_shared(
         contents,
         paints,
         marks,
+        ems,
     }
 }
