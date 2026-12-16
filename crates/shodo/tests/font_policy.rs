@@ -60,3 +60,37 @@ fn whole_pixel_metrics_follow_the_shared_root_and_round_every_face() {
         );
     }
 }
+
+#[test]
+fn shared_storage_preserves_identity_and_charges_each_registration() {
+    use shodo::font::{FontFaceDescriptor, SharedFontBytes};
+    use std::sync::Arc;
+    let data = Arc::new(include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf").to_vec());
+    let slice: Arc<[u8]> = Arc::from(data.as_slice());
+    for (bytes, ptr) in [
+        (SharedFontBytes::from(data.clone()), data.as_ptr()),
+        (slice.clone().into(), slice.as_ptr()),
+    ] {
+        let limits = Limits {
+            max_layer_blob_bytes: Some(2 * data.len() as u64),
+            ..Default::default()
+        };
+        let root = FontCollection::new(&limits);
+        let fonts = FontCollection::for_document(&root, &limits);
+        let a = fonts.register_shared(bytes.clone()).unwrap();
+        let descriptor = FontFaceDescriptor {
+            family: "Latin".into(),
+            ..Default::default()
+        };
+        let b = fonts
+            .register_shared_face(bytes.clone(), 0, descriptor.clone())
+            .unwrap();
+        for id in [a, b] {
+            assert_eq!(fonts.font_data(id).unwrap().data.data().as_ptr(), ptr);
+            assert!(root.font_data(id).is_none());
+        }
+        let before = fonts.generations();
+        assert!(fonts.register_shared_face(bytes, 0, descriptor).is_err());
+        assert_eq!(before, fonts.generations());
+    }
+}
