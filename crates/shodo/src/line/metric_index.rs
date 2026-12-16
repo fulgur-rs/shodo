@@ -15,7 +15,7 @@ use content::{ContentBounds, ContentSummary, content_bounds, record_content_boun
 pub(crate) use content::{ProfileShare, SelectionDigest, content_shared};
 use ghost::Ghost;
 use scalar::{Bounds, Summary, union};
-pub(crate) use scalar::{ScalarMetrics, measure};
+pub(crate) use scalar::{ScalarMetrics, measure, measure_em};
 
 use super::fragments::{FragmentRecord, GlyphSource, RecordKind};
 use super::metrics::{ProfileResolver, RecordProfile};
@@ -804,6 +804,30 @@ mod tests {
     use crate::limits::Limits;
     use crate::node::{InlineEdges, NodeId, Sides, TextSource};
     use crate::style::{FontFamily, InlineStyle, LineHeight, ParagraphStyle};
+
+    #[test]
+    fn em_measure_has_no_em_edges_for_an_empty_range_and_glyph_edges_otherwise() {
+        let fonts = crate::test_support::fonts::collection(&Limits::default());
+        let mut b = ParagraphBuilder::new(&ParagraphStyle::default(), &Limits::default());
+        b.push_text(TextSource::Generated { node: NodeId(1) }, "a");
+        let p = b.build(&mut LayoutContext::new(), &fonts).unwrap();
+        let mut cx = LayoutContext::new();
+        cx.ruby_ranges.begin(&p.data, &AtomicSizes::EMPTY);
+        let mut sat = Saturation::default();
+        let (empty, none) = measure_em(&p.data, 0..0, &AtomicSizes::EMPTY, &mut cx, &mut sat);
+        assert!(empty.empty);
+        assert!(none.is_none());
+        let all = 0..p.data.units.len();
+        let (metrics, em) =
+            measure_em(&p.data, all.clone(), &AtomicSizes::EMPTY, &mut cx, &mut sat);
+        let plain = measure(&p.data, all, &AtomicSizes::EMPTY, &mut cx, &mut sat);
+        assert_eq!(metrics.block_size, plain.block_size);
+        let em = em.unwrap();
+        assert!(
+            em.top < LayoutUnit::ZERO && LayoutUnit::ZERO < em.bottom,
+            "{em:?}"
+        );
+    }
 
     #[test]
     fn hidden_soft_hyphen_scalar_and_retained_metrics_keep_the_strut() {

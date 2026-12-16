@@ -154,9 +154,13 @@ impl crate::ruby::measure::Descendants for NoDescendants {
         &self,
         _: &Range<usize>,
         area: crate::ruby::geometry::Bounds,
+        em: Option<crate::ruby::geometry::Bounds>,
         _: &mut LayoutContext,
-    ) -> crate::ruby::geometry::Bounds {
-        area
+    ) -> (
+        crate::ruby::geometry::Bounds,
+        Option<crate::ruby::geometry::Bounds>,
+    ) {
+        (area, em)
     }
 
     fn any_content(&self, _: &Range<usize>, _: &mut LayoutContext) -> bool {
@@ -271,11 +275,15 @@ fn selection_digest_differences_name_their_source_ranges() {
                 Some((
                     (1, 2),
                     [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
+                    [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
+                    [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                 )),
                 None,
                 None,
                 Some((
                     (1, 2),
+                    [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
+                    [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                     [f64::INFINITY.to_bits(), f64::NEG_INFINITY.to_bits()],
                 )),
             ],

@@ -1172,14 +1172,17 @@ fn inter_character_thickness_tracks_actual_atomic_block_size_after_revision() {
 }
 
 #[test]
-fn ruby_uses_all_available_leading_before_increasing_line_advance() {
-    // The pinned hhea1160/-288 at20/10px gives fixed-point B28.96875/O14.484375.
-    // H40 adds only3.453125px; H50 has sufficient combined leading even though
-    // the annotation still extends above its own line's box.
+fn ruby_widens_the_line_only_where_annotation_em_passes_the_leaded_box() {
+    // The pinned font has hhea 1160/-288 and typo 880/-120: at 20px the base
+    // em box is 18 over and 3 under the baseline, and the 10px annotation em
+    // box is 9 over and 2 under its own. Stacked on the base em box (as in
+    // Blink's `RubyBlockPositionCalculator`), the annotation reaches 29 over
+    // the baseline. H40 leads the 28.96875px content box by 5.515625px over,
+    // so the line grows by 0.28125px only; H50 and H60 have room.
     for (height, advance, annotation_top) in [
-        (40.0, 43.453125, -5.515625),
-        (50.0, 50.0, -3.96875),
-        (60.0, 60.0, 1.03125),
+        (40.0, 40.28125, -2.59375),
+        (50.0, 50.0, 2.125),
+        (60.0, 60.0, 7.125),
     ] {
         let base_style = style(20.0);
         let container_style = InlineStyle {
@@ -1864,7 +1867,7 @@ fn nested_annotation_profiles_keep_actual_metrics_and_bounded_probes() {
             &AtomicSizes::EMPTY,
             crate::ruby::align::AnnotationAlign::Policy(RubyAlign::Start),
         );
-        assert_eq!(full.block_size(), 52.140625);
+        assert_eq!(full.block_size(), 41.921875);
         let mut cx = LayoutContext::new();
         for cut in &container.cuts[1..] {
             let measure = crate::ruby::measure::candidate(
@@ -1875,7 +1878,7 @@ fn nested_annotation_profiles_keep_actual_metrics_and_bounded_probes() {
                 &mut cx,
                 &mut Saturation::default(),
             );
-            assert_eq!(measure.fragments[0].lanes[0].block_size.to_f32(), 52.140625);
+            assert_eq!(measure.fragments[0].lanes[0].block_size.to_f32(), 41.921875);
         }
         visits.push(cx.ruby_measure_visits);
     }
@@ -1943,7 +1946,7 @@ fn top_bottom_nested_annotation_probes_do_not_rescan_prefixes() {
                 &AtomicSizes::EMPTY,
                 crate::ruby::align::AnnotationAlign::Policy(RubyAlign::Start),
             );
-            assert_eq!(full.block_size(), 52.140625);
+            assert_eq!(full.block_size(), 41.921875);
             let mut cx = LayoutContext::new();
             for cut in &container.cuts[1..] {
                 let measure = crate::ruby::measure::candidate(
@@ -1956,7 +1959,7 @@ fn top_bottom_nested_annotation_probes_do_not_rescan_prefixes() {
                 );
                 assert_eq!(
                     measure.fragments[0].lanes[0].block_size.to_f32(),
-                    52.140625,
+                    41.921875,
                     "{alignment:?}"
                 );
             }
@@ -2532,4 +2535,169 @@ fn hyphenated_base_boundary_cuts_match_fresh_and_planned_lines() {
             "the narrower retries used the index"
         );
     }
+}
+
+fn first_line(p: &Paragraph, atomics: &AtomicSizes) -> crate::Line {
+    let crate::LineResult::Line(line) = p.next_line(
+        &mut LayoutContext::new(),
+        p.start_token(),
+        &Default::default(),
+        &crate::LineConstraint::new(1000.0),
+        atomics,
+    ) else {
+        panic!("one ruby line")
+    };
+    line
+}
+
+#[test]
+fn annotation_over_a_larger_base_widens_the_line_by_its_em_overflow() {
+    // A 20px ruby in a 10px/30px line: the 10px reading rests on the base em
+    // box (18 over the baseline in the fixture face, typo 880/-120) with its
+    // own em box (9 over, 2 under), so it reaches 29 over the baseline. That
+    // passes the ruby's leaded box (23.2 + 0.515625 over), and the line takes
+    // the difference above its baseline, as Blink's annotation overflow does.
+    let root = InlineStyle {
+        line_height: crate::style::LineHeight::Px(30.0),
+        ..style(10.0)
+    };
+    let container = InlineStyle {
+        line_height: crate::style::LineHeight::Px(30.0),
+        ..style(20.0)
+    };
+    let pair = Ruby::new(
+        vec![RubyBase {
+            node: NodeId(10),
+            content: RubyContent::text(
+                TextSource::Generated { node: NodeId(10) },
+                "日",
+                &container,
+                &Limits::default(),
+            ),
+            align: RubyAlign::default(),
+        }],
+        vec![RubyLevel {
+            annotations: vec![RubyAnnotation {
+                node: NodeId(20),
+                content: RubyContent::text(
+                    TextSource::Generated { node: NodeId(20) },
+                    "に",
+                    &style(10.0),
+                    &Limits::default(),
+                ),
+                span: RubySpan::Auto,
+                visibility: RubyVisibility::Visible,
+            }],
+            style: RubyStyle::default(),
+        }],
+    )
+    .unwrap();
+    let mut b = ParagraphBuilder::new(
+        &ParagraphStyle {
+            root: root.clone(),
+            ..Default::default()
+        },
+        &Limits::default(),
+    );
+    b.push_ruby(NodeId(8), &container, pair);
+    let p = b.build(&mut LayoutContext::new(), &fonts()).unwrap();
+    let line = first_line(&p, &AtomicSizes::EMPTY);
+    let baseline = line.baseline(crate::geometry::BaselineKind::Alphabetic);
+    assert_eq!(baseline, 29.0, "the annotation em top is the line top");
+    let annotation = line.ruby_annotations().next().unwrap();
+    let reading = annotation.origin().1
+        + annotation
+            .line()
+            .baseline(crate::geometry::BaselineKind::Alphabetic);
+    assert_eq!(
+        reading + 2.0,
+        baseline - 18.0,
+        "reading em rests on base em"
+    );
+    // The probe that sizes candidate lines agrees with the retained line.
+    let probed = crate::line::range::block_size(
+        &p.data,
+        line.units.start as usize..line.units.end as usize,
+        &crate::ruby::measure::candidate(
+            &p.data,
+            line.units.start as usize,
+            line.units.end as usize,
+            &AtomicSizes::EMPTY,
+            &mut LayoutContext::new(),
+            &mut Saturation::default(),
+        ),
+        &AtomicSizes::EMPTY,
+        &mut LayoutContext::new(),
+        &mut Saturation::default(),
+    );
+    assert_eq!(probed.to_f32(), line.block_size());
+}
+
+#[test]
+fn atomic_reading_rests_on_an_atomic_base_without_its_strut() {
+    // ruby-003: a 100x50 box over another. Blink stacks the reading by the em
+    // heights of its content, so the box's baseline (its bottom edge) meets
+    // the base box's top and the reading strut's descent leaves no gap.
+    let mut atomics = AtomicSizes::new();
+    for node in [NodeId(30), NodeId(31)] {
+        atomics.insert(
+            node,
+            crate::AtomicSize {
+                inline_size: 100.0,
+                block_size: 50.0,
+                ..Default::default()
+            },
+        );
+    }
+    let mut base = ParagraphBuilder::new(
+        &ParagraphStyle {
+            root: style(10.0),
+            ..Default::default()
+        },
+        &Limits::default(),
+    );
+    base.push_atomic(NodeId(30), &style(10.0), Default::default());
+    let mut reading = ParagraphBuilder::new(
+        &ParagraphStyle {
+            root: style(5.0),
+            ..Default::default()
+        },
+        &Limits::default(),
+    );
+    reading.push_atomic(NodeId(31), &style(5.0), Default::default());
+    let pair = Ruby::new(
+        vec![RubyBase {
+            node: NodeId(10),
+            content: RubyContent::from_builder(base),
+            align: RubyAlign::default(),
+        }],
+        vec![RubyLevel {
+            annotations: vec![RubyAnnotation {
+                node: NodeId(20),
+                content: RubyContent::from_builder(reading),
+                span: RubySpan::Auto,
+                visibility: RubyVisibility::Visible,
+            }],
+            style: RubyStyle::default(),
+        }],
+    )
+    .unwrap();
+    let mut b = ParagraphBuilder::new(
+        &ParagraphStyle {
+            root: style(10.0),
+            ..Default::default()
+        },
+        &Limits::default(),
+    );
+    b.push_ruby(NodeId(8), &style(10.0), pair);
+    let p = b.build(&mut LayoutContext::new(), &fonts()).unwrap();
+    let line = first_line(&p, &atomics);
+    let baseline = line.baseline(crate::geometry::BaselineKind::Alphabetic);
+    let annotation = line.ruby_annotations().next().unwrap();
+    let reading = annotation.origin().1
+        + annotation
+            .line()
+            .baseline(crate::geometry::BaselineKind::Alphabetic);
+    assert_eq!(reading, baseline - 50.0, "boxes touch");
+    assert_eq!(baseline, 100.0, "the reading box's top is the line top");
 }

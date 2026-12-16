@@ -453,13 +453,15 @@ fn ruby_over_fallback_base_ignores_the_taller_fallback_ascent() {
     let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
     let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
     let annotation = l.ruby_annotations().next().unwrap();
-    let bottom = annotation.origin().1 + annotation.line().block_size();
+    let annotation_baseline =
+        annotation.origin().1 + annotation.line().baseline(BaselineKind::Alphabetic);
     let baseline = l.baseline(BaselineKind::Alphabetic);
-    // The CJK face's 35.2px normalized em ascent rounds up to 36px inside the
-    // 42.76px Latin primary ascent, which the base box still reserves. The
-    // face's taller 46.41px hhea ascent no longer pushes the annotation out.
-    let gap = baseline - bottom;
-    assert!((gap - 40.0 * 1.069).abs() < 0.02, "{gap}");
+    // Ruby stacks on em boxes: the CJK face's 35.2px normalized em ascent
+    // rounds up to 36px inside the 42.76px Latin primary ascent, and the
+    // 40px annotation's 4.8px em descent rounds up to 5px above it. The
+    // face's taller 46.41px hhea ascent does not push the annotation out.
+    let gap = baseline - annotation_baseline;
+    assert!((gap - 41.0).abs() < 0.02, "{gap}");
 }
 
 #[test]

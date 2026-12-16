@@ -186,7 +186,11 @@ pub(crate) fn format(
                 lane.paragraph
                     .ruby_line(cx, measured.units.clone(), width, atomics, alignment);
             let child_height = child.block_size;
-            child_heights.push(child_height);
+            // The measured em edges, placed by the retained line's baseline.
+            child_heights.push(super::geometry::LaneStack {
+                baseline: child.baseline,
+                em: measured.stack.em,
+            });
             let inline = if cross {
                 let prior = cross_used[right];
                 cross_used[right] = prior.add(child_height, sat);

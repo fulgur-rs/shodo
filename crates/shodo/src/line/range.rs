@@ -62,11 +62,11 @@ pub(crate) struct Caches {
     pub(super) metrics:
         crate::hashing::FastMap<(u64, usize), Option<Box<super::metric_index::MetricIndex>>>,
     /// Block sizes whose measurement had no side effects (`Effects::is_empty`).
-    blocks: crate::hashing::FastMap<BlockKey, LayoutUnit>,
+    blocks: crate::hashing::FastMap<BlockKey, BlockMeasure>,
     /// Block sizes with the effects of their measurement, replayed on a hit
     /// through the exact `line::replay` gate. Kept apart so the common entry
     /// without effects stays as small as before.
-    block_effects: crate::hashing::FastMap<BlockKey, (LayoutUnit, crate::line::replay::Effects)>,
+    block_effects: crate::hashing::FastMap<BlockKey, (BlockMeasure, crate::line::replay::Effects)>,
     pub(crate) neighbors:
         crate::hashing::FastMap<(u64, usize), Option<Box<crate::ruby::overhang::NeighborIndex>>>,
 }
@@ -227,6 +227,7 @@ impl RangeCache {
 /// with effects replays them only when `line::replay` proves that measuring
 /// again would do exactly that (same budget outcomes, no warning), and is
 /// measured again otherwise. A measurement that warned is not stored.
+#[cfg(test)]
 pub(crate) fn block_size(
     data: &ParagraphData,
     range: Range<usize>,
@@ -235,14 +236,37 @@ pub(crate) fn block_size(
     cx: &mut LayoutContext,
     sat: &mut Saturation,
 ) -> LayoutUnit {
+    block_measure(data, range, ruby, atomics, cx, sat).size
+}
+
+/// Block size, baseline and em edges of a line over `range`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BlockMeasure {
+    pub(crate) size: LayoutUnit,
+    /// Baseline from the block start.
+    pub(crate) baseline: LayoutUnit,
+    /// Em edges of the glyphs and atomic inlines, from the baseline.
+    pub(crate) em: Option<crate::ruby::geometry::Bounds>,
+}
+
+/// [`block_size`] with the baseline and em edges that ruby annotations stack
+/// on, under the same cache.
+pub(crate) fn block_measure(
+    data: &ParagraphData,
+    range: Range<usize>,
+    ruby: &crate::ruby::measure::RubyMeasure,
+    atomics: &AtomicSizes,
+    cx: &mut LayoutContext,
+    sat: &mut Saturation,
+) -> BlockMeasure {
     let key = (
         data.id,
         data as *const ParagraphData as usize,
         range.start,
         range.end,
     );
-    if let Some(height) = cx.ruby_ranges.caches.blocks.get(&key) {
-        return *height;
+    if let Some(measure) = cx.ruby_ranges.caches.blocks.get(&key) {
+        return *measure;
     }
     let lookup = cx
         .ruby_ranges
@@ -295,8 +319,8 @@ fn measure_block(
     atomics: &AtomicSizes,
     cx: &mut LayoutContext,
     sat: &mut Saturation,
-) -> LayoutUnit {
-    let metrics = super::metric_index::measure(data, range, atomics, cx, sat);
+) -> BlockMeasure {
+    let (metrics, mut em) = super::metric_index::measure_em(data, range, atomics, cx, sat);
     let mut bounds = crate::ruby::geometry::Bounds {
         top: LayoutUnit::ZERO.sub(metrics.baseline, sat),
         bottom: metrics.block_size.sub(metrics.baseline, sat),
@@ -304,9 +328,17 @@ fn measure_block(
     for fragment in &ruby.fragments {
         if fragment.has_content {
             bounds = bounds.union(fragment.contribution);
+            // Outer levels rest on a nested ruby's readings and moved marks,
+            // as Blink stacks nested annotation levels above their container's.
+            let stack = fragment.marked_stack;
+            em = Some(em.map_or(stack, |e| e.union(stack)));
         }
     }
-    bounds.height(sat)
+    BlockMeasure {
+        size: bounds.height(sat),
+        baseline: LayoutUnit::ZERO.sub(bounds.top, sat),
+        em,
+    }
 }
 
 #[derive(Debug)]

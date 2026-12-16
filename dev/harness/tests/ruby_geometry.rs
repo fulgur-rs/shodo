@@ -258,7 +258,7 @@ fn vertical_ruby_positions_use_line_over_and_line_under() {
 }
 
 #[test]
-fn over_and_under_stacks_share_available_leading_without_overlap_on_repeat() {
+fn over_and_under_stacks_fit_in_the_leading_without_overlap_on_repeat() {
     let base_style = style(20.0);
     let container_style = InlineStyle {
         line_height: LineHeight::Px(50.0),
@@ -298,16 +298,20 @@ fn over_and_under_stacks_share_available_leading_without_overlap_on_repeat() {
     );
     b.push_ruby(NodeId(8), &container_style, ruby);
     let line = layout(b, &AtomicSizes::EMPTY);
-    // Actual pinned content B28.96875 plus O14.484375/U14.484375.
-    assert_eq!(line.block_size(), 57.9375);
+    // Both readings' em boxes stay inside the 50px leaded box (29px over
+    // and 14px under the baseline against 33.69px and 16.28px of room), so
+    // the line keeps its line-height.
+    assert_eq!(line.block_size(), 50.0);
     let over = line.ruby_annotations().find(|a| a.level() == 0).unwrap();
     let under = line.ruby_annotations().find(|a| a.level() == 1).unwrap();
-    assert_eq!(over.origin().1, 0.0);
-    assert_eq!(under.origin().1, 43.453125);
-    assert_eq!(
-        under.origin().1 + under.line().block_size(),
-        line.block_size() + over.origin().1,
-        "identical repeated line stacks touch without overlapping"
+    // The readings' baselines sit 18+2px over and 3+9px under the 33.71875px
+    // baseline; their 11.59375px ascents place the line boxes.
+    assert_eq!(line.metrics().baseline, 33.71875);
+    assert_eq!(over.origin().1, 2.125);
+    assert_eq!(under.origin().1, 34.125);
+    assert!(
+        under.origin().1 + under.line().block_size() <= line.block_size() + over.origin().1,
+        "identical repeated line stacks do not overlap"
     );
 }
 
@@ -1563,8 +1567,11 @@ fn opposite_annotation_direction_maps_its_actual_inline_axis_into_the_parent() {
 
 #[test]
 fn annotation_line_height_is_ignored_while_actual_descendant_font_size_is_retained() {
+    // Horizontally the 18px reading's em box (16px ascent, 3px descent)
+    // rests on the base's 22px em ascent and passes the 27.84px base
+    // ascent by 13.16px; the reading's own line box is not reserved.
     for (mode, advance, child_height) in [
-        (WritingMode::HorizontalTb, 60.828125, 26.078125),
+        (WritingMode::HorizontalTb, 47.921875, 26.078125),
         (WritingMode::VerticalRl, 42.0, 18.0),
         (WritingMode::VerticalLr, 42.0, 18.0),
     ] {
@@ -1760,9 +1767,11 @@ fn sideways_modes_retain_actual_alphabetic_font_content_metrics() {
             ),
         );
         let line = layout(b, &AtomicSizes::EMPTY);
+        // The reading's em box (11px ascent on a 2px descent) rests on the
+        // base's 22px em ascent and passes the 27.84px hhea ascent by 7.16px.
         assert_eq!(
             line.block_size(),
-            52.140625,
+            41.921875,
             "{mode:?} actual hhea content at24px/12px"
         );
         assert_eq!(
@@ -1845,7 +1854,6 @@ fn emphasis_stacks_outside_same_side_ruby_without_doubling_line_height() {
                     _ => None,
                 })
                 .unwrap();
-            let annotation_extent = line.ruby_annotations().next().unwrap().line().block_size();
             let primary_edge = if mode == WritingMode::HorizontalTb {
                 if mark.line_over {
                     run_plain.metrics().ascent
@@ -1855,10 +1863,18 @@ fn emphasis_stacks_outside_same_side_ruby_without_doubling_line_height() {
             } else {
                 12.0
             };
+            // Ruby stacks on em boxes, so a same-side mark rests on the
+            // reading's em edge. The fixture's 880/120 typo metrics give the
+            // 24px base a 22/3px em and the 12px reading an 11/2px em, both
+            // rounded up; vertical em boxes are centered.
+            let expected = match (same_side, mode, position) {
+                (false, ..) => primary_edge,
+                (true, WritingMode::HorizontalTb, RubyPosition::Over) => 22.0 + 2.0 + 11.0,
+                (true, WritingMode::HorizontalTb, _) => 3.0 + 11.0 + 2.0,
+                (true, ..) => 12.0 + 12.0,
+            };
             assert!(
-                (mark.offset - primary_edge - if same_side { annotation_extent } else { 0.0 })
-                    .abs()
-                    < 0.02,
+                (mark.offset - expected).abs() < 0.02,
                 "{mode:?}/{position:?}: {mark:?}"
             );
             if mode != WritingMode::HorizontalTb {
@@ -2158,4 +2174,239 @@ fn small_marked_base_clears_annotations_of_a_larger_base_column() {
         assert_eq!(mark.offset, 36.0);
         assert_eq!(line.block_size(), 72.0);
     }
+}
+
+#[test]
+fn outer_reading_rests_on_a_nested_ruby_base_em_like_a_plain_base() {
+    let over = RubyStyle {
+        position: RubyPosition::Over,
+        overhang: RubyOverhang::None,
+        ..Default::default()
+    };
+    let root = ParagraphStyle {
+        root: style(24.0),
+        ..Default::default()
+    };
+    let mut nested = ParagraphBuilder::new(&root, &Limits::default());
+    nested.push_ruby(
+        NodeId(30),
+        &style(24.0),
+        pair(
+            "日",
+            "に",
+            RubyAlign::default(),
+            RubyStyle {
+                position: RubyPosition::Under,
+                ..over
+            },
+        ),
+    );
+    let mut b = ParagraphBuilder::new(&root, &Limits::default());
+    b.push_ruby(
+        NodeId(8),
+        &style(24.0),
+        Ruby::new(
+            vec![RubyBase {
+                node: NodeId(40),
+                content: RubyContent::from_builder(nested),
+                align: RubyAlign::default(),
+            }],
+            vec![RubyLevel {
+                annotations: vec![RubyAnnotation {
+                    node: NodeId(41),
+                    content: content(41, "ほ", 12.0),
+                    span: RubySpan::All,
+                    visibility: RubyVisibility::Visible,
+                }],
+                style: over,
+            }],
+        )
+        .unwrap(),
+    );
+    let mut plain = ParagraphBuilder::new(&root, &Limits::default());
+    plain.push_ruby(
+        NodeId(8),
+        &style(24.0),
+        pair("日", "ほ", RubyAlign::default(), over),
+    );
+    // The outer reading's baseline above the line's, in each line.
+    let rise = |line: &Line| {
+        let reading = line
+            .ruby_annotations()
+            .min_by(|a, b| a.origin().1.total_cmp(&b.origin().1))
+            .unwrap();
+        line.metrics().baseline
+            - (reading.origin().1
+                + reading
+                    .line()
+                    .baseline(shodo::geometry::BaselineKind::Alphabetic))
+    };
+    let (nested, plain) = (
+        layout(b, &AtomicSizes::EMPTY),
+        layout(plain, &AtomicSizes::EMPTY),
+    );
+    // A nested under reading does not lift the outer over reading off the
+    // base's 22px em ascent (plus the reading's 2px em descent).
+    assert_eq!(rise(&plain), 24.0);
+    assert_eq!(rise(&nested), rise(&plain));
+}
+
+#[test]
+fn reading_emphasis_marks_widen_the_line_and_lift_outer_levels() {
+    use shodo::style::{TextEmphasis, TextEmphasisPosition, TextEmphasisShape};
+    let root = ParagraphStyle {
+        root: style(24.0),
+        ..Default::default()
+    };
+    let over = RubyStyle {
+        position: RubyPosition::Over,
+        overhang: RubyOverhang::None,
+        ..Default::default()
+    };
+    let build = |marked: bool| {
+        let mut reading = style(12.0);
+        if marked {
+            reading.text_emphasis = Some(TextEmphasis {
+                shape: TextEmphasisShape::Dot,
+                filled: true,
+                position: TextEmphasisPosition::OverRight,
+            });
+        }
+        let level = |node: u64, style: &InlineStyle| RubyLevel {
+            annotations: vec![RubyAnnotation {
+                node: NodeId(node),
+                content: RubyContent::text(
+                    TextSource::Generated { node: NodeId(node) },
+                    "に",
+                    style,
+                    &Limits::default(),
+                ),
+                span: RubySpan::All,
+                visibility: RubyVisibility::Visible,
+            }],
+            style: over,
+        };
+        let mut b = ParagraphBuilder::new(&root, &Limits::default());
+        b.push_ruby(
+            NodeId(8),
+            &style(24.0),
+            Ruby::new(
+                vec![RubyBase {
+                    node: NodeId(10),
+                    content: content(10, "日", 24.0),
+                    align: RubyAlign::default(),
+                }],
+                vec![level(20, &reading), level(21, &style(12.0))],
+            )
+            .unwrap(),
+        );
+        layout(b, &AtomicSizes::EMPTY)
+    };
+    let (plain, marked) = (build(false), build(true));
+    // The first reading's 6px marks (half its font size) sit on its em box,
+    // so the second level rests 6px further out and the line grows by 6px.
+    assert_eq!(marked.block_size(), plain.block_size() + 6.0);
+    let outer = |line: &Line| {
+        let a = line.ruby_annotations().find(|a| a.level() == 1).unwrap();
+        line.metrics().baseline - a.origin().1
+    };
+    assert_eq!(outer(&marked), outer(&plain) + 6.0);
+}
+
+#[test]
+fn outer_levels_rest_outside_a_nested_rubys_moved_emphasis_marks() {
+    use shodo::style::{TextEmphasis, TextEmphasisPosition, TextEmphasisShape};
+    let root = ParagraphStyle {
+        root: style(24.0),
+        ..Default::default()
+    };
+    let over = RubyStyle {
+        position: RubyPosition::Over,
+        overhang: RubyOverhang::None,
+        ..Default::default()
+    };
+    let build = |marked: bool| {
+        let reading_root = ParagraphStyle {
+            root: style(12.0),
+            ..Default::default()
+        };
+        let mut nested_base = style(12.0);
+        if marked {
+            nested_base.text_emphasis = Some(TextEmphasis {
+                shape: TextEmphasisShape::Dot,
+                filled: true,
+                position: TextEmphasisPosition::OverRight,
+            });
+        }
+        let mut reading = ParagraphBuilder::new(&reading_root, &Limits::default());
+        reading.push_ruby(
+            NodeId(30),
+            &style(12.0),
+            Ruby::new(
+                vec![RubyBase {
+                    node: NodeId(31),
+                    content: RubyContent::text(
+                        TextSource::Generated { node: NodeId(31) },
+                        "に",
+                        &nested_base,
+                        &Limits::default(),
+                    ),
+                    align: RubyAlign::default(),
+                }],
+                vec![RubyLevel {
+                    annotations: vec![RubyAnnotation {
+                        node: NodeId(32),
+                        content: content(32, "い", 6.0),
+                        span: RubySpan::All,
+                        visibility: RubyVisibility::Visible,
+                    }],
+                    style: over,
+                }],
+            )
+            .unwrap(),
+        );
+        let mut b = ParagraphBuilder::new(&root, &Limits::default());
+        b.push_ruby(
+            NodeId(8),
+            &style(24.0),
+            Ruby::new(
+                vec![RubyBase {
+                    node: NodeId(10),
+                    content: content(10, "日", 24.0),
+                    align: RubyAlign::default(),
+                }],
+                vec![
+                    RubyLevel {
+                        annotations: vec![RubyAnnotation {
+                            node: NodeId(20),
+                            content: RubyContent::from_builder(reading),
+                            span: RubySpan::All,
+                            visibility: RubyVisibility::Visible,
+                        }],
+                        style: over,
+                    },
+                    RubyLevel {
+                        annotations: vec![RubyAnnotation {
+                            node: NodeId(21),
+                            content: content(21, "ほ", 12.0),
+                            span: RubySpan::All,
+                            visibility: RubyVisibility::Visible,
+                        }],
+                        style: over,
+                    },
+                ],
+            )
+            .unwrap(),
+        );
+        layout(b, &AtomicSizes::EMPTY)
+    };
+    let outer = |line: &Line| {
+        let a = line.ruby_annotations().find(|a| a.level() == 1).unwrap();
+        line.metrics().baseline - a.origin().1
+    };
+    let (plain, marked) = (build(false), build(true));
+    // The nested base's 6px marks move outside its 6px reading, so the
+    // second outer level rests 6px further out.
+    assert_eq!(outer(&marked), outer(&plain) + 6.0);
+    assert_eq!(marked.block_size(), plain.block_size() + 6.0);
 }

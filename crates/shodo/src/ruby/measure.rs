@@ -63,6 +63,15 @@ pub(crate) struct RubyFragmentMeasure {
     pub(crate) adjustment: LayoutUnit,
     pub(crate) whole_area: super::geometry::Bounds,
     pub(crate) contribution: super::geometry::Bounds,
+    /// Em edges of the selected bases' glyphs and atomic inlines, from the
+    /// baseline, without nested containers. Retained layout stacks on the
+    /// same edges.
+    pub(crate) em: Option<super::geometry::Bounds>,
+    /// Em edges of the bases and annotations together, from the baseline;
+    /// see [`super::geometry::Tracks::stack`].
+    pub(crate) stack: super::geometry::Bounds,
+    /// See [`super::geometry::Tracks::marked_stack`].
+    pub(crate) marked_stack: super::geometry::Bounds,
     pub(crate) has_content: bool,
 }
 
@@ -83,6 +92,8 @@ pub(crate) struct LaneMeasure {
     pub(crate) units: Range<usize>,
     pub(crate) width: LayoutUnit,
     pub(crate) block_size: LayoutUnit,
+    /// Baseline and em edges the track stack places the lane by.
+    pub(crate) stack: super::geometry::LaneStack,
     pub(crate) cross_width: Option<LayoutUnit>,
     pub(crate) overhang: (LayoutUnit, LayoutUnit),
 }
@@ -357,13 +368,16 @@ pub(super) trait Descendants {
         cx: &mut LayoutContext,
         sat: &mut Saturation,
     ) -> LayoutUnit;
-    /// `area` united with each such fragment's whole area.
+    /// `area` united with each such fragment's whole area, and `em`, when
+    /// present, with each fragment's annotation stack edges
+    /// ([`super::geometry::Tracks::stack`]).
     fn union_areas(
         &self,
         range: &Range<usize>,
         area: super::geometry::Bounds,
+        em: Option<super::geometry::Bounds>,
         cx: &mut LayoutContext,
-    ) -> super::geometry::Bounds;
+    ) -> (super::geometry::Bounds, Option<super::geometry::Bounds>);
     /// Whether any such fragment has content.
     fn any_content(&self, range: &Range<usize>, cx: &mut LayoutContext) -> bool;
 }
@@ -428,8 +442,9 @@ impl Descendants for Completed<'_> {
         &self,
         range: &Range<usize>,
         mut area: super::geometry::Bounds,
+        mut em: Option<super::geometry::Bounds>,
         cx: &mut LayoutContext,
-    ) -> super::geometry::Bounds {
+    ) -> (super::geometry::Bounds, Option<super::geometry::Bounds>) {
         #[cfg(feature = "bench-counters")]
         let started = std::time::Instant::now();
         #[cfg(feature = "bench-counters")]
@@ -438,12 +453,13 @@ impl Descendants for Completed<'_> {
         }
         for nested in self.contained(range, cx) {
             area = area.union(nested.whole_area);
+            em = em.map(|e| e.union(nested.stack));
         }
         #[cfg(feature = "bench-counters")]
         {
             cx.ruby_descendant_counters.completed_elapsed_ns += started.elapsed().as_nanos() as u64;
         }
-        area
+        (area, em)
     }
 
     fn any_content(&self, range: &Range<usize>, cx: &mut LayoutContext) -> bool {
@@ -569,14 +585,19 @@ pub(super) fn measure_one(
         let raw = crate::line::ruby_range_width(child, range.clone(), atomics, cx, sat);
         let nested = candidate_inner(child, range.start, range.end, atomics, cx, sat);
         let width = raw.add(nested.adjustment, sat);
-        let block_size =
-            crate::line::range::block_size(child, range.clone(), &nested, atomics, cx, sat);
+        let block =
+            crate::line::range::block_measure(child, range.clone(), &nested, atomics, cx, sat);
+        let block_size = block.size;
         let cross_width = inter_character(data, ruby.levels[lane.level]).then_some(block_size);
         lanes.push(LaneMeasure {
             lane: index,
             units: range,
             width,
             block_size,
+            stack: super::geometry::LaneStack {
+                baseline: block.baseline,
+                em: block.em,
+            },
             cross_width,
             overhang: (LayoutUnit::ZERO, LayoutUnit::ZERO),
         });
@@ -625,8 +646,9 @@ pub(super) fn measure_one(
         cx,
         sat,
     );
-    let area = completed.union_areas(&units, geometry.area, cx);
+    let (area, stack_base) = completed.union_areas(&units, geometry.area, geometry.em, cx);
     let heights: Vec<_> = lanes.iter().map(|l| l.block_size).collect();
+    let stacks: Vec<_> = lanes.iter().map(|l| l.stack).collect();
     let has_content = !crate::line::metric_index::measure(data, units.clone(), atomics, cx, sat)
         .empty
         || heights.iter().any(|h| *h != LayoutUnit::ZERO)
@@ -639,9 +661,10 @@ pub(super) fn measure_one(
         &bases,
         &lanes,
         area,
+        stack_base,
         &geometry.contents,
         &right_columns,
-        &heights,
+        &stacks,
         &sides,
         has_content,
         geometry.area,
@@ -760,6 +783,9 @@ pub(super) fn measure_one(
         adjustment,
         whole_area: tracks.whole,
         contribution: tracks.contribution,
+        em: geometry.em,
+        stack: tracks.stack,
+        marked_stack: tracks.marked_stack,
         has_content,
     })
 }

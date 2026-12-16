@@ -309,6 +309,8 @@ pub(crate) struct Node {
     /// Adjustments in reverse structural order (how a candidate adds them).
     pub(crate) reverse: Prefix,
     pub(crate) area: Option<Bounds>,
+    /// Union of the present positions' annotation stack edges.
+    pub(crate) stack: Option<Bounds>,
     pub(crate) content: bool,
     /// Largest clipped end of a present position.
     pub(crate) max_end: usize,
@@ -322,6 +324,7 @@ impl Node {
         forward: Prefix::EMPTY,
         reverse: Prefix::EMPTY,
         area: None,
+        stack: None,
         content: false,
         max_end: 0,
         effects: Replay::Empty,
@@ -334,6 +337,10 @@ impl Node {
             forward: self.forward.then(next.forward),
             reverse: next.reverse.then(self.reverse),
             area: match (self.area, next.area) {
+                (Some(a), Some(b)) => Some(a.union(b)),
+                (a, None) | (None, a) => a,
+            },
+            stack: match (self.stack, next.stack) {
                 (Some(a), Some(b)) => Some(a.union(b)),
                 (a, None) | (None, a) => a,
             },
@@ -352,6 +359,7 @@ pub(crate) struct Entry {
     pub(crate) units: Range<usize>,
     pub(crate) adjustment: LayoutUnit,
     pub(crate) whole_area: Bounds,
+    pub(crate) stack: Bounds,
     pub(crate) has_content: bool,
     /// False when the container did not intersect the selection (never the
     /// case for a visited container) or before its first measurement.
@@ -381,6 +389,10 @@ impl Entry {
                 top: LayoutUnit::ZERO,
                 bottom: LayoutUnit::ZERO,
             },
+            stack: Bounds {
+                top: LayoutUnit::ZERO,
+                bottom: LayoutUnit::ZERO,
+            },
             has_content: false,
             present: false,
             own: None,
@@ -400,6 +412,8 @@ impl Entry {
             && self.adjustment == other.adjustment
             && self.whole_area.top == other.whole_area.top
             && self.whole_area.bottom == other.whole_area.bottom
+            && self.stack.top == other.stack.top
+            && self.stack.bottom == other.stack.bottom
             && self.has_content == other.has_content
     }
 
@@ -429,6 +443,7 @@ impl Entry {
             forward: Prefix::leaf(self.adjustment),
             reverse: Prefix::leaf(self.adjustment),
             area: Some(self.whole_area),
+            stack: Some(self.stack),
             content: self.has_content,
             max_end: self.units.end,
             effects,
@@ -1162,6 +1177,7 @@ impl Step<'_> {
                     units: f.units,
                     adjustment: f.adjustment,
                     whole_area: f.whole_area,
+                    stack: f.stack,
                     has_content: f.has_content,
                     present: true,
                     own,
@@ -1283,7 +1299,13 @@ impl Descendants for Tree<'_> {
     /// `Bounds::union` is a min/max, so the tree's union equals the
     /// sequential one in any grouping once every present position passes
     /// the end filter; otherwise the reference loop.
-    fn union_areas(&self, range: &Range<usize>, area: Bounds, cx: &mut LayoutContext) -> Bounds {
+    fn union_areas(
+        &self,
+        range: &Range<usize>,
+        area: Bounds,
+        em: Option<Bounds>,
+        cx: &mut LayoutContext,
+    ) -> (Bounds, Option<Bounds>) {
         #[cfg(feature = "bench-counters")]
         let started = std::time::Instant::now();
         let span = self.span(range);
@@ -1299,9 +1321,10 @@ impl Descendants for Tree<'_> {
             {
                 cx.ruby_descendant_counters.tree_elapsed_ns += started.elapsed().as_nanos() as u64;
             }
-            return node.area.map_or(area, |a| area.union(a));
+            let union = |own: Bounds, nested: Option<Bounds>| nested.map_or(own, |n| own.union(n));
+            return (union(area, node.area), em.map(|e| union(e, node.stack)));
         }
-        let mut area = area;
+        let (mut area, mut em) = (area, em);
         for pos in span {
             let entry = &self.acc.entries[pos];
             count!(cx.ruby_measure_visits += 1; cx.ruby_descendant_reads += 1);
@@ -1311,13 +1334,14 @@ impl Descendants for Tree<'_> {
             }
             if entry.present && entry.units.end <= range.end {
                 area = area.union(entry.whole_area);
+                em = em.map(|e| e.union(entry.stack));
             }
         }
         #[cfg(feature = "bench-counters")]
         {
             cx.ruby_descendant_counters.tree_elapsed_ns += started.elapsed().as_nanos() as u64;
         }
-        area
+        (area, em)
     }
 
     fn any_content(&self, range: &Range<usize>, cx: &mut LayoutContext) -> bool {
@@ -1404,6 +1428,10 @@ mod tests {
             whole_area: Bounds {
                 top,
                 bottom: top + LayoutUnit::from_raw(10),
+            },
+            stack: Bounds {
+                top: top + LayoutUnit::from_raw(2),
+                bottom: top + LayoutUnit::from_raw(7),
             },
             has_content: next(seed).is_multiple_of(2),
             present: !next(seed).is_multiple_of(8),
@@ -1708,11 +1736,18 @@ mod tests {
                     bottom: LayoutUnit::from_raw(5),
                 };
                 let expected = qualifying.iter().fold(area, |a, e| a.union(e.whole_area));
+                let expected_em = qualifying.iter().fold(area, |a, e| a.union(e.stack));
                 let visits = cx.ruby_measure_visits;
-                let got = tree.union_areas(&range, area, &mut cx);
+                let (got, em) = tree.union_areas(&range, area, Some(area), &mut cx);
                 assert_eq!(
                     (got.top, got.bottom),
                     (expected.top, expected.bottom),
+                    "{range:?}"
+                );
+                let em = em.unwrap();
+                assert_eq!(
+                    (em.top, em.bottom),
+                    (expected_em.top, expected_em.bottom),
                     "{range:?}"
                 );
                 let cost = if all_pass { 1 } else { 1 + span.len() };
