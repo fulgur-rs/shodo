@@ -221,7 +221,10 @@ impl Line {
                     mark.position,
                     self.data.style.writing_mode,
                 );
-                let size = LayoutUnit::from_f32_round(span.em / 2., sat);
+                let size = LayoutUnit::from_f32_round(
+                    self.data.style_metrics[style as usize].mark_height,
+                    sat,
+                );
                 let edge = if before {
                     top.sub(size, sat)
                 } else {

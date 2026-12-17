@@ -602,9 +602,16 @@ fn atomics_and_combined_squares_reserve_the_same_whole_pixel_marks() {
         .close_inline();
     let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
     let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
-    // The 53px line grows 12px past its leading for the square's 19px marks.
+    // The 53px line grows 12px past its leading for the square's 19px marks,
+    // and its annotation metrics report the same 12px of overflow.
     assert_eq!(
         (l.block_size(), l.baseline(BaselineKind::Central)),
         (65.0, 38.5)
+    );
+    let metrics = l.annotation_metrics();
+    assert_eq!(
+        metrics.overflow_over + metrics.overflow_under,
+        12.0,
+        "{metrics:?}"
     );
 }
