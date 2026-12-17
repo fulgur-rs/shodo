@@ -75,6 +75,9 @@ pub(crate) struct StyleMetrics {
     /// ascent, or hhea ascent, normalized so ascent plus descent is 1em. Only
     /// emphasized styles read the OS/2 table; others use the hhea ratio.
     pub(crate) em_ascent: f32,
+    /// Block thickness of the style's emphasis marks: the primary font's em
+    /// box at half `size`, in whole pixels when metrics are rounded.
+    pub(crate) mark_height: f32,
 }
 
 /// Upright font metrics at the caller's chosen scale. CSS style size,
@@ -333,10 +336,12 @@ pub(crate) fn resolve(
             metrics,
             vertical_metrics,
             em_ascent,
+            mark_height: mark_height(fonts, size, em_ascent),
         };
     }
     let font = fonts.primary_font();
     let metrics = fonts.metrics(font, style.font_size);
+    let em_ascent = hhea_ratio(metrics.ascent, metrics.descent) * style.font_size;
     StyleMetrics {
         font,
         size: style.font_size,
@@ -345,8 +350,21 @@ pub(crate) fn resolve(
         ic,
         metrics,
         vertical_metrics: None,
-        em_ascent: hhea_ratio(metrics.ascent, metrics.descent) * style.font_size,
+        em_ascent,
+        mark_height: mark_height(fonts, style.font_size, em_ascent),
     }
+}
+
+/// Block thickness of the style's emphasis marks: the em box of the
+/// primary font at half `size`, its ascent and descent each rounded to whole
+/// pixels when the collection rounds font metrics, as Chromium reserves them.
+fn mark_height(fonts: &FontCollection, size: f32, em_ascent: f32) -> f32 {
+    let half = size / 2.0;
+    if !fonts.whole_pixel_metrics() {
+        return half;
+    }
+    let ascent = em_ascent / 2.0;
+    ascent.round() + (half - ascent).round()
 }
 
 /// Blink's `NormalizedTypoAscentAndDescent`: the typographic ascent's share

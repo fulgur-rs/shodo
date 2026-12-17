@@ -513,3 +513,41 @@ fn a_shared_ligature_takes_one_mark_per_character() {
     assert_eq!(slots("a\u{301}").concat(), [slot(0, 1)]);
     assert_eq!(slots("."), [vec![]]);
 }
+
+#[test]
+fn marks_reserve_whole_pixels_of_the_half_size_em_box() {
+    use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
+    use shodo::limits::Limits;
+    use shodo::style::FontFamily;
+    let fonts = FontCollection::with_options(
+        &Limits::default(),
+        FontOptions {
+            system_fonts: false,
+            whole_pixel_metrics: true,
+            ..Default::default()
+        },
+    );
+    fonts
+        .register_face(
+            include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf").to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: "Latin".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut root = style();
+    root.root.font_size = 39.0;
+    root.root.font_families = vec![FontFamily::Named("Latin".into())];
+    root.root.text_emphasis = emphasis(TextEmphasisPosition::OverRight);
+    let mut b = shodo::ParagraphBuilder::new(&root, &Limits::default());
+    b.push_text(TextSource::Generated { node: NodeId(1) }, "ab");
+    let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
+    let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+    // The whole-pixel 42px ascent trims 11 pixels toward the 30.61px em
+    // ascent. The 19.5px marks take the em box at that size in whole pixels,
+    // as Chromium does: 15.31px rounds to 15 above the baseline and 4.19px
+    // to 4 below it, so 19px rather than 19.5px.
+    assert_eq!(l.baseline(BaselineKind::Alphabetic), 31.0 + 19.0);
+}

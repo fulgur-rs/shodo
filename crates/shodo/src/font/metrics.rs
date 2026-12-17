@@ -185,6 +185,12 @@ impl FontCollection {
         metrics
     }
 
+    /// Whether `FontOptions::whole_pixel_metrics` rounds metrics to whole
+    /// pixels.
+    pub(crate) fn whole_pixel_metrics(&self) -> bool {
+        self.layer.whole_pixel_metrics
+    }
+
     /// `metrics` with the ascent, descent and line gap rounded to whole pixels
     /// when `FontOptions::whole_pixel_metrics` asks for it.
     fn rounded(&self, mut metrics: FontMetrics) -> FontMetrics {
