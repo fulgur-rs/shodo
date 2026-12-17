@@ -151,6 +151,8 @@ pub(crate) fn build_units(
     let mut stack: Vec<u32> = Vec::new();
     let mut float_count = 0u32;
     let mut run_index = 0usize;
+    let mut grapheme_cursor = 0;
+    let mut break_cursor = 0;
     for (index, item) in items.iter().enumerate() {
         let index = index as u32;
         let parent_box = stack.last().copied();
@@ -223,8 +225,29 @@ pub(crate) fn build_units(
                         };
                         let c = text[cluster as usize..].chars().next().unwrap_or(' ');
                         // Invariant for every glyph of the cluster group.
-                        let inside_grapheme = breaks.graphemes.binary_search(&cluster).is_err();
-                        let opportunity = breaks.at(end);
+                        let grapheme = crate::sorted::partition(
+                            &breaks.graphemes,
+                            &mut grapheme_cursor,
+                            |offset| offset < cluster,
+                        );
+                        let inside_grapheme = breaks.graphemes.get(grapheme) != Some(&cluster);
+                        let boundary = crate::sorted::partition(
+                            &breaks.opportunities,
+                            &mut break_cursor,
+                            |o| o.offset < end,
+                        );
+                        let opportunity = breaks
+                            .opportunities
+                            .get(boundary)
+                            .filter(|o| o.offset == end)
+                            .copied()
+                            .unwrap_or_else(|| breaks.at(end));
+                        debug_assert_eq!(
+                            inside_grapheme,
+                            breaks.graphemes.binary_search(&cluster).is_err()
+                        );
+                        debug_assert_eq!(opportunity.class, breaks.at(end).class);
+                        debug_assert_eq!(opportunity.min_content, breaks.at(end).min_content);
                         for g in begin..group_end {
                             if (inside_grapheme
                                 || units.last().is_some_and(|u| u.text.start == cluster))

@@ -4,6 +4,7 @@ use super::spacing_summary::{Cursor, Edge, Kind, Summary};
 use crate::analysis::units::UnitKind;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::paragraph::ParagraphData;
+use crate::sorted::partition;
 use icu_properties::{
     CodePointMapData,
     props::{GeneralCategory, Script},
@@ -46,18 +47,6 @@ fn is_cursive_letter(script: Script, gc: GeneralCategory) -> bool {
             | GeneralCategory::ModifierLetter
             | GeneralCategory::OtherLetter
     )
-}
-
-/// Reuse the previous partition point as text offsets advance. Overlapping
-/// storage pieces may query an earlier offset without moving the cursor back.
-fn partition(starts: &[u32], cursor: &mut usize, before: impl Fn(u32) -> bool) -> usize {
-    if *cursor > 0 && !before(starts[*cursor - 1]) {
-        return starts[..*cursor].partition_point(|&offset| before(offset));
-    }
-    while *cursor < starts.len() && before(starts[*cursor]) {
-        *cursor += 1;
-    }
-    *cursor
 }
 
 pub(crate) fn build(
