@@ -127,31 +127,45 @@ impl WeakFontLayer {
 
 /// Immutable sfnt or collection storage shared across registrations.
 /// Cloning shares the allocation, while each registration validates and
-/// charges the complete file independently.
+/// charges the complete file independently. Owned vectors discard spare
+/// capacity. Shared vectors retain it and charge it to the layer budget.
+/// File validation always uses the actual content length.
 #[derive(Clone)]
-pub struct SharedFontBytes(Arc<dyn AsRef<[u8]> + Send + Sync>);
+pub struct SharedFontBytes {
+    data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+    retained_bytes: u64,
+}
 
 impl From<Vec<u8>> for SharedFontBytes {
     fn from(data: Vec<u8>) -> Self {
-        Arc::new(data).into()
+        Self {
+            retained_bytes: data.len() as u64,
+            data: Arc::new(data.into_boxed_slice()),
+        }
     }
 }
 
 impl From<Arc<Vec<u8>>> for SharedFontBytes {
     fn from(data: Arc<Vec<u8>>) -> Self {
-        Self(data)
+        Self {
+            retained_bytes: data.capacity() as u64,
+            data,
+        }
     }
 }
 
 impl From<Arc<[u8]>> for SharedFontBytes {
     fn from(data: Arc<[u8]>) -> Self {
-        Self(Arc::new(data))
+        Self {
+            retained_bytes: data.len() as u64,
+            data: Arc::new(data),
+        }
     }
 }
 
 impl AsRef<[u8]> for SharedFontBytes {
     fn as_ref(&self) -> &[u8] {
-        self.0.as_ref().as_ref()
+        self.data.as_ref().as_ref()
     }
 }
 
@@ -298,6 +312,11 @@ enum BlobCharge<'a> {
     Shared(&'a Blob<u8>),
 }
 
+enum FaceStorage {
+    Fresh(SharedFontBytes),
+    Source(Blob<u8>, Option<fontique::SourceId>),
+}
+
 struct FaceAdmission {
     first: usize,
     blob_bytes: u64,
@@ -326,7 +345,7 @@ impl LayerState {
                 }
             }
         };
-        let blob_bytes = self.blob_bytes + additional;
+        let blob_bytes = self.blob_bytes.saturating_add(additional);
         Limits::check(
             limits.max_layer_blob_bytes,
             LimitKind::LayerBlobBytes,
@@ -529,11 +548,11 @@ impl FontCollection {
 
     /// Like [`Self::register`], retaining the shared allocation.
     pub fn register_shared(&self, data: SharedFontBytes) -> Result<FontId, FontError> {
-        let blob = Blob::new(data.0);
+        let blob = Blob::new(data.data);
         let limits = &self.layer.limits;
         let faces = check::check_font(blob.as_ref(), limits)?;
         let mut state = self.state();
-        let admission = state.admit(faces, BlobCharge::Fresh(blob.len() as u64), limits)?;
+        let admission = state.admit(faces, BlobCharge::Fresh(data.retained_bytes), limits)?;
         let first = admission.first as u32;
         let local_names = state
             .local_names
@@ -580,7 +599,7 @@ impl FontCollection {
         index: u32,
         descriptor: FontFaceDescriptor,
     ) -> Result<FontId, FontError> {
-        self.register_blob(Blob::from(data), index, descriptor)
+        self.register_shared_face(data.into(), index, descriptor)
     }
 
     /// Like [`Self::register_face`], retaining the shared allocation.
@@ -590,17 +609,8 @@ impl FontCollection {
         index: u32,
         descriptor: FontFaceDescriptor,
     ) -> Result<FontId, FontError> {
-        self.register_blob(Blob::new(data.0), index, descriptor)
-    }
-
-    pub(super) fn register_blob(
-        &self,
-        blob: Blob<u8>,
-        index: u32,
-        descriptor: FontFaceDescriptor,
-    ) -> Result<FontId, FontError> {
         let descriptor = self.prepare_descriptor(descriptor)?;
-        self.register_source_blob(blob, index, descriptor, None)
+        self.register_face_data(FaceStorage::Fresh(data), index, descriptor)
     }
 
     fn check_descriptor_bytes(&self, retained: u64, additional: u64) -> Result<(), FontError> {
@@ -635,13 +645,28 @@ impl FontCollection {
         descriptor: RegisteredDescriptor,
         source: Option<fontique::SourceId>,
     ) -> Result<FontId, FontError> {
+        self.register_face_data(FaceStorage::Source(blob, source), index, descriptor)
+    }
+
+    fn register_face_data(
+        &self,
+        storage: FaceStorage,
+        index: u32,
+        descriptor: RegisteredDescriptor,
+    ) -> Result<FontId, FontError> {
         let mut state = self.state();
         // Recheck under the publication lock: another registration can have
         // consumed the layer allowance since descriptor preparation.
         self.check_descriptor_bytes(state.descriptor_bytes, descriptor.bytes())?;
-        let blob = source
-            .and_then(|id| state.retained_sources.get(&id).cloned())
-            .unwrap_or(blob);
+        let (blob, source, fresh_bytes) = match storage {
+            FaceStorage::Fresh(data) => (Blob::new(data.data), None, Some(data.retained_bytes)),
+            FaceStorage::Source(blob, source) => {
+                let blob = source
+                    .and_then(|id| state.retained_sources.get(&id).cloned())
+                    .unwrap_or(blob);
+                (blob, source, None)
+            }
+        };
         let limits = &self.layer.limits;
         let count = check::check_font(blob.as_ref(), limits)?;
         if index >= count {
@@ -652,7 +677,8 @@ impl FontCollection {
         let info = matching::face_info(&data)
             .ok_or(FontError::Malformed("face has no usable character map"))?;
         let native_identity = source.is_some();
-        let admission = state.admit(1, BlobCharge::Shared(&blob), limits)?;
+        let charge = fresh_bytes.map_or(BlobCharge::Shared(&blob), BlobCharge::Fresh);
+        let admission = state.admit(1, charge, limits)?;
         let id = FontId {
             layer: self.layer.id,
             index: admission.first as u32,
