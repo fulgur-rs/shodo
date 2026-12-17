@@ -4,6 +4,7 @@ use super::spacing_summary::{Cursor, Edge, Kind, Summary};
 use crate::analysis::units::UnitKind;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::paragraph::ParagraphData;
+use crate::sorted::partition;
 use icu_properties::{
     CodePointMapData,
     props::{GeneralCategory, Script},
@@ -67,6 +68,8 @@ pub(crate) fn build(
     // `partition_point(|item| item.text.end <= offset)` instead of
     // re-searching `data.items` from the start for every character.
     let mut item_cursor = 0usize;
+    let starts = &data.breaks.typographic_starts;
+    let mut cursor = 0;
     let mut result: Vec<_> = data
         .units
         .iter()
@@ -103,14 +106,8 @@ pub(crate) fn build(
                         return (value, summary);
                     }
                     previous_text = Some(unit.text.clone());
-                    let start = data
-                        .breaks
-                        .typographic_starts
-                        .partition_point(|g| *g < unit.text.start);
-                    let end = data
-                        .breaks
-                        .typographic_starts
-                        .partition_point(|g| *g < unit.text.end);
+                    let start = partition(starts, &mut cursor, |g| g < unit.text.start);
+                    let end = partition(starts, &mut cursor, |g| g < unit.text.end);
                     for (character, &offset) in data.breaks.typographic_starts[start..end]
                         .iter()
                         .enumerate()
@@ -180,7 +177,12 @@ pub(crate) fn build(
                                 });
                             }
                         }
-                        summary = summary.join(Summary::leaf(edge, Some(data)), Some(data));
+                        let leaf = Summary::leaf(edge, Some(data));
+                        summary = if character == 0 {
+                            leaf
+                        } else {
+                            summary.join(leaf, Some(data))
+                        };
                         if word_separator(ch) {
                             let used = style
                                 .used_word_spacing(data.style_metrics[style_index].space);
@@ -258,24 +260,18 @@ pub(crate) fn build(
             value
         })
         .collect();
-    let mut owner: Option<usize> = None;
+    let mut owner: Option<(usize, usize)> = None;
+    let mut cursor = 0;
     for (i, unit) in data.units.iter().enumerate() {
         if !matches!(unit.kind, UnitKind::Cluster { .. }) {
             continue;
         }
-        if let Some(first) = owner
-            && data
-                .breaks
-                .typographic_starts
-                .partition_point(|g| *g < data.units[first].text.end)
-                == data
-                    .breaks
-                    .typographic_starts
-                    .partition_point(|g| *g <= unit.text.start)
+        if let Some((first, end)) = owner
+            && end == partition(starts, &mut cursor, |g| g <= unit.text.start)
         {
             result[first].tail = i;
         } else {
-            owner = Some(i);
+            owner = Some((i, partition(starts, &mut cursor, |g| g < unit.text.end)));
         }
     }
     for span in &data.combine_spans {
@@ -897,3 +893,7 @@ mod memory_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "spacing/partition_tests.rs"]
+mod partition_tests;

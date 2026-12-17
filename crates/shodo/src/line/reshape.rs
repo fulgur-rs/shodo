@@ -78,6 +78,21 @@ pub(crate) fn initialize_slices(
     sat: &mut Saturation,
 ) {
     use crate::analysis::units::BreakClass;
+    // With one byte per cluster no marker, first-line cut or break
+    // opportunity can lie inside it. A stable merge by start offset
+    // would preserve the original order, including ties.
+    let mut previous = 0;
+    if data.units.iter().all(|unit| {
+        let ordered = unit.text.start >= previous;
+        previous = unit.text.start;
+        ordered && (!matches!(unit.kind, UnitKind::Cluster { .. }) || unit.text.len() == 1)
+    }) {
+        let mut stack = Vec::new();
+        for unit in &mut data.units {
+            assign_parent_box(unit, &mut stack);
+        }
+        return;
+    }
     let original = std::mem::take(&mut data.units);
     let mut units = Vec::with_capacity(original.len());
     let mut source_clusters = Vec::new();

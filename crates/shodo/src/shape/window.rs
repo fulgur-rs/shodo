@@ -129,6 +129,52 @@ impl GlyphWindow<'_, '_> {
             );
             let last_scalar = &scalars[scalar_end.saturating_sub(1)];
             let cluster_end = last_scalar.end;
+            // A single horizontal glyph without offsets can extend the
+            // current run at its final pen. No split, offset transform or
+            // second pass over the newly stored pens is needed.
+            if end == begin + 1
+                && !upright
+                && original.level.is_multiple_of(2)
+                && runs.len() > window_run_start
+                && let Some(run) = runs.last_mut()
+                && !run.glyphs.is_empty()
+                && run.item == owner
+                && run.font == font
+                && run.text.end == cluster
+            {
+                let index = glyph_index(begin);
+                let pos = &shaped.glyph_positions()[index];
+                if pos.x_offset == 0 && pos.y_offset == 0 {
+                    let mut step = Saturation::default();
+                    let advance =
+                        LayoutUnit::from_f32_round(pos.x_advance as f32 * scale, &mut step);
+                    let prev = run.glyphs.end as usize - 1;
+                    let pen =
+                        i64::from(store.pen[prev].raw()) + i64::from(store.advance[prev].raw());
+                    let limit = i64::from(RUN_PEN_LIMIT);
+                    if step.is_clean()
+                        && pen.abs() <= limit
+                        && i64::from(advance.raw()).abs() <= limit
+                        && (pen + i64::from(advance.raw())).abs() <= limit
+                    {
+                        let info = &shaped.glyph_infos()[index];
+                        store.flags.push(
+                            u8::from(info.unsafe_to_break())
+                                | (u8::from(info.unsafe_to_concat()) << 1),
+                        );
+                        store.id.push(info.glyph_id);
+                        store.cluster.push(cluster);
+                        store.advance.push(advance);
+                        store.pen.push(LayoutUnit::from_raw(pen as i32));
+                        store.offset_inline.push(LayoutUnit::ZERO);
+                        store.offset_block.push(LayoutUnit::ZERO);
+                        run.glyphs.end = store.len() as u32;
+                        run.text.end = cluster_end;
+                        begin = end;
+                        continue;
+                    }
+                }
+            }
             let mut parts = Vec::new();
             let mut part_start = begin;
             let mut part_advance = 0i64;

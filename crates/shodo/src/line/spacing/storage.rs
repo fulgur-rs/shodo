@@ -164,6 +164,34 @@ impl Summaries {
         }
     }
 
+    /// A contiguous run of zero-cost, untracked leaves. Inert inline
+    /// markers may surround it, but no flags can flow through the ends.
+    pub(in crate::line) fn neutral_span(&self) -> Option<std::ops::Range<usize>> {
+        let Storage::Compact { entries, .. } = &self.0 else {
+            return None;
+        };
+        let mut span = 0..entries.len();
+        while !span.is_empty() && self.get(span.start) == Summary::default() {
+            span.start += 1;
+        }
+        while !span.is_empty() && self.get(span.end - 1) == Summary::default() {
+            span.end -= 1;
+        }
+        entries[span.clone()]
+            .iter()
+            .all(|entry| {
+                matches!(
+                    entry,
+                    Stored::Leaf(Leaf {
+                        tracking: 0,
+                        cost: 0,
+                        ..
+                    })
+                )
+            })
+            .then_some(span)
+    }
+
     /// Only compact leaves can avoid full summary expansion. Empty entries
     /// carry flags, and dense/full entries retain the general composition.
     #[inline]

@@ -1,3 +1,19 @@
+/// Reuse the previous partition point as text offsets advance. Overlapping
+/// storage pieces may query an earlier offset without moving the cursor back.
+pub(crate) fn partition<T: Copy>(
+    starts: &[T],
+    cursor: &mut usize,
+    before: impl Fn(T) -> bool,
+) -> usize {
+    if *cursor > 0 && !before(starts[*cursor - 1]) {
+        return starts[..*cursor].partition_point(|&offset| before(offset));
+    }
+    while *cursor < starts.len() && before(starts[*cursor]) {
+        *cursor += 1;
+    }
+    *cursor
+}
+
 /// Merge two sorted offset lists while removing duplicates from either list.
 pub(crate) fn merge_sorted_unique(left: &[u32], right: &[u32]) -> Vec<u32> {
     debug_assert!(left.windows(2).all(|pair| pair[0] <= pair[1]));
