@@ -267,13 +267,14 @@ pub(crate) fn record_emphasis(
         _ => &data.runs[*run as usize],
     };
     let upright = run.orientation == crate::shape::orientation::RunOrientation::Upright;
-    let size = data.style_metrics[style as usize].size;
+    let metrics = data.style_metrics[style as usize];
     let (a, d) = if run.orientation == crate::shape::orientation::RunOrientation::Combined {
-        let half = size / 2.0;
+        let half = metrics.size / 2.0;
+        let marked = half + metrics.mark_height;
         if crate::line::metrics::emphasis_over(mark.position, data.style.writing_mode) {
-            (size, half)
+            (marked, half)
         } else {
-            (half, size)
+            (half, marked)
         }
     } else {
         crate::line::metrics::emphasized(data, style, run.font, upright, (0.0, 0.0))
@@ -401,8 +402,8 @@ pub(crate) fn record_stack_extents(
 }
 
 /// Emphasis mark thickness of a glyph record, before and after it in the
-/// block direction: half the font size on the marked side, as Blink's
-/// `ComputeEmphasisHeights` adds the mark font's height.
+/// block direction: the mark font's height on the marked side, as Blink's
+/// `ComputeEmphasisHeights` adds it.
 pub(crate) fn record_mark_extents(
     data: &ParagraphData,
     record: &FragmentRecord,
@@ -415,7 +416,7 @@ pub(crate) fn record_mark_extents(
     let Some(mark) = data.styles[style as usize].text_emphasis else {
         return (LayoutUnit::ZERO, LayoutUnit::ZERO);
     };
-    let size = data.style_metrics[style as usize].size / 2.0;
+    let size = data.style_metrics[style as usize].mark_height;
     if crate::line::metrics::emphasis_over(mark.position, data.style.writing_mode) {
         fixed_extents(data, size, 0.0, sat)
     } else {
@@ -424,7 +425,7 @@ pub(crate) fn record_mark_extents(
 }
 
 /// The thickest emphasis mark of the bases on the block-start (`start`) or
-/// block-end side: half the font size, the height of the mark font. Marks
+/// block-end side: the height of the mark font. Marks
 /// moved outside the annotations extend this far beyond their edge.
 fn mark_thickness(
     data: &ParagraphData,
@@ -441,7 +442,7 @@ fn mark_thickness(
                 != mode.line_over_is_block_end())
                 == start
         {
-            thickness = thickness.max(data.style_metrics[style].size / 2.0);
+            thickness = thickness.max(data.style_metrics[style].mark_height);
         }
     }
     LayoutUnit::from_f32_round(thickness, sat)

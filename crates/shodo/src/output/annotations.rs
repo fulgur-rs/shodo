@@ -180,7 +180,7 @@ impl Line {
                         let side =
                             usize::from(self.data.style.writing_mode.line_over_is_block_end());
                         let mark = LayoutUnit::from_f32_round(
-                            self.data.style_metrics[style as usize].size / 2.,
+                            self.data.style_metrics[style as usize].mark_height,
                             sat,
                         );
                         let edge = if side == 0 {
@@ -221,7 +221,10 @@ impl Line {
                     mark.position,
                     self.data.style.writing_mode,
                 );
-                let size = LayoutUnit::from_f32_round(span.em / 2., sat);
+                let size = LayoutUnit::from_f32_round(
+                    self.data.style_metrics[style as usize].mark_height,
+                    sat,
+                );
                 let edge = if before {
                     top.sub(size, sat)
                 } else {

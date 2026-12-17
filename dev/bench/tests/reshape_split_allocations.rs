@@ -19,7 +19,9 @@ fn ligature_split_outputs_stay_stable_with_lower_build_allocations() {
     // place. The split cases still save 1,632 bytes and 59 allocations.
     // Each baseline includes the 48 bytes the first paragraph of a context
     // spends on holding its style and limits behind shared pointers, and
-    // the 24 bytes of its empty list of block-level struts.
+    // the 24 bytes of its empty list of block-level struts. The unsplit
+    // control also carries 4 bytes for the emphasis mark thickness kept
+    // with each style's metrics.
     let expected = [
         (
             "fi-splits",
@@ -36,8 +38,8 @@ fn ligature_split_outputs_stay_stable_with_lower_build_allocations() {
         (
             "unsplit-control",
             "bfd516e533fa85e7e49872556f95aabb3cdf3e9be5bc14dbe738aecb0e584be6",
-            535_730_u64,
-            535_706_u64,
+            535_734_u64,
+            535_710_u64,
         ),
     ];
 
