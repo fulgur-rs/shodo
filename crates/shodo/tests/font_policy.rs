@@ -94,3 +94,56 @@ fn shared_storage_preserves_identity_and_charges_each_registration() {
         assert_eq!(before, fonts.generations());
     }
 }
+
+#[test]
+fn shared_vectors_charge_capacity_but_owned_files_discard_spare_bytes() {
+    use shodo::font::{FontError, FontFaceDescriptor};
+    use shodo::limits::LimitKind;
+    use std::sync::Arc;
+
+    let file = include_bytes!("../../../dev/fixtures/assets/fonts/latin.ttf");
+    let padded = || {
+        let mut bytes = Vec::with_capacity(file.len() + 4096);
+        bytes.extend_from_slice(file);
+        bytes
+    };
+    let bytes = Arc::new(padded());
+    let capacity = bytes.capacity() as u64;
+    let layer = |budget| {
+        let limits = Limits {
+            max_layer_blob_bytes: Some(budget),
+            ..Default::default()
+        };
+        FontCollection::for_document(&FontCollection::new(&limits), &limits)
+    };
+    let descriptor = || FontFaceDescriptor {
+        family: "Latin".into(),
+        ..Default::default()
+    };
+    for single in [false, true] {
+        let register = |fonts: &FontCollection| {
+            if single {
+                fonts.register_shared_face(bytes.clone().into(), 0, descriptor())
+            } else {
+                fonts.register_shared(bytes.clone().into())
+            }
+        };
+        let short = layer(capacity - 1);
+        let before = short.generations();
+        assert!(
+            matches!(register(&short), Err(FontError::Limit(e)) if e.kind == LimitKind::LayerBlobBytes)
+        );
+        assert_eq!(short.generations(), before);
+        let exact = layer(capacity);
+        let id = register(&exact).unwrap();
+        assert_eq!(
+            exact.font_data(id).unwrap().data.data().as_ptr(),
+            bytes.as_ptr()
+        );
+    }
+    let owned = layer(2 * file.len() as u64);
+    owned.register(padded()).unwrap();
+    owned
+        .register_shared_face(padded().into(), 0, descriptor())
+        .unwrap();
+}

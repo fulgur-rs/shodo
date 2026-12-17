@@ -109,8 +109,9 @@ pub struct Limits {
     /// Retained faces in a font layer (256), including the shared built-in
     /// stub and lazily materialized platform faces.
     pub max_faces_per_layer: Option<u64>,
-    /// Total font-blob bytes retained per layer (256 MiB). Shared blob storage
-    /// is charged once, including platform fonts and CSS `local()` sources.
+    /// Total font-blob bytes retained per layer (256 MiB). Each explicit
+    /// registration charges its storage, including spare capacity in shared
+    /// vectors. Reused platform and CSS `local()` blobs are charged once.
     pub max_layer_blob_bytes: Option<u64>,
     /// Shared HarfRust Font cache entries per layer (64).
     pub max_shaper_cache_entries: Option<u64>,
