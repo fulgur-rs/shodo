@@ -37,7 +37,8 @@ pub(crate) fn extents(
 /// Chromium 152 treats marks like ruby annotations
 /// (`ComputeAnnotationOverflow`): they never enter the root or inline box
 /// struts, and lines grow only where text plus marks overflows the line box.
-/// A mark is half the font size and sits outside the text's em box, the
+/// A mark takes the half-size em box, in whole pixels when font metrics
+/// are rounded, and sits outside the text's em box, the
 /// primary font's ascent or descent trimmed toward its normalized
 /// typographic height in whole pixels. The unmarked side keeps `leaded`.
 pub(crate) fn emphasized(
@@ -134,7 +135,10 @@ pub(crate) fn emphasis_before(
 fn combination_extents(data: &ParagraphData, style: u32, em: f32) -> (f32, f32) {
     let half = em / 2.0;
     match data.styles[style as usize].text_emphasis {
-        Some(emphasis) => emphasize(data, emphasis, half, (half, half), (half, half)),
+        Some(emphasis) => {
+            let mark = data.style_metrics[style as usize].mark_height;
+            emphasize(data, emphasis, mark, (half, half), (half, half))
+        }
         None => (half, half),
     }
 }

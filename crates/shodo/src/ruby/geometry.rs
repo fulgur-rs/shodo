@@ -267,13 +267,14 @@ pub(crate) fn record_emphasis(
         _ => &data.runs[*run as usize],
     };
     let upright = run.orientation == crate::shape::orientation::RunOrientation::Upright;
-    let size = data.style_metrics[style as usize].size;
+    let metrics = data.style_metrics[style as usize];
     let (a, d) = if run.orientation == crate::shape::orientation::RunOrientation::Combined {
-        let half = size / 2.0;
+        let half = metrics.size / 2.0;
+        let marked = half + metrics.mark_height;
         if crate::line::metrics::emphasis_over(mark.position, data.style.writing_mode) {
-            (size, half)
+            (marked, half)
         } else {
-            (half, size)
+            (half, marked)
         }
     } else {
         crate::line::metrics::emphasized(data, style, run.font, upright, (0.0, 0.0))

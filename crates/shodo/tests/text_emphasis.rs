@@ -514,13 +514,11 @@ fn a_shared_ligature_takes_one_mark_per_character() {
     assert_eq!(slots("."), [vec![]]);
 }
 
-#[test]
-fn marks_reserve_whole_pixels_of_the_half_size_em_box() {
+/// The Latin fixture face as the only font, its metrics in whole pixels.
+fn whole_pixel_latin() -> shodo::font::FontCollection {
     use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
-    use shodo::limits::Limits;
-    use shodo::style::FontFamily;
     let fonts = FontCollection::with_options(
-        &Limits::default(),
+        &shodo::limits::Limits::default(),
         FontOptions {
             system_fonts: false,
             whole_pixel_metrics: true,
@@ -537,17 +535,76 @@ fn marks_reserve_whole_pixels_of_the_half_size_em_box() {
             },
         )
         .unwrap();
+    fonts
+}
+
+/// A 39px Latin root, whose 19.5px marks take 19 whole pixels: the half-size
+/// em box is 15.31px above the baseline and 4.19px below it, which round to
+/// 15 and 4, as Chromium reserves them.
+fn latin_39() -> ParagraphStyle {
     let mut root = style();
     root.root.font_size = 39.0;
-    root.root.font_families = vec![FontFamily::Named("Latin".into())];
+    root.root.font_families = vec![shodo::style::FontFamily::Named("Latin".into())];
+    root
+}
+
+#[test]
+fn marks_reserve_whole_pixels_of_the_half_size_em_box() {
+    let fonts = whole_pixel_latin();
+    let mut root = latin_39();
     root.root.text_emphasis = emphasis(TextEmphasisPosition::OverRight);
-    let mut b = shodo::ParagraphBuilder::new(&root, &Limits::default());
+    let mut b = shodo::ParagraphBuilder::new(&root, &shodo::limits::Limits::default());
     b.push_text(TextSource::Generated { node: NodeId(1) }, "ab");
     let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
     let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
     // The whole-pixel 42px ascent trims 11 pixels toward the 30.61px em
-    // ascent. The 19.5px marks take the em box at that size in whole pixels,
-    // as Chromium does: 15.31px rounds to 15 above the baseline and 4.19px
-    // to 4 below it, so 19px rather than 19.5px.
+    // ascent, then the 19px marks.
     assert_eq!(l.baseline(BaselineKind::Alphabetic), 31.0 + 19.0);
+}
+
+#[test]
+fn atomics_and_combined_squares_reserve_the_same_whole_pixel_marks() {
+    let fonts = whole_pixel_latin();
+    let root = latin_39();
+    let mut marked = root.root.clone();
+    marked.text_emphasis = emphasis(TextEmphasisPosition::OverRight);
+    let mut atomics = AtomicSizes::new();
+    atomics.insert(
+        NodeId(2),
+        shodo::AtomicSize {
+            inline_size: 5.0,
+            block_size: 60.0,
+            ..Default::default()
+        },
+    );
+    let mut b = shodo::ParagraphBuilder::new(&root, &shodo::limits::Limits::default());
+    b.push_atomic(NodeId(2), &marked, InlineEdges::default());
+    let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
+    let l = first_line(&p, 1000.0, &LineOptions::default(), &atomics);
+    // The line grows 19px over the atomic's margin box, and its annotation
+    // metrics report the same 19px of overflow.
+    assert_eq!(l.block_size(), 71.0 + 19.0);
+    let metrics = l.annotation_metrics();
+    assert_eq!(
+        (metrics.unannotated_block_start, metrics.overflow_over),
+        (19.0, 19.0)
+    );
+
+    let mut root = latin_39();
+    root.writing_mode = WritingMode::VerticalRl;
+    let mut combined = root.root.clone();
+    combined.text_combine_upright = shodo::style::TextCombineUpright::All;
+    combined.text_emphasis = emphasis(TextEmphasisPosition::UnderRight);
+    let mut b = shodo::ParagraphBuilder::new(&root, &shodo::limits::Limits::default());
+    b.push_text(TextSource::Generated { node: NodeId(1) }, "a");
+    b.open_inline(NodeId(2), &combined, InlineEdges::default())
+        .push_text(TextSource::Generated { node: NodeId(3) }, "12")
+        .close_inline();
+    let p = b.build(&mut shodo::LayoutContext::new(), &fonts).unwrap();
+    let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+    // The 53px line grows 12px past its leading for the square's 19px marks.
+    assert_eq!(
+        (l.block_size(), l.baseline(BaselineKind::Central)),
+        (65.0, 38.5)
+    );
 }
