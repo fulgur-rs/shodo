@@ -23,19 +23,21 @@ fn repeated_cjk_punctuation_has_stable_geometry_and_bounded_build_allocations() 
     // A paragraph holds its style and limits behind shared pointers: the
     // first paragraph a context builds allocates both, 48 bytes more than
     // holding them inline. Its list of the struts that block-level boxes
-    // set for the lines after them adds an empty vector, 24 bytes more.
+    // set for the lines after them adds an empty vector, 24 bytes more. The
+    // resolved metrics of each style carry the emphasis mark thickness, 8
+    // bytes more for the paragraph's one style.
     let expected = [
         (
             "repeated-opening",
             "0b6273a00e17c89d417a3a4c9b77fa16fdfd2ddc2958dd1ba884c21dd5025559",
-            363_972_u64,
-            364_020_u64,
+            363_980_u64,
+            364_028_u64,
         ),
         (
             "repeated-closing-bracket",
             "e7262294ea05306467939781ad10b656828672d2e4a39f0bdd89cfe659e2f365",
-            360_676_u64,
-            360_724_u64,
+            360_684_u64,
+            360_732_u64,
         ),
     ];
 
