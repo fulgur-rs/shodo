@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.51](https://github.com/fulgur-rs/shodo/compare/v0.0.50...v0.0.51) - 2026-12-17
+
+### Fixed
+
+- *(emphasis)* measure combined squares' annotations with the whole-pixel marks
+- *(emphasis)* use the whole-pixel marks for atomics and combined squares
+- *(emphasis)* reserve whole pixels for the marks
+
+### Other
+
+- *(shape)* append unpositioned single glyphs directly at the run pen
+- *(analysis)* reuse the forward cursor for cluster boundary queries
+- *(line)* advance typographic boundaries with the source
+- *(line)* keep ordered single-byte clusters in place during slicing
+- *(line)* read neutral spacing ranges directly from paragraph edges
+
 ## [0.0.50](https://github.com/fulgur-rs/shodo/compare/v0.0.49...v0.0.50) - 2026-12-17
 
 ### Added
