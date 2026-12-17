@@ -16,13 +16,15 @@ mod cursor;
 #[cfg(test)]
 #[path = "range_cursor_tests.rs"]
 mod cursor_tests;
+mod spacing_index;
 pub(super) use cursor::Cursor;
 
-use super::spacing_summary::{RangeIndex, raw};
+use super::spacing_summary::raw;
 use crate::LayoutContext;
 use crate::analysis::units::UnitKind;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::paragraph::{AtomicSizes, ParagraphData};
+use spacing_index::SpacingIndex;
 use std::ops::Range;
 
 type BlockKey = (u64, usize, usize, usize);
@@ -344,7 +346,7 @@ fn measure_block(
 #[derive(Debug)]
 pub(crate) struct Index {
     advances: Vec<i64>,
-    spacing: RangeIndex,
+    spacing: SpacingIndex,
     hanging_advances: Vec<i64>,
     hanging_units: Vec<usize>,
     last_content: Vec<usize>,
@@ -550,15 +552,7 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
             *last_blocked_preserved.last().unwrap()
         });
     }
-    let spacing = RangeIndex::new(
-        (0..data.units.len()).map(|i| {
-            (
-                super::spacing::spacing_level(data, i),
-                data.spacing_summaries.get(i),
-            )
-        }),
-        Some(data),
-    );
+    let spacing = SpacingIndex::new(data);
     Index {
         advances,
         spacing,
@@ -785,7 +779,7 @@ fn natural(
                 .add(
                     index
                         .spacing
-                        .query(range.start..i, Some(data))
+                        .summary(data, range.start..i, None)
                         .width(&mut step),
                     &mut step,
                 );
@@ -924,9 +918,7 @@ fn geometry(
         sat,
     );
     let natural = natural.add(correction_before(hang, sat), sat);
-    let summary = costs
-        .spacing
-        .query_replace(range.start..hang, hyphen_leaf, Some(data));
+    let summary = costs.spacing.summary(data, range.start..hang, hyphen_leaf);
     let width = natural
         .add(summary.width(sat), sat)
         .add(super::decoration::width(data, range.start, true, sat), sat)

@@ -99,7 +99,7 @@ impl Cursor {
                 sat,
             )
             .add(
-                costs.spacing.query(self.start..at, Some(data)).width(sat),
+                costs.spacing.summary(data, self.start..at, None).width(sat),
                 sat,
             )
         } else {
