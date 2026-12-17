@@ -125,6 +125,44 @@ impl WeakFontLayer {
     }
 }
 
+/// Immutable sfnt or collection storage shared across registrations.
+/// Cloning shares the allocation, while each registration validates and
+/// charges the complete file independently.
+#[derive(Clone)]
+pub struct SharedFontBytes(Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl From<Vec<u8>> for SharedFontBytes {
+    fn from(data: Vec<u8>) -> Self {
+        Arc::new(data).into()
+    }
+}
+
+impl From<Arc<Vec<u8>>> for SharedFontBytes {
+    fn from(data: Arc<Vec<u8>>) -> Self {
+        Self(data)
+    }
+}
+
+impl From<Arc<[u8]>> for SharedFontBytes {
+    fn from(data: Arc<[u8]>) -> Self {
+        Self(Arc::new(data))
+    }
+}
+
+impl AsRef<[u8]> for SharedFontBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_ref().as_ref()
+    }
+}
+
+impl std::fmt::Debug for SharedFontBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedFontBytes")
+            .field("len", &self.as_ref().len())
+            .finish()
+    }
+}
+
 /// Identifies a face: the layer it was registered in and its index there.
 /// Stable for the lifetime of the layer; layer ids are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -486,12 +524,17 @@ impl FontCollection {
     /// first face. On error nothing is stored. Once local lookup has started,
     /// root additions must also fit the installed-name index budgets.
     pub fn register(&self, data: Vec<u8>) -> Result<FontId, FontError> {
+        self.register_shared(data.into())
+    }
+
+    /// Like [`Self::register`], retaining the shared allocation.
+    pub fn register_shared(&self, data: SharedFontBytes) -> Result<FontId, FontError> {
+        let blob = Blob::new(data.0);
         let limits = &self.layer.limits;
-        let faces = check::check_font(&data, limits)?;
+        let faces = check::check_font(blob.as_ref(), limits)?;
         let mut state = self.state();
-        let admission = state.admit(faces, BlobCharge::Fresh(data.len() as u64), limits)?;
+        let admission = state.admit(faces, BlobCharge::Fresh(blob.len() as u64), limits)?;
         let first = admission.first as u32;
-        let blob = Blob::from(data);
         let local_names = state
             .local_names
             .prepare_registration(&state, &blob, 0, faces, limits)?;
@@ -538,6 +581,16 @@ impl FontCollection {
         descriptor: FontFaceDescriptor,
     ) -> Result<FontId, FontError> {
         self.register_blob(Blob::from(data), index, descriptor)
+    }
+
+    /// Like [`Self::register_face`], retaining the shared allocation.
+    pub fn register_shared_face(
+        &self,
+        data: SharedFontBytes,
+        index: u32,
+        descriptor: FontFaceDescriptor,
+    ) -> Result<FontId, FontError> {
+        self.register_blob(Blob::new(data.0), index, descriptor)
     }
 
     pub(super) fn register_blob(
