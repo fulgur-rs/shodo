@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.50](https://github.com/fulgur-rs/shodo/compare/v0.0.49...v0.0.50) - 2026-12-17
+
+### Added
+
+- *(font)* register immutable shared files with independent admission checks
+
+### Fixed
+
+- *(font)* charge shared vector capacity against the layer budget
+- *(ruby)* keep moved emphasis marks of nested readings in the stack
+- *(ruby)* stack outer levels outside reading emphasis marks
+- *(ruby)* rest outer levels on nested rubies' em stacks
+- *(ruby)* stack annotations on em boxes like Blink
+
+### Other
+
+- Merge pull request #419 from fulgur-rs/feat/shared-font-resources
+- *(ruby)* cover em measures of empty ranges
+
 ## [0.0.49](https://github.com/fulgur-rs/shodo/compare/v0.0.48...v0.0.49) - 2026-12-15
 
 ### Added
