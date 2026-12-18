@@ -251,3 +251,39 @@ fn probes_are_not_shaped_past_the_reshape_budget() {
         "{fast_calls} > {reference_calls}"
     );
 }
+
+#[test]
+fn repeated_edges_reuse_only_matching_context_and_budget() {
+    let p = paragraph(
+        pair_kerned_latin(&[('1', '2', -200)]),
+        "abcde12fghij abcde12fghij abcde12fghik abcde13fghij",
+    );
+    let data = &p.data;
+    let mut cx = LayoutContext::new();
+    let mut sat = Saturation::default();
+    let starts: Vec<_> = data
+        .units
+        .iter()
+        .enumerate()
+        .filter_map(|(i, u)| {
+            (&data.text[u.text.start as usize..u.text.end as usize] == "1").then_some(i)
+        })
+        .collect();
+    assert_eq!(starts.len(), 4);
+    let range = |i: usize| starts[i]..starts[i] + 2;
+    let budget = Some(100);
+    shape(data, &range(0), &mut cx, &mut sat, budget, None).unwrap();
+    let before = data.edge_shape_calls.load(Ordering::Relaxed);
+    assert!(
+        cx.edge_shapes
+            .relocated(data, &range(1), Some(99))
+            .is_none()
+    );
+    assert!(cx.edge_shapes.relocated(data, &range(2), budget).is_none());
+    assert!(cx.edge_shapes.relocated(data, &range(3), budget).is_none());
+    let hit = shape(data, &range(1), &mut cx, &mut sat, budget, None).unwrap();
+    assert_eq!(data.edge_shape_calls.load(Ordering::Relaxed), before);
+    assert_same_window(data, &range(1), &mut cx, sat, budget, &hit);
+    cx.edge_shapes.clear();
+    assert!(cx.edge_shapes.relocated(data, &range(1), budget).is_none());
+}

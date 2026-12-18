@@ -275,6 +275,9 @@ fn partial(data: &ParagraphData, range: &Range<usize>) -> bool {
 /// measurements release that supplemental table first; ordinary residents stay.
 #[derive(Default)]
 pub(crate) struct EdgeShapeCache {
+    // One start (plus one) per short unit count. These are hints into the
+    // existing bounded cache, never additional glyph snapshots.
+    recent: [u32; 32],
     owner: Option<(u64, usize)>,
     entries: crate::hashing::FastMap<(usize, usize, Option<u64>), ShapedWindow>,
     selected: crate::hashing::FastMap<(usize, usize, Option<u64>), ShapedWindow>,
@@ -468,6 +471,7 @@ impl EdgeShapeCache {
     }
 
     pub(crate) fn clear(&mut self) {
+        self.recent = [0; 32];
         self.entries = Default::default();
         self.selected = Default::default();
         self.selected_cost = 0;
@@ -481,6 +485,46 @@ impl EdgeShapeCache {
             self.measurement_misses = 0;
         }
         self.owner = None;
+    }
+
+    // Equal lengths only select a candidate. Check the complete shaping
+    // input before translating a clean single-run snapshot. Never carry a
+    // source offset or an owner from the previous occurrence.
+    fn relocated(
+        &self,
+        data: &ParagraphData,
+        range: &Range<usize>,
+        budget: Option<u64>,
+    ) -> Option<OwnedShapedWindow> {
+        #[cfg(test)]
+        if RELOCATION_DISABLED.with(std::cell::Cell::get) {
+            return None;
+        }
+        let n = range.len();
+        let old = (*self.recent.get(n)? as usize).checked_sub(1)?;
+        if n == 0 || old.checked_add(n)? > data.units.len() {
+            return None;
+        }
+        let prior = self.entries.get(&(old, old + n, budget))?;
+        let [run] = prior.1.as_slice() else {
+            return None;
+        };
+        let from = data.units[old].text.start..data.units[old + n - 1].text.end;
+        let to = data.units[range.start].text.start..data.units[range.end - 1].text.end;
+        if run.text != from || from.len() != to.len() || from.len() > 64 {
+            return None;
+        }
+        let item = crate::shape::matching_window(data, from.clone(), to.clone())?;
+        let mut result = (**prior).clone();
+        for c in &mut result.0.cluster {
+            if !from.contains(c) {
+                return None;
+            }
+            *c = to.start + (*c - from.start);
+        }
+        result.1[0].text = to;
+        result.1[0].item = item;
+        Some(result)
     }
 
     fn get(&self, key: &(usize, usize, Option<u64>)) -> Option<&ShapedWindow> {
@@ -616,6 +660,9 @@ impl EdgeShapeCache {
             self.cost -= window_storage_cost(&previous, false);
         }
         self.cost += cost;
+        if let Some(slot) = self.recent.get_mut(key.1.saturating_sub(key.0)) {
+            *slot = u32::try_from(key.0.saturating_add(1)).unwrap_or(0);
+        }
         true
     }
 
@@ -735,7 +782,7 @@ fn shape_or_take(
         if let Some(hit) = cx.edge_shapes.get(&key) {
             return Some(WindowHandle::Shared(std::sync::Arc::clone(hit)));
         }
-        if let Some(shaped) = ready {
+        if let Some(shaped) = ready.or_else(|| cx.edge_shapes.relocated(data, range, budget)) {
             return Some(retain_clean(shaped, key, cx));
         }
     }
@@ -838,6 +885,9 @@ fn shape_quietly(
     cx.edge_shapes.begin(data);
     if let Some(hit) = cx.edge_shapes.get(&key) {
         return Some(WindowHandle::Shared(std::sync::Arc::clone(hit)));
+    }
+    if let Some(hit) = cx.edge_shapes.relocated(data, range, budget) {
+        return Some(WindowHandle::Owned(hit));
     }
     let mut unit = data.units[range.start].clone();
     unit.text = unit.text.start..data.units[range.end - 1].text.end;
@@ -1355,7 +1405,8 @@ mod candidate_tests;
 
 #[cfg(test)]
 std::thread_local! {
-    /// Shape every window on its own instead of taking a safe probe's prefix.
+    pub(crate) static RELOCATION_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Suppress taking a safe probe's prefix independently of relocation.
     pub(crate) static PROBE_PREFIX_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
