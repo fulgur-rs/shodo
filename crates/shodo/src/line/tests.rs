@@ -643,6 +643,17 @@ fn edge_window_shapes_are_reused_across_candidates_and_relayouts() {
         first_calls <= cx.edge_shapes.len(),
         "a distinct edge window was shaped more than once"
     );
+    // Isolate the two ways a new range can avoid a shape call.
+    crate::line::windows::RELOCATION_DISABLED.with(|d| d.set(true));
+    let mut prefix_cx = LayoutContext::new();
+    let prefix_only = p.break_all(
+        &mut prefix_cx,
+        &LineOptions::default(),
+        200.0,
+        &AtomicSizes::EMPTY,
+    );
+    let prefix_calls = calls(&p) - first_calls;
+
     // Shaping every window on its own, each distinct window is shaped once.
     crate::line::windows::PROBE_PREFIX_DISABLED.with(|d| d.set(true));
     let mut b = ParagraphBuilder::new(&style, &Limits::default());
@@ -651,13 +662,19 @@ fn edge_window_shapes_are_reused_across_candidates_and_relayouts() {
     let mut cx = LayoutContext::new();
     let alone = p.break_all(&mut cx, &LineOptions::default(), 200.0, &AtomicSizes::EMPTY);
     crate::line::windows::PROBE_PREFIX_DISABLED.with(|d| d.set(false));
+    crate::line::windows::RELOCATION_DISABLED.with(|d| d.set(false));
+    assert_eq!(summary(&prefix_only), summary(&first));
+    assert!(
+        first_calls < prefix_calls,
+        "repeated windows saved no shape"
+    );
     assert_eq!(summary(&alone), summary(&first));
     assert_eq!(
         calls(&p),
         cx.edge_shapes.len(),
         "a distinct edge window was shaped more than once"
     );
-    assert!(first_calls < calls(&p), "probe prefixes saved no shape");
+    assert!(prefix_calls < calls(&p), "probe prefixes saved no shape");
 }
 
 /// `shrink_to` is the documented way to release a context's retained memory;

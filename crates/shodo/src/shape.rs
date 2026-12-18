@@ -1293,6 +1293,60 @@ fn edited_shape_items(
     items
 }
 
+/// Return the target owner only for equivalent single-input windows in
+/// the same paragraph. Clipping includes surrounding shaping context.
+/// The absolute cluster offsets and the single source owner may differ.
+pub(crate) fn matching_window(
+    data: &crate::paragraph::ParagraphData,
+    a: std::ops::Range<u32>,
+    b: std::ops::Range<u32>,
+) -> Option<u32> {
+    let input = |r: std::ops::Range<u32>| {
+        let index = data.shape_items.partition_point(|item| item.end <= r.start);
+        let item = data.shape_items.get(index)?;
+        if data
+            .shape_items
+            .get(index + 1)
+            .and_then(|it| it.scalars.first())
+            .is_some_and(|s| s.offset < r.end)
+        {
+            return None;
+        }
+        if item.end < r.end || item.combine.is_some() || item.level != 0 {
+            return None;
+        }
+        input::clipped_items(std::slice::from_ref(item), r).next()
+    };
+    let left = input(a.clone())?;
+    let right = input(b.clone())?;
+    let (x, y) = (left.original, right.original);
+    if x.style != y.style
+        || x.script != y.script
+        || x.orientation != y.orientation
+        || x.width_feature != y.width_feature
+        || !Arc::ptr_eq(x.font.as_ref()?, y.font.as_ref()?)
+        || left.before.as_str() != right.before.as_str()
+        || left.after.as_str() != right.after.as_str()
+        || left.scalars.len() != right.scalars.len()
+    {
+        return None;
+    }
+    let owner = left.scalars.first()?.item;
+    let target = right.scalars.first()?.item;
+    for (l, r) in left.scalars.iter().zip(right.scalars) {
+        if l.item != owner
+            || r.item != target
+            || l.c != r.c
+            || l.grapheme_start != r.grapheme_start
+            || l.offset - a.start != r.offset - b.start
+            || l.end - a.start != r.end - b.start
+        {
+            return None;
+        }
+    }
+    Some(target)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_window_edit(
     data: &crate::paragraph::ParagraphData,
