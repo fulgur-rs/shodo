@@ -1,6 +1,6 @@
 [package]
 name = "shodo"
-version = "0.0.51"
+version = "0.0.52"
 edition.workspace = true
 rust-version.workspace = true
 license = "(MIT OR Apache-2.0) AND Unicode-3.0"

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.52](https://github.com/fulgur-rs/shodo/compare/v0.0.51...v0.0.52) - 2026-12-18
+
+### Other
+
+- *(line)* reuse matching edge shapes at different paragraph offsets
+- *(line)* use prefix sums for contextual gaps in source-order spacing ranges
+
 ## [0.0.51](https://github.com/fulgur-rs/shodo/compare/v0.0.50...v0.0.51) - 2026-12-17
 
 ### Fixed
