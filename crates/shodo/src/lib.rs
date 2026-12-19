@@ -26,6 +26,15 @@
 //!    its text, styles or font dependencies change.
 //! 5. Read line text or render [`Line::fragments`].
 //!
+//! To measure text, read [`Paragraph::intrinsic_sizes`]; its `max_content`
+//! is the width of the text on one line. To render with your own backend,
+//! read each [`Fragment::GlyphRun`]: a [`GlyphRunView`] gives the font bytes
+//! ([`GlyphRunView::font_data`]), glyph IDs and positions
+//! ([`GlyphRunView::glyphs`], [`GlyphRunView::physical_origin`]) and the
+//! used size, so nothing is shaped twice and the measured width matches the
+//! drawn glyphs. The repository's `crates/shodo/examples/glyph_export.rs`
+//! measures a label and writes it as SVG.
+//!
 //! This complete example lays out styled text at a fixed width:
 //!
 //! ```

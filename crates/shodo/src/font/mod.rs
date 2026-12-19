@@ -179,6 +179,7 @@ impl std::fmt::Debug for SharedFontBytes {
 
 /// Identifies a face: the layer it was registered in and its index there.
 /// Stable for the lifetime of the layer; layer ids are never reused.
+/// Resolve it to font bytes with [`FontCollection::font_data`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FontId {
     layer: u32,
@@ -755,7 +756,11 @@ impl FontCollection {
             .or_else(|| family_name(skrifa::string::StringId::FAMILY_NAME))
     }
 
-    /// Font data of a face in this layer or its shared layer.
+    /// Font data of a face in this layer or its shared layer: the font file's
+    /// bytes (`FontData::data`, shared rather than copied) and the face's
+    /// index within a collection file (`FontData::index`). Pass both to a
+    /// font parser such as Skrifa (`FontRef::from_index`) to read outlines
+    /// or tables for the [`FontId`] of a [`crate::GlyphRunView`].
     pub fn font_data(&self, id: FontId) -> Option<FontData> {
         #[cfg(test)]
         FONT_DATA_ACQUISITIONS.with(|count| count.set(count.get() + 1));

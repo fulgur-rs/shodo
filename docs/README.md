@@ -20,6 +20,7 @@ their integration contracts. For API reference, run
 | Paired readings, coordinated wrapping, source metadata and retained painting | [Ruby layout](guides/ruby.md) |
 | Retained colors, underlines, and strike-through | [Text paint](guides/paint-styles.md) |
 | Outline painting and caller-sized atomic inlines | [PNG rendering sample](guides/png-render-sample.md) |
+| Measuring text and exporting shaped glyphs (font bytes, IDs, positions) to your own renderer | [`glyph_export` example](../crates/shodo/examples/glyph_export.rs) |
 | Emoji sequences, font fallback, and caller color drawing | [Emoji layout](guides/emoji.md) |
 | Retained text, source anchors, and the optional AccessKit adapter | [Accessibility output](guides/accessibility.md) |
 | Caller float placement, withdrawal, and page checkpoints | [Float integration harness](guides/float-integration-harness.md) |

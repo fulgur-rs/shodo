@@ -140,6 +140,9 @@ impl<'a> GlyphRunView<'a> {
         }
     }
 
+    /// The run's face in the paragraph's [`crate::font::FontCollection`].
+    /// Runs with equal ids share one face, so a renderer can cache parsed
+    /// fonts by this key.
     pub fn font(&self) -> FontId {
         self.run_data().font
     }
@@ -280,6 +283,7 @@ impl<'a> GlyphRunView<'a> {
         self.run_data().instance.vertical_metrics
     }
 
+    /// Font size in px this run was shaped at; draw its outlines at this size.
     pub fn font_size(&self) -> f32 {
         self.run_data().font_size
     }
@@ -375,9 +379,13 @@ impl<'a> GlyphRunView<'a> {
     pub fn normalized_coords(&self) -> &'a [crate::font::NormalizedCoord] {
         &self.run_data().instance.coords
     }
+    /// Variation settings requested for this run, before normalization; see
+    /// [`Self::normalized_coords`] for the location to draw at.
     pub fn variations(&self) -> &'a [crate::style::FontVariation] {
         &self.run_data().instance.variations
     }
+    /// Whether this run needs synthetic bold, which the renderer applies
+    /// (for example by stroking the outline).
     pub fn embolden(&self) -> bool {
         self.run_data().instance.embolden
     }
@@ -385,13 +393,20 @@ impl<'a> GlyphRunView<'a> {
     pub fn skew(&self) -> Option<f32> {
         self.run_data().instance.skew
     }
+    /// ISO 15924 script tag used to shape this run, such as `*b"Latn"`.
     pub fn script(&self) -> [u8; 4] {
         self.run_data().instance.script
     }
+    /// Content language used to shape this run, when the style set one.
     pub fn language(&self) -> Option<&'a str> {
         self.run_data().instance.language.as_deref()
     }
 
+    /// The run's font bytes and face index within them (`FontData::data`
+    /// and `FontData::index`), for parsing outlines with Skrifa or another
+    /// font library. Same as [`crate::font::FontCollection::font_data`] for
+    /// [`Self::font`]; the bytes are shared, not copied. `None` if the face
+    /// cannot be found.
     pub fn font_data(&self) -> Option<FontData> {
         self.data().fonts.font_data(self.font())
     }
@@ -405,6 +420,7 @@ impl<'a> GlyphRunView<'a> {
             .unwrap_or_default()
     }
 
+    /// Unicode bidi embedding level; odd levels are right-to-left.
     pub fn bidi_level(&self) -> u8 {
         self.record.level
     }
@@ -416,10 +432,13 @@ impl<'a> GlyphRunView<'a> {
         self.text.0 as usize..self.text.1 as usize
     }
 
+    /// Logical inline start of the run's fragment in the line, from the
+    /// container's content edge.
     pub fn inline_start(&self) -> f32 {
         self.record.inline_start.to_f32()
     }
 
+    /// Logical inline extent of the run's fragment.
     pub fn inline_size(&self) -> f32 {
         self.record.inline_size.to_f32()
     }
@@ -429,6 +448,8 @@ impl<'a> GlyphRunView<'a> {
         (self.line.baseline + self.block_shift).to_f32()
     }
 
+    /// The run's glyphs: IDs in [`Self::font_data`] with logical positions.
+    /// Draw the glyph at index `i` at [`Self::physical_origin`]`(i, ..)`.
     pub fn glyphs(&self) -> Glyphs<'a> {
         Glyphs {
             view: *self,
