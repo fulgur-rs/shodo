@@ -131,3 +131,6 @@ name = "punctuation_metrics"
 
 [[example]]
 name = "reshape_split_allocations"
+
+[[example]]
+name = "label_measure"
