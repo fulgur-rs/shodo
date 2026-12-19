@@ -147,6 +147,33 @@ impl<'a> QueryKey<'a> {
     }
 }
 
+/// Dense query id of each key, numbered in first-appearance order.
+///
+/// Keys hold caller-chosen family and language names, so a large style set
+/// keeps the randomized SipHash map rather than `hashing::FastMap`. A few
+/// styles (one, for a plain label) compare linearly instead, which skips
+/// hashing; the quadratic scan is bounded by the limit.
+fn query_ids<'a>(keys: impl ExactSizeIterator<Item = QueryKey<'a>>) -> Vec<usize> {
+    const LINEAR_QUERY_STYLES: usize = 8;
+    if keys.len() <= LINEAR_QUERY_STYLES {
+        let mut known: Vec<QueryKey<'a>> = Vec::with_capacity(keys.len());
+        keys.map(|key| {
+            known.iter().position(|k| *k == key).unwrap_or_else(|| {
+                known.push(key);
+                known.len() - 1
+            })
+        })
+        .collect()
+    } else {
+        let mut ids = HashMap::new();
+        keys.map(|key| {
+            let next = ids.len();
+            *ids.entry(key).or_insert(next)
+        })
+        .collect()
+    }
+}
+
 /// Match FontQuery's ASCII-only normalization without an owned lowercase copy.
 #[derive(Eq)]
 struct QueryLanguage<'a>(&'a str);
@@ -218,16 +245,13 @@ pub(crate) fn itemize(
         .collect();
     // Borrow canonical keys from the retained styles. Only a new query identity
     // needs owned family/language payloads; paint-only styles reuse that query.
-    // Keys hold caller-chosen family and language names, so keep the
-    // randomized SipHash map rather than `hashing::FastMap`.
-    let mut query_ids = HashMap::new();
+    let style_queries = query_ids(styles.iter().map(QueryKey::new));
     let mut queries = Vec::new();
-    let style_queries: Vec<_> = styles
-        .iter()
-        .map(|s| {
-            let next = queries.len();
-            *query_ids.entry(QueryKey::new(s)).or_insert_with(|| {
-                let query = FontQuery {
+    for (s, &id) in styles.iter().zip(&style_queries) {
+        // Ids are assigned in first-appearance order.
+        if id == queries.len() {
+            queries.push(
+                FontQuery {
                     families: s.font_families.clone(),
                     weight: s.font_weight,
                     width: s.font_width,
@@ -237,12 +261,10 @@ pub(crate) fn itemize(
                     script: *b"Latn",
                     presentation: crate::font::FontPresentation::Auto,
                 }
-                .normalized();
-                queries.push(query);
-                next
-            })
-        })
-        .collect();
+                .normalized(),
+            );
+        }
+    }
     let mut result = Vec::new();
     let mut text = String::new();
     let mut scalars = Vec::new();
@@ -690,6 +712,16 @@ mod tests {
             })
             .collect();
         assert_eq!(actual, [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        // Both the linear (few styles) and hashed (many styles) paths
+        // assign the same first-appearance ids.
+        assert_eq!(
+            super::query_ids(styles.into_iter().map(QueryKey::new)),
+            actual
+        );
+        assert_eq!(
+            super::query_ids(styles[..8].iter().copied().map(QueryKey::new)),
+            actual[..8]
+        );
     }
 
     std::thread_local! {

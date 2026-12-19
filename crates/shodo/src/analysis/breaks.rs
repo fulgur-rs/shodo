@@ -10,9 +10,10 @@ use crate::style::{
 use icu_locale_core::LanguageIdentifier;
 use icu_properties::{CodePointMapData, CodePointSetData, props};
 use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
-use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter, LineSegmenterBorrowed};
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// A projection can create at most one span and authored-control offset per
 /// scalar. Keep private producer representation sizes next to the producer.
@@ -398,6 +399,51 @@ fn item_before_at(items: &[Item], first: usize, offset: u32) -> Option<&Item> {
 /// The word profile of Japanese `word-break: auto-phrase`.
 const PHRASE: u8 = 4;
 
+/// Line segmenters for every `(strictness, word option, ja/zh)` profile,
+/// built on first use. Construction looks up ICU's baked line and
+/// complex-script payloads, which costs more than segmenting a short
+/// paragraph; the result borrows only `'static` data and is reused.
+static LINE_SEGMENTERS: [OnceLock<LineSegmenterBorrowed<'static>>; 24] =
+    [const { OnceLock::new() }; 24];
+
+/// Index of a profile's segmenter in [`LINE_SEGMENTERS`], with the clamped
+/// strictness and word option index it was built from.
+fn line_segmenter_slot(profile: Profile, word: LineBreakWordOption) -> (usize, u8, u8) {
+    let strict = profile.strict.min(3);
+    let word_index: u8 = match word {
+        LineBreakWordOption::BreakAll => 1,
+        LineBreakWordOption::KeepAll => 2,
+        _ => 0,
+    };
+    let slot = (usize::from(strict) * 3 + usize::from(word_index)) * 2 + usize::from(profile.ja_zh);
+    (slot, strict, word_index)
+}
+
+fn line_segmenter(profile: Profile, word: LineBreakWordOption) -> LineSegmenterBorrowed<'static> {
+    let (slot, strict, word_index) = line_segmenter_slot(profile, word);
+    *LINE_SEGMENTERS[slot].get_or_init(|| {
+        let ja: LanguageIdentifier = "ja".parse().expect("constant language");
+        let mut options = LineBreakOptions::default();
+        options.strictness = Some(match strict {
+            0 => LineBreakStrictness::Normal,
+            1 => LineBreakStrictness::Loose,
+            2 => LineBreakStrictness::Strict,
+            _ => LineBreakStrictness::Anywhere,
+        });
+        options.word_option = Some(match word_index {
+            1 => LineBreakWordOption::BreakAll,
+            2 => LineBreakWordOption::KeepAll,
+            _ => LineBreakWordOption::Normal,
+        });
+        options.content_locale = profile.ja_zh.then_some(&ja);
+        #[cfg(feature = "complex-scripts")]
+        let line = LineSegmenter::new_auto(options);
+        #[cfg(not(feature = "complex-scripts"))]
+        let line = LineSegmenter::new_for_non_complex_scripts(options);
+        line
+    })
+}
+
 pub(crate) fn analyze_breaks(
     input: &Processed,
     styles: &[InlineStyle],
@@ -463,7 +509,6 @@ pub(crate) fn analyze_breaks(
             );
         }
     }
-    let ja: LanguageIdentifier = "ja".parse().expect("constant language");
     let lb = CodePointMapData::<props::LineBreak>::new();
     let gc = CodePointMapData::<props::GeneralCategory>::new();
     // CSS Text 4 word-break:manual resolves SA letters as AL. Substitute AL
@@ -497,22 +542,7 @@ pub(crate) fn analyze_breaks(
                 .collect::<String>()
         });
     for profile in active {
-        let segmenter = |word: LineBreakWordOption| {
-            let mut options = LineBreakOptions::default();
-            options.strictness = Some(match profile.strict {
-                0 => LineBreakStrictness::Normal,
-                1 => LineBreakStrictness::Loose,
-                2 => LineBreakStrictness::Strict,
-                _ => LineBreakStrictness::Anywhere,
-            });
-            options.word_option = Some(word);
-            options.content_locale = profile.ja_zh.then_some(&ja);
-            #[cfg(feature = "complex-scripts")]
-            let line = LineSegmenter::new_auto(options);
-            #[cfg(not(feature = "complex-scripts"))]
-            let line = LineSegmenter::new_for_non_complex_scripts(options);
-            line
-        };
+        let segmenter = |word: LineBreakWordOption| line_segmenter(profile, word);
         let segment_text = if profile.word == 3 && profile.strict != 3 {
             manual_text.as_deref().unwrap_or(&projection.text)
         } else {
@@ -886,6 +916,62 @@ mod tests {
         boundaries: impl Iterator<Item = usize>,
     ) -> impl Iterator<Item = usize> {
         boundaries.inspect(|_| GRAPHEME_VISITS.with(|visits| visits.set(visits.get() + 1)))
+    }
+
+    #[test]
+    fn cached_line_segmenters_match_fresh_construction() {
+        use icu_locale_core::LanguageIdentifier;
+        use icu_segmenter::LineSegmenter;
+        use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
+        // Small kana, CJ starters, hyphens, Latin words and Thai so that
+        // strictness, word option, ja/zh tailoring and complex payloads
+        // each change some boundary.
+        let text = "ぁゃーっ東京-to well-known ２０２６年。ภาษาไทยง่าย";
+        let ja: LanguageIdentifier = "ja".parse().unwrap();
+        let words = [
+            LineBreakWordOption::Normal,
+            LineBreakWordOption::BreakAll,
+            LineBreakWordOption::KeepAll,
+        ];
+        let mut slots = std::collections::BTreeSet::new();
+        for strict in 0..4u8 {
+            for word in words {
+                for ja_zh in [false, true] {
+                    let profile = super::Profile {
+                        strict,
+                        word: 0,
+                        ja_zh,
+                    };
+                    let mut options = LineBreakOptions::default();
+                    options.strictness = Some(
+                        [
+                            LineBreakStrictness::Normal,
+                            LineBreakStrictness::Loose,
+                            LineBreakStrictness::Strict,
+                            LineBreakStrictness::Anywhere,
+                        ][usize::from(strict)],
+                    );
+                    options.word_option = Some(word);
+                    options.content_locale = ja_zh.then_some(&ja);
+                    #[cfg(feature = "complex-scripts")]
+                    let fresh = LineSegmenter::new_auto(options);
+                    #[cfg(not(feature = "complex-scripts"))]
+                    let fresh = LineSegmenter::new_for_non_complex_scripts(options);
+                    assert!(slots.insert(super::line_segmenter_slot(profile, word).0));
+                    // Twice: the first call fills the slot, the second reads it.
+                    for _ in 0..2 {
+                        let cached: Vec<_> = super::line_segmenter(profile, word)
+                            .segment_str(text)
+                            .collect();
+                        let expected: Vec<_> = fresh.segment_str(text).collect();
+                        assert_eq!(cached, expected, "strict={strict} {word:?} ja_zh={ja_zh}");
+                    }
+                }
+            }
+        }
+        // Every profile owns its own slot, so no profile can read another's
+        // segmenter even where this text segments them alike.
+        assert_eq!(slots.len(), super::LINE_SEGMENTERS.len());
     }
 
     fn analyze(text: &str, style: InlineStyle, mapping: bool) -> BreakAnalysis {
