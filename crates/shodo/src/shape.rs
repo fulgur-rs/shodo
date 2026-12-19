@@ -784,9 +784,16 @@ fn shape_inputs<'a>(
     } = options;
     cx.bound_shaping_scratch(limits);
     let mut store = GlyphStore::default();
+    // Typically each input emits one run. Cap the initial estimate so a
+    // large paragraph cannot preallocate all runs before glyph admission.
+    let items = items.into_iter();
+    let initial_runs = items.size_hint().0.clamp(1, 64);
     let mut runs: Vec<ShapedRun> = Vec::new();
     let mut instance_cache = instance_cache::InstanceCache::default();
     for input in items {
+        if runs.capacity() == 0 {
+            runs.reserve_exact(initial_runs);
+        }
         let shaping_input = runs.len() as u32;
         let original = input.original;
         let style = &styles[original.style as usize];
@@ -968,6 +975,9 @@ fn shape_inputs<'a>(
             let shaper = shaper.as_ref().expect("matched shaper");
             let mut buffer = cx.scratch.take().unwrap_or_default();
             buffer.clear();
+            // The whole window is known before the first push. Grow the two
+            // HarfRust arrays together once and reuse them across windows.
+            buffer.reserve(scalars.len());
             for scalar in scalars {
                 buffer.push(scalar.c as u32, scalar.offset);
             }

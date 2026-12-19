@@ -116,7 +116,7 @@ fn vertical_bitmap_pixels_match_independent_upright_placement() {
 
     // Fixed font: UPEM 2048, h advance 2550, v advance 2500,
     // vhea ascender/descender +/-1275, hhea ascender/descender 1900/-500;
-    // no VORG/outline. HarfRust 0.15 uses bitmap ink for the fallback origin:
+    // no VORG/outline. HarfRust uses bitmap ink for the fallback origin:
     // top=round(101*2048/109)=1898, height=round(128*2048/109)=2405.
     // Centering in the 2400-unit horizontal line, with halves rounded down,
     // gives y=1898+floor((2400-2405)/2)=1895 font units, rather than the
