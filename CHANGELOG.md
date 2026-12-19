@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.53](https://github.com/fulgur-rs/shodo/compare/v0.0.52...v0.0.53) - 2026-12-19
+
+### Other
+
+- *(shape)* reserve glyph buffers and bound initial run capacity
+
 ## [0.0.52](https://github.com/fulgur-rs/shodo/compare/v0.0.51...v0.0.52) - 2026-12-18
 
 ### Other
