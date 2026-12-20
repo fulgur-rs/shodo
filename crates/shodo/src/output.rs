@@ -209,7 +209,27 @@ pub struct AnchorFragment {
     pub block_offset: f32,
 }
 
-/// A run of glyphs from one font, one element and one bidi level.
+/// A run of glyphs from one font, one element and one bidi level, read from
+/// [`crate::Line::fragments`] as [`Fragment::GlyphRun`].
+///
+/// This is the shaped output to hand to a renderer: shodo does not rasterize.
+/// Each run carries everything needed to draw it without shaping again:
+///
+/// - the face: [`Self::font_data`] (font bytes and collection index, ready for
+///   Skrifa or another font parser), [`Self::font_size`] and
+///   [`Self::normalized_coords`] for variable fonts;
+/// - the glyphs: [`Self::glyphs`] yields each [`Glyph`] ID and its position;
+/// - placement: [`Self::physical_origin`] for each glyph's origin in the
+///   container, and [`Self::glyph_transform`] for the outline axes in
+///   vertical, sideways and right-to-left text.
+///
+/// Because width measurement ([`crate::Paragraph::intrinsic_sizes`]), line
+/// layout and these runs all come from one [`crate::Paragraph`], the measured
+/// width and every backend fed from the runs (SVG, PNG, PDF) agree. The
+/// repository's `crates/shodo/examples/glyph_export.rs` writes an SVG this
+/// way; synthesized bold ([`Self::embolden`]) and slant ([`Self::skew`]),
+/// color glyphs ([`Self::color_glyph_formats`]) and paint
+/// ([`Self::paint_style`]) are left to the renderer.
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphRunView<'a> {
     source: GlyphSource,
@@ -235,14 +255,19 @@ pub struct GlyphTransform {
 
 /// One positioned glyph. `inline_position` is the glyph origin from the
 /// container's content edge; `block_offset` is relative to the baseline.
+/// Logical positions; use [`GlyphRunView::physical_origin`] for the origin in
+/// physical coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
+    /// Glyph ID in the run's face ([`GlyphRunView::font_data`]).
     pub id: u32,
     pub inline_position: f32,
     pub block_offset: f32,
     /// Layout advance, including the cluster's assigned spacing. Half spacing
     /// can precede its ink; `inline_position` remains the actual glyph origin.
     pub advance: f32,
+    /// Byte offset of the glyph's first character in the processed text,
+    /// the same text [`GlyphRunView::text_range`] indexes.
     pub cluster: u32,
 }
 
