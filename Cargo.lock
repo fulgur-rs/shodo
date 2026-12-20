@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "shodo"
-version = "0.0.53"
+version = "0.0.54"
 dependencies = [
  "accesskit",
  "brotli",
@@ -1806,7 +1806,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "shodo 0.0.53",
+ "shodo 0.0.54",
  "shodo-fixtures",
 ]
 
@@ -1819,7 +1819,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "shodo 0.0.53",
+ "shodo 0.0.54",
  "skrifa 0.50.0",
 ]
 
@@ -1833,7 +1833,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "shodo 0.0.53",
+ "shodo 0.0.54",
  "shodo-fixtures",
  "skrifa 0.50.0",
  "taffy",
@@ -1857,7 +1857,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "shodo 0.0.53",
+ "shodo 0.0.54",
  "shodo-fixtures",
  "shodo-harness",
  "skrifa 0.50.0",
