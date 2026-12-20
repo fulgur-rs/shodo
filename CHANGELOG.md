@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.54](https://github.com/fulgur-rs/shodo/compare/v0.0.53...v0.0.54) - 2026-12-20
+
+### Other
+
+- Merge pull request #430 from fulgur-rs/docs/glyph-run-discoverability
+- document glyph export for external renderers
+- *(build)* cache line segmenters and skip hashing small query sets
+
 ## [0.0.53](https://github.com/fulgur-rs/shodo/compare/v0.0.52...v0.0.53) - 2026-12-19
 
 ### Other
