@@ -316,7 +316,7 @@ impl MatchCache {
 /// stamps. When several threads build paragraphs against one collection,
 /// those writes bounce the same cache lines between cores, and a hit costs
 /// more than on one thread. Most clusters repeat a key the same thread just
-/// matched, so each thread first probes a direct-mapped table of recent
+/// matched, so each thread first probes a two-way table of recent
 /// entries that only it writes.
 ///
 /// A slot is valid for one layer (layer ids are never reused) and one pair of
@@ -364,12 +364,16 @@ pub(super) mod thread_cache {
     ) -> Option<Option<Arc<FontMatch>>> {
         SLOTS_BY_HASH.with(|slots| {
             let slots = slots.borrow();
-            let slot = slots.get(index(hash, cap))?.as_ref()?;
-            (slot.layer == layer
-                && slot.generations == generations
-                && slot.entry.hash == hash
-                && slot.entry.matches_key(query, script, cluster))
-            .then(|| slot.result.clone())
+            let at = index(hash, cap);
+            let probe = |i: usize| {
+                let slot = slots.get(i)?.as_ref()?;
+                (slot.layer == layer
+                    && slot.generations == generations
+                    && slot.entry.hash == hash
+                    && slot.entry.matches_key(query, script, cluster))
+                .then(|| slot.result.clone())
+            };
+            probe(at).or_else(|| probe(at ^ 1))
         })
     }
 
@@ -394,6 +398,16 @@ pub(super) mod thread_cache {
                 slots.resize_with(SLOTS, || None);
             }
             let at = index(entry.hash, cap);
+            // Keep a displaced entry only within its own layer and generation.
+            // An odd capacity leaves one unpaired slot at the end.
+            let other = at ^ 1;
+            if other < cap
+                && slots[at]
+                    .as_ref()
+                    .is_some_and(|slot| slot.layer == layer && slot.generations == generations)
+            {
+                slots.swap(at, other);
+            }
             slots[at] = Some(Slot {
                 layer,
                 generations,
