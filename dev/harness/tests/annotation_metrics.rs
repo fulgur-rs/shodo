@@ -127,7 +127,11 @@ fn nested_reading_edges_and_child_metrics_are_retained_without_double_counting()
                 _ => None,
             })
             .unwrap();
-        assert_eq!(child.line().block_size(), 18.);
+        // The reading line keeps its normal upright line height, 1.448em of
+        // 12px; the 6px nested reading stacks against the reading's 12px em
+        // box and overflows that line by 3.3125px; the reading line's
+        // leading under its em box is free space.
+        assert_eq!(child.line().block_size(), 20.703125);
         let c = child.line().annotation_metrics();
         assert_eq!(
             (
@@ -136,7 +140,7 @@ fn nested_reading_edges_and_child_metrics_are_retained_without_double_counting()
                 c.space_over,
                 c.space_under
             ),
-            (6., 0., 0., 0.)
+            (3.3125, 0., 0., 2.703125)
         );
     }
 }

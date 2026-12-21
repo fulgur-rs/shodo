@@ -842,11 +842,13 @@ fn shape_inputs<'a>(
                 }
             });
         let missing_instance = if resolved.is_none() {
+            let metrics = fonts.metrics(fonts.primary_font(), style.font_size);
             Some(Arc::new(RunInstance {
                 script: original.script,
                 language: style.lang.clone(),
                 features,
-                metrics: Some(fonts.metrics(fonts.primary_font(), style.font_size)),
+                metrics: Some(metrics),
+                vertical_metrics: Some(crate::font::FontCollection::central(metrics)),
                 ..Default::default()
             }))
         } else {

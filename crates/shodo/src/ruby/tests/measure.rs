@@ -962,6 +962,10 @@ fn long_manual_hyphen_candidates_keep_actual_range_costs_bounded() {
     );
 }
 
+/// Block size of an upright line of the CJK fixture at 12px: its horizontal
+/// ascent plus descent (1160 + 288 units), in 1/64px.
+const UPRIGHT_12PX: f32 = 17.390625;
+
 #[test]
 fn horizontal_inter_character_reserves_thickness_and_maps_vertical_coordinates() {
     for (reading, child_height, parent_height, positions) in [
@@ -999,10 +1003,12 @@ fn horizontal_inter_character_reserves_thickness_and_maps_vertical_coordinates()
             ) else {
                 panic!("upright inter-character pair")
             };
+            // The upright annotation line is as thick as its normal line
+            // height: the CJK hhea height 1.448em at 12px, in 1/64px.
             assert_eq!(
                 line.inline_size(),
-                36.0,
-                "24px base +12px vertical annotation thickness"
+                24.0 + UPRIGHT_12PX,
+                "24px base + upright 12px annotation normal line height"
             );
             assert_eq!(
                 glyph_positions(&line),
@@ -1021,9 +1027,9 @@ fn horizontal_inter_character_reserves_thickness_and_maps_vertical_coordinates()
                 ),
                 (0.0, -1.0, 1.0, 0.0)
             );
-            assert_eq!(annotation.origin(), (36.0, 0.0));
+            assert_eq!(annotation.origin(), (24.0 + UPRIGHT_12PX, 0.0));
             assert_eq!(annotation.line().inline_size(), child_height);
-            assert_eq!(annotation.line().block_size(), 12.0);
+            assert_eq!(annotation.line().block_size(), UPRIGHT_12PX);
             assert_eq!(glyph_positions(annotation.line()), positions);
             assert_eq!(annotation.base_nodes(), [NodeId(10)]);
             assert_eq!(annotation.node(), Some(NodeId(20)));
@@ -1033,7 +1039,10 @@ fn horizontal_inter_character_reserves_thickness_and_maps_vertical_coordinates()
             &Default::default(),
             &Default::default(),
         );
-        assert_eq!((intrinsic.min_content, intrinsic.max_content), (36.0, 36.0));
+        assert_eq!(
+            (intrinsic.min_content, intrinsic.max_content),
+            (24.0 + UPRIGHT_12PX, 24.0 + UPRIGHT_12PX)
+        );
     }
 }
 
@@ -1120,15 +1129,19 @@ fn inter_character_thickness_contains_actual_nested_annotations() {
     ) else {
         panic!("nested upright reading")
     };
+    // The 12px reading line is as thick as its upright normal line height
+    // (1.448em, in 1/64px); its 6px nested annotation line (8.6875px) stacks
+    // against the reading's 12px em box, so 3.3125px of it overflows.
+    let reading = UPRIGHT_12PX + 3.3125;
     assert_eq!(
         line.inline_size(),
-        42.0,
-        "24px base plus12px vertical reading and6px nested annotation"
+        24.0 + reading,
+        "24px base plus 12px vertical reading and 6px nested annotation"
     );
     let annotation = line.ruby_annotations().next().unwrap();
-    assert_eq!(annotation.line().block_size(), 18.0);
+    assert_eq!(annotation.line().block_size(), reading);
     assert_eq!(annotation.line().ruby_annotations().count(), 1);
-    assert_eq!(annotation.origin().0, 42.0);
+    assert_eq!(annotation.origin().0, 24.0 + reading);
 }
 
 #[test]
@@ -1374,8 +1387,8 @@ fn rtl_inter_character_stays_on_the_physical_right_of_its_base() {
     ) else {
         panic!("RTL upright reading")
     };
-    assert_eq!(line.inline_size(), 36.0);
-    assert_eq!(glyph_positions(&line), [12.0]);
+    assert_eq!(line.inline_size(), 24.0 + UPRIGHT_12PX);
+    assert_eq!(glyph_positions(&line), [UPRIGHT_12PX]);
     let reading = line.ruby_annotations().next().unwrap();
     assert_eq!(reading.origin(), (0.0, 0.0));
     let t = reading.transform();
@@ -1397,8 +1410,18 @@ fn rtl_inter_character_stays_on_the_physical_right_of_its_base() {
 #[test]
 fn interlinear_span_counts_only_internal_inter_character_columns() {
     for (cross_span, parent_width, base_positions, cross_origin) in [
-        (RubySpan::Columns(0..1), 72.0, vec![3.0, 45.0], 42.0),
-        (RubySpan::All, 84.0, vec![6.0, 42.0], 84.0),
+        (
+            RubySpan::Columns(0..1),
+            72.0,
+            vec![1.65625, 46.34375],
+            44.703125,
+        ),
+        (
+            RubySpan::All,
+            72.0 + UPRIGHT_12PX,
+            vec![6.0, 42.0],
+            72.0 + UPRIGHT_12PX,
+        ),
     ] {
         let pair = Ruby::new(
             vec![

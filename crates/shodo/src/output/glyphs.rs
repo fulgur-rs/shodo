@@ -277,7 +277,8 @@ impl<'a> GlyphRunView<'a> {
             .unwrap_or_else(|| self.data().fonts.metrics(self.font(), self.font_size()))
     }
 
-    /// Resolved vhea/MVAR metrics for this run's font instance, when present.
+    /// Upright line metrics for this run's font instance: its horizontal
+    /// ascent plus descent split around the central baseline.
     /// Glyph-specific vertical advances and origins are reflected in `glyphs`.
     pub fn vertical_metrics(&self) -> Option<crate::font::VerticalFontMetrics> {
         self.run_data().instance.vertical_metrics
@@ -356,7 +357,9 @@ impl<'a> GlyphRunView<'a> {
         let half = metrics.size / 2.0;
         let (ascent, descent) = match self.orientation() {
             crate::GlyphOrientation::Combined => (half, half),
-            crate::GlyphOrientation::Upright => metrics.ascent_descent(true),
+            // Marks rest on the em box, as the line reserves them (see
+            // `em_content_extents`), whatever the upright font height.
+            crate::GlyphOrientation::Upright => (half, half),
             _ => metrics.ascent_descent(false),
         };
         Some(crate::EmphasisMark {

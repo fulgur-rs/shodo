@@ -122,20 +122,20 @@ fn vertical_bitmap_pixels_match_independent_upright_placement() {
     // gives y=1898+floor((2400-2405)/2)=1895 font units, rather than the
     // 1900-unit ascender used by 0.14. At 24px the vertical origin is
     // (14.9375, 22.203125), after 1/64px rounding.
-    // The empty-cluster primary face is the mono fixture, whose
-    // vhea ascender/descender are 1900/-500. Its strut contributes 22.265625px
-    // above; the color run contributes 14.94140625px below. Their union is
-    // ceil-to-1/64(37.20703125) = 37.21875px wide, with baselines
-    // 22.265625 (rl) and 37.21875-22.265625 = 14.953125 (lr).
+    // Upright lines center each face's hhea height on the central baseline,
+    // whatever its vhea says. The mono primary face and the color face both
+    // have hhea 1900/-500, so the strut and the color run each contribute
+    // 2400*24/2048/2 = 14.0625px on each side: the line is 28.125px wide
+    // with its central baseline at 14.0625 in both modes.
     // With a 10px inset and an 80px inner width, upright origins are
-    // x=10+80-22.265625-14.9375 (rl), x=10+14.953125-14.9375 (lr).
+    // x=10+80-14.0625-14.9375 (rl), x=10+14.0625-14.9375 (lr).
     // Two cmap U+1F600 -> gid16 glyphs are 2500*24/2048=29.296875px apart.
     // Expected placement uses these literals, never accepted glyph origins,
     // glyph transforms, PhysicalConverter, or the caller's bitmap painter.
     let scale = 24. / 109.;
     for (mode, x) in [
-        (WritingMode::VerticalRl, 52.796875),
-        (WritingMode::VerticalLr, 10.015625),
+        (WritingMode::VerticalRl, 61.0),
+        (WritingMode::VerticalLr, 9.125),
     ] {
         let mut expected = tiny_skia::Pixmap::new(100, 160).unwrap();
         expected.fill(tiny_skia::Color::WHITE);

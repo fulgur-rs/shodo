@@ -10,6 +10,11 @@ use shodo::{
 };
 use shodo_fixtures::load_fonts;
 
+/// Normal line height of an upright 12px reading in the CJK fixture: its
+/// hhea height, 1.448em, in 1/64px. Chromium 158 gives the same reading a
+/// 17px line with whole-pixel metrics.
+const READING: f32 = 17.390625;
+
 fn style(size: f32) -> InlineStyle {
     InlineStyle {
         font_size: size,
@@ -198,22 +203,52 @@ fn all_ruby_alignments_keep_actual_base_and_reading_advances() {
 
 #[test]
 fn vertical_ruby_positions_use_line_over_and_line_under() {
-    for (mode, position, block_origin, baseline) in [
-        (WritingMode::VerticalRl, RubyPosition::Over, 0.0, 24.0),
-        (WritingMode::VerticalRl, RubyPosition::Under, 24.0, 12.0),
+    // The reading's 12px em box stacks against the base's 24px em box; the
+    // base keeps its normal leading (10.75px around its em box) and the
+    // reading line's own leading lies outside the line, as in Chromium,
+    // which gives this line 41.5px with whole-pixel metrics.
+    for (mode, position, block, baseline, block_origin) in [
+        (
+            WritingMode::VerticalRl,
+            RubyPosition::Over,
+            41.390625,
+            24.0,
+            -2.6875,
+        ),
+        (
+            WritingMode::VerticalRl,
+            RubyPosition::Under,
+            41.375,
+            17.375,
+            26.6875,
+        ),
         (
             WritingMode::VerticalRl,
             RubyPosition::InterCharacter,
-            0.0,
+            41.390625,
             24.0,
+            -2.6875,
         ),
-        (WritingMode::VerticalLr, RubyPosition::Over, 24.0, 12.0),
-        (WritingMode::VerticalLr, RubyPosition::Under, 0.0, 24.0),
+        (
+            WritingMode::VerticalLr,
+            RubyPosition::Over,
+            41.390625,
+            17.390625,
+            26.6875,
+        ),
+        (
+            WritingMode::VerticalLr,
+            RubyPosition::Under,
+            41.390625,
+            24.0,
+            -2.703125,
+        ),
         (
             WritingMode::VerticalLr,
             RubyPosition::InterCharacter,
-            24.0,
-            12.0,
+            41.390625,
+            17.390625,
+            26.6875,
         ),
     ] {
         let mut b = ParagraphBuilder::new(
@@ -239,10 +274,10 @@ fn vertical_ruby_positions_use_line_over_and_line_under() {
             ),
         );
         let line = layout(b, &AtomicSizes::EMPTY);
-        assert_eq!(line.block_size(), 36.0, "{mode:?}/{position:?}");
-        assert_eq!(line.metrics().baseline, baseline);
+        assert_eq!(line.block_size(), block, "{mode:?}/{position:?}");
+        assert_eq!(line.metrics().baseline, baseline, "{mode:?}/{position:?}");
         let reading = line.ruby_annotations().next().unwrap();
-        assert_eq!(reading.origin().1, block_origin);
+        assert_eq!(reading.origin().1, block_origin, "{mode:?}/{position:?}");
         let t = reading.transform();
         assert_eq!(
             (
@@ -253,7 +288,7 @@ fn vertical_ruby_positions_use_line_over_and_line_under() {
             ),
             (1.0, 0.0, 0.0, 1.0)
         );
-        assert_eq!(reading.line().block_size(), 12.0);
+        assert_eq!(reading.line().block_size(), READING);
     }
 }
 
@@ -675,20 +710,24 @@ fn alternate_levels_stack_on_literal_physical_sides_in_both_vertical_modes() {
             },
         );
         for (i, annotation) in line.ruby_annotations().enumerate() {
-            assert_eq!(
-                annotation.origin().1,
-                origins[i],
-                "{mode:?}/{position:?}/level{i}"
+            // Each reading's 12px em box stacks; its line's leading, half of
+            // `READING - 12` on each side, lies outside the em box.
+            assert_eq!(annotation.line().block_size(), READING);
+            let em_start = annotation.origin().1 + (READING - 12.0) / 2.0;
+            assert!(
+                (em_start - origins[i]).abs() <= 1.0 / 64.0,
+                "{mode:?}/{position:?}/level{i}: {em_start}"
             );
             let rect = converter.rect(shodo::geometry::LogicalRect {
                 inline_start: annotation.origin().0,
-                block_start: annotation.origin().1,
+                block_start: em_start,
                 inline_size: annotation.line().inline_size(),
-                block_size: annotation.line().block_size(),
+                block_size: 12.0,
             });
-            assert_eq!(
-                rect.x, physical_x[i],
-                "physical {mode:?}/{position:?}/level{i}"
+            assert!(
+                (rect.x - physical_x[i]).abs() <= 1.0 / 64.0,
+                "physical {mode:?}/{position:?}/level{i}: {}",
+                rect.x
             );
         }
     }
@@ -744,8 +783,10 @@ fn overhang_checks_the_visual_neighbor_inside_an_opposing_bidi_box() {
 fn nested_vertical_ruby_metrics_and_block_size_retries_use_all_annotation_levels() {
     let fonts = load_fonts(&Limits::default()).unwrap();
     for (mode, inner_origin, outer_origin) in [
+        // The base's normal leading (5.375px each side of its 24px em box)
+        // lies under it: on the left in vertical-lr.
         (WritingMode::VerticalRl, 12.0, 0.0),
-        (WritingMode::VerticalLr, 24.0, 36.0),
+        (WritingMode::VerticalLr, 29.375, 41.375),
     ] {
         let mut base = ParagraphBuilder::new(
             &ParagraphStyle {
@@ -803,7 +844,7 @@ fn nested_vertical_ruby_metrics_and_block_size_retries_use_all_annotation_levels
             .unwrap();
         let mut cx = LayoutContext::new();
         let mut constraint = LineConstraint::new(1000.0);
-        constraint.max_block_size = Some(47.0);
+        constraint.max_block_size = Some(53.375);
         for _ in 0..2 {
             let LineResult::BlockSizeExceeded { needed_block_size } = p.next_line(
                 &mut cx,
@@ -814,9 +855,9 @@ fn nested_vertical_ruby_metrics_and_block_size_retries_use_all_annotation_levels
             ) else {
                 panic!("both levels must fit before accepting")
             };
-            assert_eq!(needed_block_size, 48.0);
+            assert_eq!(needed_block_size, 53.390625);
         }
-        constraint.max_block_size = Some(48.0);
+        constraint.max_block_size = Some(53.390625);
         let LineResult::Line(line) = p.next_line(
             &mut cx,
             p.start_token(),
@@ -826,7 +867,7 @@ fn nested_vertical_ruby_metrics_and_block_size_retries_use_all_annotation_levels
         ) else {
             panic!("retry exact nested height")
         };
-        assert_eq!(line.block_size(), 48.0);
+        assert_eq!(line.block_size(), 53.390625);
         assert_eq!(line.ruby_annotations().len(), 2);
         let inner = line
             .ruby_annotations()
@@ -836,10 +877,14 @@ fn nested_vertical_ruby_metrics_and_block_size_retries_use_all_annotation_levels
             .ruby_annotations()
             .find(|a| a.container() == NodeId(8))
             .unwrap();
-        assert_eq!(inner.origin().1, inner_origin);
-        assert_eq!(outer.origin().1, outer_origin);
-        assert_eq!(inner.line().block_size(), 12.0);
-        assert_eq!(outer.line().block_size(), 12.0);
+        // Compare the readings' 12px em boxes; their lines' leading lies
+        // outside them.
+        let em_start =
+            |a: &shodo::RubyAnnotationView<'_>| a.origin().1 + (a.line().block_size() - 12.0) / 2.0;
+        assert!((em_start(&inner) - inner_origin).abs() <= 1.0 / 64.0);
+        assert!((em_start(&outer) - outer_origin).abs() <= 1.0 / 64.0);
+        assert_eq!(inner.line().block_size(), READING);
+        assert_eq!(outer.line().block_size(), READING);
         let overflow = line.overflow_rect();
         for annotation in [inner, outer] {
             let child = annotation.line().overflow_rect();
@@ -1268,13 +1313,15 @@ fn single_typographic_unit_centers_for_space_between_without_changing_advances()
 #[test]
 fn vertical_align_displaces_base_and_reading_together_with_actual_line_advances() {
     use shodo::style::VerticalAlign;
+    // Base and reading move together; the base keeps its normal leading
+    // and the reading line's leading lies outside its em box.
     for (mode, position, shift, advance, origin, baseline, displacement) in [
         (
             WritingMode::VerticalRl,
             RubyPosition::Over,
             8.0,
-            44.0,
-            0.0,
+            49.390625,
+            -2.6875,
             32.0,
             -8.0,
         ),
@@ -1282,62 +1329,62 @@ fn vertical_align_displaces_base_and_reading_together_with_actual_line_advances(
             WritingMode::VerticalRl,
             RubyPosition::Over,
             -8.0,
-            36.0,
-            0.0,
-            16.0,
+            42.765625,
+            -1.3125,
+            17.375,
             8.0,
         ),
         (
             WritingMode::VerticalRl,
             RubyPosition::Under,
             8.0,
-            36.0,
-            24.0,
-            20.0,
+            42.765625,
+            26.6875,
+            25.375,
             -8.0,
         ),
         (
             WritingMode::VerticalRl,
             RubyPosition::Under,
             -8.0,
-            44.0,
-            32.0,
-            12.0,
+            49.375,
+            34.6875,
+            17.375,
             8.0,
         ),
         (
             WritingMode::VerticalLr,
             RubyPosition::Over,
             8.0,
-            44.0,
-            32.0,
-            12.0,
+            49.390625,
+            34.6875,
+            17.390625,
             8.0,
         ),
         (
             WritingMode::VerticalLr,
             RubyPosition::Over,
             -8.0,
-            36.0,
-            24.0,
-            20.0,
+            42.765625,
+            26.6875,
+            25.390625,
             -8.0,
         ),
         (
             WritingMode::VerticalLr,
             RubyPosition::Under,
             8.0,
-            36.0,
-            0.0,
-            16.0,
+            42.78125,
+            -1.3125,
+            17.390625,
             8.0,
         ),
         (
             WritingMode::VerticalLr,
             RubyPosition::Under,
             -8.0,
-            44.0,
-            0.0,
+            49.375,
+            -2.703125,
             32.0,
             -8.0,
         ),
@@ -1389,10 +1436,12 @@ fn vertical_align_displaces_base_and_reading_together_with_actual_line_advances(
 fn hidden_readings_keep_size_and_trim_preserves_visible_annotation_clearance() {
     use shodo::style::{LineOptions, TextBoxTrim};
     let fonts = load_fonts(&Limits::default()).unwrap();
+    // The base line alone is its normal upright line height, 1.448em of
+    // 24px; a reading adds its 12px em box outside the base's em box.
     for (visibility, width, height, count) in [
-        (RubyVisibility::Visible, 36.0, 36.0, 1),
-        (RubyVisibility::Hidden, 36.0, 36.0, 1),
-        (RubyVisibility::Collapse, 24.0, 24.0, 0),
+        (RubyVisibility::Visible, 36.0, 41.390625, 1),
+        (RubyVisibility::Hidden, 36.0, 41.390625, 1),
+        (RubyVisibility::Collapse, 24.0, 34.765625, 0),
     ] {
         let ruby = Ruby::new(
             vec![RubyBase {
@@ -1572,8 +1621,10 @@ fn annotation_line_height_is_ignored_while_actual_descendant_font_size_is_retain
     // ascent by 13.16px; the reading's own line box is not reserved.
     for (mode, advance, child_height) in [
         (WritingMode::HorizontalTb, 47.921875, 26.078125),
-        (WritingMode::VerticalRl, 42.0, 18.0),
-        (WritingMode::VerticalLr, 42.0, 18.0),
+        // Upright readings take the same normal line height as horizontal
+        // ones: the 18px reading line is 1.448em thick in every mode.
+        (WritingMode::VerticalRl, 47.390625, 26.078125),
+        (WritingMode::VerticalLr, 47.390625, 26.078125),
     ] {
         let mut reading = ParagraphBuilder::new(
             &ParagraphStyle {
@@ -1703,7 +1754,7 @@ fn inter_character_spanning_reading_uses_the_actual_rightmost_bidi_column() {
             ruby,
         );
         let line = layout(b, &AtomicSizes::EMPTY);
-        assert_eq!(line.inline_size(), 84.0);
+        assert_eq!(line.inline_size(), 72.0 + READING);
         let positions: Vec<_> = line
             .fragments()
             .filter_map(|f| match f {
@@ -1729,10 +1780,10 @@ fn inter_character_spanning_reading_uses_the_actual_rightmost_bidi_column() {
         let reading = line.ruby_annotations().next().unwrap();
         assert_eq!(
             reading.origin().0,
-            84.0,
-            "override={override_rtl}: reading lies in x72..84 beside both bases"
+            72.0 + READING,
+            "override={override_rtl}: reading lies right of x72 beside both bases"
         );
-        assert_eq!(reading.line().block_size(), 12.0);
+        assert_eq!(reading.line().block_size(), READING);
         assert_eq!(reading.transform().inline_block, -1.0);
     }
 }
@@ -1878,7 +1929,15 @@ fn emphasis_stacks_outside_same_side_ruby_without_doubling_line_height() {
                 "{mode:?}/{position:?}: {mark:?}"
             );
             if mode != WritingMode::HorizontalTb {
-                assert_eq!(line.block_size(), 48.0, "{mode:?}/{position:?}");
+                // Reading and mark stack on one side past the 24px em box;
+                // the root strut's leading (5.375px) remains on the other.
+                // On opposite sides each takes 12px past the em box.
+                let expected = if same_side { 24.0 + 24.0 + 5.375 } else { 48.0 };
+                assert!(
+                    (line.block_size() - expected).abs() <= 1.0 / 64.0,
+                    "{mode:?}/{position:?}: {}",
+                    line.block_size()
+                );
             }
         }
     }
@@ -1947,9 +2006,10 @@ fn nested_emphasis_offsets_are_local_and_marks_are_reserved_once() {
             .push_text(TextSource::Generated { node: NodeId(41) }, "本")
             .close_inline();
         let line = layout(b, &AtomicSizes::EMPTY);
+        // The base's leading (5.375px) remains on the unmarked side.
         assert_eq!(
             line.block_size(),
-            60.0,
+            60.0 + 5.390625,
             "{mode:?}: marks occupy one 12px extent outside two 12px ruby levels"
         );
         let runs: Vec<_> = line
@@ -2020,7 +2080,9 @@ fn first_line_emphasis_reserves_ruby_clearance_and_block_retries_match() {
         .build(&mut LayoutContext::new(), &fonts.collection)
         .unwrap();
     let mut constraint = LineConstraint::new(1000.0);
-    constraint.max_block_size = Some(47.0);
+    // Reading and mark take 24px past the 24px em box; the base's leading
+    // (5.375px) remains under it.
+    constraint.max_block_size = Some(53.375);
     let mut cx = LayoutContext::new();
     for _ in 0..2 {
         let result = p.next_line(
@@ -2031,11 +2093,11 @@ fn first_line_emphasis_reserves_ruby_clearance_and_block_retries_match() {
             &AtomicSizes::EMPTY,
         );
         let LineResult::BlockSizeExceeded { needed_block_size } = result else {
-            panic!("first-line emphasis must reserve 48px")
+            panic!("first-line emphasis must reserve its marks")
         };
-        assert_eq!(needed_block_size, 48.0);
+        assert_eq!(needed_block_size, 53.390625);
     }
-    constraint.max_block_size = Some(48.0);
+    constraint.max_block_size = Some(53.390625);
     let LineResult::Line(first) = p.next_line(
         &mut cx,
         p.start_token(),
@@ -2043,9 +2105,9 @@ fn first_line_emphasis_reserves_ruby_clearance_and_block_retries_match() {
         &constraint,
         &AtomicSizes::EMPTY,
     ) else {
-        panic!("48px fits")
+        panic!("the needed size fits")
     };
-    assert_eq!(first.block_size(), 48.0);
+    assert_eq!(first.block_size(), 53.390625);
     assert!(
         first
             .fragments()
@@ -2064,7 +2126,7 @@ fn first_line_emphasis_reserves_ruby_clearance_and_block_retries_match() {
     ) else {
         panic!("normal continuation")
     };
-    assert_eq!(next.block_size(), 36.0);
+    assert_eq!(next.block_size(), 41.390625);
     assert!(
         next.fragments()
             .filter_map(|f| match f {
@@ -2162,17 +2224,21 @@ fn small_marked_base_clears_annotations_of_a_larger_base_column() {
         } else {
             run.baseline() + mark.offset
         };
+        // The reading's em box edge; its line's leading lies outside it.
+        let lead = (annotation.line().block_size() - 12.0) / 2.0;
         let reading_edge = if mode == WritingMode::VerticalRl {
-            annotation.origin().1
+            annotation.origin().1 + lead
         } else {
-            annotation.origin().1 + annotation.line().block_size()
+            annotation.origin().1 + annotation.line().block_size() - lead
         };
         assert!(
             (mark_edge - reading_edge).abs() < 0.02,
             "{mode:?}: mark's inner edge {mark_edge} must touch reading's outer edge {reading_edge}"
         );
         assert_eq!(mark.offset, 36.0);
-        assert_eq!(line.block_size(), 72.0);
+        // 24px of reading and mark over the 48px em box, and the 48px base's
+        // normal leading (10.75px) under it.
+        assert_eq!(line.block_size(), 72.0 + 10.765625);
     }
 }
 

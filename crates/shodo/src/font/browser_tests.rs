@@ -1248,13 +1248,17 @@ fn layer_allocator_fails_on_exhaustion_instead_of_reusing_an_id() {
 }
 
 #[test]
-fn vertical_font_metrics_use_vhea_and_report_absence() {
+fn vertical_font_metrics_center_the_horizontal_height_and_ignore_vhea() {
     let fonts = no_system();
     let plain = test_font("Horizontal", &['a'], 600);
     let id = fonts
         .register_face(plain.clone(), 0, descriptor("Horizontal"))
         .unwrap();
-    assert!(fonts.vertical_metrics(id, 10., &[]).is_none());
+    let h = fonts.metrics(id, 10.);
+    let m = fonts.vertical_metrics(id, 10., &[]).unwrap();
+    let half = (h.ascent + h.descent) / 2.;
+    assert_eq!((m.ascent, m.descent, m.line_gap), (half, half, h.line_gap));
+    // A vhea table does not change the upright line metrics.
     let mut tables = crate::font::sfnt::read_sfnt_tables(&plain);
     let mut vhea = vec![0; 36];
     vhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
@@ -1265,8 +1269,7 @@ fn vertical_font_metrics_use_vhea_and_report_absence() {
     let id = fonts
         .register_face(sfnt::build_sfnt(&tables), 0, descriptor("Vertical"))
         .unwrap();
-    let m = fonts.vertical_metrics(id, 10., &[]).unwrap();
-    assert_eq!((m.ascent, m.descent, m.line_gap), (5., 5., 2.));
+    assert_eq!(fonts.vertical_metrics(id, 10., &[]), Some(m));
 }
 
 #[test]
