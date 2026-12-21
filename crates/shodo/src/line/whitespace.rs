@@ -1,5 +1,6 @@
 //! Shared trailing whitespace policy. Advances remain available to painting
 //! and selection even when excluded from line fitting or alignment.
+use crate::analysis::bidi::skips_bidi_controls;
 use crate::analysis::units::UnitKind;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::output::BreakReason;
@@ -37,17 +38,17 @@ pub(super) fn preserved(data: &ParagraphData, i: usize) -> bool {
 }
 
 /// Bidi-class membership tests with a constant-time path for ASCII, where
-/// the boundary-neutral controls are 00-08, 0E-1B and 7F. Other characters
-/// take the Unicode table.
+/// the boundary-neutral controls are 00-08, 0E-1B and 7F.
 fn transparent_char(c: char) -> bool {
     use unicode_bidi::BidiClass::*;
     if c.is_ascii() {
         return matches!(c, '\0'..='\u{8}' | '\u{e}'..='\u{1b}' | '\u{7f}');
     }
-    matches!(
-        unicode_bidi::bidi_class(c),
-        LRI | RLI | FSI | PDI | LRE | RLE | LRO | RLO | PDF | BN
-    )
+    !skips_bidi_controls(c)
+        && matches!(
+            unicode_bidi::bidi_class(c),
+            LRI | RLI | FSI | PDI | LRE | RLE | LRO | RLO | PDF | BN
+        )
 }
 
 /// Characters UAX #9 L1 resets at the end of a line: whitespace, segment and
@@ -57,10 +58,11 @@ fn trailing_char(c: char) -> bool {
     if c.is_ascii() {
         return matches!(c, '\t'..='\r' | ' ' | '\u{1c}'..='\u{1f}') || transparent_char(c);
     }
-    matches!(
-        unicode_bidi::bidi_class(c),
-        WS | S | B | LRI | RLI | FSI | PDI | LRE | RLE | LRO | RLO | PDF | BN
-    )
+    !skips_bidi_controls(c)
+        && matches!(
+            unicode_bidi::bidi_class(c),
+            WS | S | B | LRI | RLI | FSI | PDI | LRE | RLE | LRO | RLO | PDF | BN
+        )
 }
 
 pub(super) fn transparent(data: &ParagraphData, i: usize) -> bool {
@@ -246,30 +248,4 @@ pub(super) fn finalize(
 }
 
 #[cfg(test)]
-mod class_tests {
-    use super::*;
-    use unicode_bidi::{BidiClass::*, bidi_class};
-
-    #[test]
-    fn ascii_class_shortcuts_match_the_unicode_table() {
-        for c in ('\0'..='\u{7f}').chain(['\u{85}', '\u{a0}', '\u{200e}', '\u{2066}', '\u{5d0}']) {
-            let class = bidi_class(c);
-            assert_eq!(
-                transparent_char(c),
-                matches!(
-                    class,
-                    LRI | RLI | FSI | PDI | LRE | RLE | LRO | RLO | PDF | BN
-                ),
-                "transparent {c:?}"
-            );
-            assert_eq!(
-                trailing_char(c),
-                matches!(
-                    class,
-                    WS | S | B | LRI | RLI | FSI | PDI | LRE | RLE | LRO | RLO | PDF | BN
-                ),
-                "trailing {c:?}"
-            );
-        }
-    }
-}
+mod tests;

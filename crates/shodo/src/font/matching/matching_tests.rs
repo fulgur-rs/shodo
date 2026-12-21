@@ -1005,10 +1005,32 @@ fn concurrent_matches_agree_with_sequential_ones() {
 
 #[test]
 fn the_thread_cache_keeps_no_more_entries_of_a_collection_than_its_cap() {
-    let (fonts, query) = web_fonts(2);
-    thread_cache::clear();
-    for c in 'a'..='z' {
-        fonts.match_cluster(&query, &c.to_string());
+    for cap in [1, 2, 3, 5] {
+        let (fonts, query) = web_fonts(cap);
+        thread_cache::clear();
+        for c in 'a'..='z' {
+            fonts.match_cluster(&query, &c.to_string());
+        }
+        assert!(thread_cache::len() <= cap, "{}", thread_cache::len());
     }
-    assert!(thread_cache::len() <= 2, "{}", thread_cache::len());
+}
+
+#[test]
+fn two_clusters_colliding_in_the_thread_cache_stay_local() {
+    let (fonts, query) = web_fonts(2);
+    let query = query.normalized();
+    let slot = |text: &str| (key_hash(&query, query.script, text) >> 56) % 2;
+    let other = ('b'..='z')
+        .map(|c| c.to_string())
+        .find(|text| slot(text) == slot("a"))
+        .unwrap();
+    thread_cache::clear();
+    let first = fonts.match_cluster(&query, "a");
+    let second = fonts.match_cluster(&query, &other);
+    SHARED_LOOKUPS.with(|n| n.set(0));
+    for _ in 0..4 {
+        assert_eq!(fonts.match_cluster(&query, "a"), first);
+        assert_eq!(fonts.match_cluster(&query, &other), second);
+    }
+    assert_eq!(SHARED_LOOKUPS.with(Cell::get), 0);
 }
