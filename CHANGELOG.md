@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.55](https://github.com/fulgur-rs/shodo/compare/v0.0.54...v0.0.55) - 2026-12-21
+
+### Other
+
+- *(build)* skip unnecessary bidi lookups and retain colliding font matches
+
 ## [0.0.54](https://github.com/fulgur-rs/shodo/compare/v0.0.53...v0.0.54) - 2026-12-20
 
 ### Other
