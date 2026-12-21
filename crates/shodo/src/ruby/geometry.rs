@@ -151,7 +151,7 @@ pub(crate) fn font_extents(
     let m = data.style_metrics[style as usize];
     let upright = data.style.writing_mode.is_upright(s.text_orientation);
     let (a, d) = if upright {
-        upright_em_box(s.font_size)
+        upright_em_box(m.size)
     } else {
         (m.metrics.ascent, m.metrics.descent)
     };

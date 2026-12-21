@@ -366,3 +366,38 @@ fn hidden_ruby_and_marks_reserve_sides_while_collapsed_ruby_does_not() {
         }
     }
 }
+
+#[test]
+fn upright_readings_stack_on_the_font_size_adjusted_em_box() {
+    use shodo::style::{FontMetricKind, FontSizeAdjust};
+    // A 24px base adjusted to a 12px instance (the fixture's ideographs are
+    // 1em, so an ic-height of 0.5 halves the size) stacks its reading against
+    // the same em box as an explicitly 12px base.
+    let geometry = |base: InlineStyle| {
+        let root = ParagraphStyle {
+            root: base.clone(),
+            writing_mode: WritingMode::VerticalRl,
+            ..Default::default()
+        };
+        let mut b = ParagraphBuilder::new(&root, &Limits::default());
+        b.push_ruby(
+            NodeId(8),
+            &base,
+            pair(content(1, "日", &base), content(2, "に", &style(1, 6.))),
+        );
+        let line = layout(b).remove(0);
+        let m = line.annotation_metrics();
+        (line.block_size(), m.overflow_over, m.overflow_under)
+    };
+    let mut adjusted = style(1, 24.);
+    adjusted.line_height = LineHeight::Normal;
+    adjusted.font_size_adjust = Some(FontSizeAdjust {
+        metric: FontMetricKind::IcHeight,
+        value: 0.5,
+    });
+    let mut explicit = style(1, 12.);
+    explicit.line_height = LineHeight::Normal;
+    let expected = geometry(explicit);
+    assert_eq!(expected, (20.703125, 3.3125, 0.));
+    assert_eq!(geometry(adjusted), expected);
+}
