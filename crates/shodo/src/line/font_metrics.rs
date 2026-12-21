@@ -80,8 +80,11 @@ pub(crate) struct StyleMetrics {
     pub(crate) mark_height: f32,
 }
 
-/// Upright font metrics at the caller's chosen scale. CSS style size,
-/// size-adjusted primary metrics and shaped-run size are distinct inputs.
+/// Upright font metrics at the caller's chosen scale: the face's horizontal
+/// height centered on the central baseline (see
+/// [`crate::font::VerticalFontMetrics`]), or the em box without a face. CSS
+/// style size, size-adjusted primary metrics and shaped-run size are
+/// distinct inputs.
 pub(crate) fn upright_or_em_box(
     vertical: Option<crate::font::VerticalFontMetrics>,
     size: f32,
@@ -349,7 +352,7 @@ pub(crate) fn resolve(
         ch,
         ic,
         metrics,
-        vertical_metrics: None,
+        vertical_metrics: Some(FontCollection::central(metrics)),
         em_ascent,
         mark_height: mark_height(fonts, style.font_size, em_ascent),
     }

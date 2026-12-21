@@ -128,7 +128,14 @@ impl UnitCache {
     }
 }
 
-/// Vertical line metrics. None is returned for faces without vhea.
+/// Upright line metrics: the face's horizontal ascent plus descent split
+/// around the central baseline, with the horizontal line gap.
+///
+/// Blink sizes upright vertical lines this way (`FontMetrics` with
+/// `FontBaseline::kCentral`) rather than from vhea, so `line-height: normal`
+/// is the same in both writing modes. Both sides take half of the height,
+/// which keeps the central baseline where the alphabetic-to-central
+/// conversions put it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VerticalFontMetrics {
     pub ascent: f32,
@@ -202,25 +209,27 @@ impl FontCollection {
         metrics
     }
 
-    /// Vertical vhea metrics with MVAR corrections at the supplied location.
+    /// Upright line metrics at the supplied variation location, derived
+    /// from the face's (overridden, rounded) horizontal metrics. Unknown
+    /// faces and invalid sizes return None.
     pub fn vertical_metrics(
         &self,
         id: FontId,
         size: f32,
         coords: &[NormalizedCoord],
     ) -> Option<VerticalFontMetrics> {
-        let size = valid_size(size)?;
-        let data = self.font_data(id)?;
-        #[cfg(test)]
-        super::record_metric_font_ref_open();
-        let font = FontRef::from_index(data.data.as_ref(), data.index).ok()?;
-        let vertical = vertical_metrics_from_font(&font, size, coords);
-        let Some(overrides) = self.metric_overrides(id) else {
-            return vertical;
-        };
-        let horizontal =
-            self.overridden(id, size, horizontal_metrics_from_font(&font, size, coords));
-        overridden_vertical(overrides, size, horizontal, vertical)
+        self.metrics_with_coords(id, size, coords)
+            .map(Self::central)
+    }
+
+    /// `horizontal` split evenly around the central baseline.
+    pub(crate) fn central(horizontal: FontMetrics) -> VerticalFontMetrics {
+        let half = (horizontal.ascent + horizontal.descent) / 2.0;
+        VerticalFontMetrics {
+            ascent: half,
+            descent: half,
+            line_gap: horizontal.line_gap,
+        }
     }
 
     /// Resolve both metric sets from the caller's already acquired face.
@@ -248,18 +257,7 @@ impl FontCollection {
                 ))
             })
         };
-        let vertical = font
-            .as_ref()
-            .and_then(|font| vertical_metrics_from_font(font, size, coords));
-        let vertical = match (&font, horizontal, self.metric_overrides(id)) {
-            (Some(font), Some(_), Some(overrides)) => {
-                // `horizontal` is rounded; center the unrounded height.
-                let exact =
-                    self.overridden(id, size, horizontal_metrics_from_font(font, size, coords));
-                overridden_vertical(overrides, size, exact, vertical)
-            }
-            _ => vertical,
-        };
+        let vertical = horizontal.map(Self::central);
         (horizontal, vertical)
     }
 
@@ -384,32 +382,6 @@ impl FontCollection {
     }
 }
 
-/// Upright metrics of a face with metric override descriptors. An
-/// overridden ascent or descent replaces the vhea (or em box) extents with
-/// the overridden ascent + descent split evenly around the central
-/// baseline, as Blink centers a font's height there; an overridden line
-/// gap replaces the vertical line gap.
-fn overridden_vertical(
-    [ascent, descent, line_gap]: [Option<f32>; 3],
-    size: f32,
-    horizontal: FontMetrics,
-    vertical: Option<VerticalFontMetrics>,
-) -> Option<VerticalFontMetrics> {
-    let mut v = vertical.unwrap_or(VerticalFontMetrics {
-        ascent: size / 2.0,
-        descent: size / 2.0,
-        line_gap: 0.0,
-    });
-    if ascent.is_some() || descent.is_some() {
-        let half = (horizontal.ascent + horizontal.descent) / 2.0;
-        v.ascent = half;
-        v.descent = half;
-    }
-    if let Some(line_gap) = line_gap {
-        v.line_gap = line_gap * size;
-    }
-    Some(v)
-}
 fn horizontal_metrics_from_font(
     font: &FontRef<'_>,
     size: f32,
@@ -449,26 +421,6 @@ fn horizontal_metrics_from_font(
             .strikeout
             .map_or(defaults.strikeout_thickness, |d| d.thickness),
     }
-}
-
-fn vertical_metrics_from_font(
-    font: &FontRef<'_>,
-    size: f32,
-    coords: &[NormalizedCoord],
-) -> Option<VerticalFontMetrics> {
-    let vhea = font.vhea().ok()?;
-    let scale = Size::new(size).linear_scale(font.head().ok()?.units_per_em());
-    let delta = |tag: &[u8; 4]| {
-        font.mvar()
-            .ok()
-            .and_then(|m| m.metric_delta(Tag::new(tag), coords))
-            .map_or(0., |d| d.to_f32())
-    };
-    Some(VerticalFontMetrics {
-        ascent: (vhea.ascender().to_i16() as f32 + delta(b"vasc")) * scale,
-        descent: -(vhea.descender().to_i16() as f32 + delta(b"vdsc")) * scale,
-        line_gap: (vhea.line_gap().to_i16() as f32 + delta(b"vlgp")) * scale,
-    })
 }
 
 fn valid_size(size: f32) -> Option<f32> {
@@ -964,7 +916,8 @@ mod tests {
         let stub_data = shared.font_data(stub_id).unwrap();
         let (stub, vertical) = shared.metrics_from_data(stub_id, &stub_data, 10.0, &[]);
         assert_eq!(stub.unwrap().ascent, 8.0);
-        assert!(vertical.is_none());
+        let vertical = vertical.unwrap();
+        assert_eq!((vertical.ascent, vertical.descent), (5.0, 5.0));
         let doc = FontCollection::for_document(&shared, &limits);
         let id = doc
             .register(crate::font::browser_tests::test_font(
@@ -1004,10 +957,17 @@ mod tests {
     }
 
     #[test]
-    fn acquired_vertical_metrics_preserve_literal_mvar_deltas_in_public_runs() {
+    fn acquired_vertical_metrics_follow_horizontal_mvar_deltas_in_public_runs() {
+        // Upright line metrics center the varied horizontal height; vhea
+        // deltas do not reach them.
         let bytes = mvar_font(
             crate::test_support::fonts::CJK,
-            &[(*b"vasc", 20), (*b"vdsc", -30), (*b"vlgp", 10)],
+            &[
+                (*b"hasc", 20),
+                (*b"hdsc", -30),
+                (*b"hlgp", 10),
+                (*b"vasc", 200),
+            ],
         );
         let fonts = crate::test_support::fonts::collection(&Limits::default());
         let id = fonts
@@ -1036,8 +996,8 @@ mod tests {
         let varied = varied.unwrap();
         assert_eq!(Some(varied), fonts.vertical_metrics(id, 20.0, &coords));
         for (actual, expected) in [
-            (varied.ascent - nominal.ascent, 0.4),
-            (varied.descent - nominal.descent, 0.6),
+            (varied.ascent - nominal.ascent, 0.5),
+            (varied.descent - nominal.descent, 0.5),
             (varied.line_gap - nominal.line_gap, 0.2),
         ] {
             assert!(
@@ -1137,9 +1097,11 @@ mod tests {
             16.0 + nominal.line_gap / 2.0,
         );
         // Upright vertical text centers the overridden height on the
-        // central baseline; the fixture face has no vhea.
+        // central baseline.
         let tall = register("Tall", [Some(0.9), Some(0.3), None]).unwrap();
-        assert_eq!(fonts.vertical_metrics(plain, 20.0, &[]), None);
+        let v = fonts.vertical_metrics(plain, 20.0, &[]).unwrap();
+        close(v.ascent, (nominal.ascent + nominal.descent) / 2.0);
+        close(v.descent, v.ascent);
         let v = fonts.vertical_metrics(tall, 20.0, &[]).unwrap();
         close(v.ascent, 12.0);
         close(v.descent, 12.0);
@@ -1147,7 +1109,7 @@ mod tests {
         let data = fonts.font_data(tall).unwrap();
         assert_eq!(fonts.metrics_from_data(tall, &data, 20.0, &[]).1, Some(v));
         let v = fonts.vertical_metrics(gap, 20.0, &[]).unwrap();
-        close(v.ascent, 10.0);
+        close(v.ascent, (nominal.ascent + nominal.descent) / 2.0);
         close(v.line_gap, 10.0);
         let mut vertical = ParagraphStyle {
             writing_mode: crate::geometry::WritingMode::VerticalRl,
@@ -1170,5 +1132,45 @@ mod tests {
         for bad in [-0.1, f32::NAN, f32::INFINITY] {
             assert!(register("Bad", [Some(bad), None, None]).is_err());
         }
+    }
+
+    #[test]
+    fn whole_pixel_upright_metrics_center_the_rounded_overridden_height() {
+        // Chromium 158 rounds the overridden ascent and descent before it
+        // centers them: 85% and 25% at 15px are 13px and 4px, and an upright
+        // line is 17px thick, not 16.5px.
+        let limits = Limits::default();
+        let fonts = FontCollection::with_options(
+            &limits,
+            crate::font::FontOptions {
+                system_fonts: false,
+                whole_pixel_metrics: true,
+                ..Default::default()
+            },
+        );
+        let id = fonts
+            .register_face(
+                crate::test_support::fonts::CJK.to_vec(),
+                0,
+                FontFaceDescriptor {
+                    family: "Override".into(),
+                    ascent_override: Some(0.85),
+                    descent_override: Some(0.25),
+                    line_gap_override: Some(0.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let expected = VerticalFontMetrics {
+            ascent: 8.5,
+            descent: 8.5,
+            line_gap: 0.0,
+        };
+        assert_eq!(fonts.vertical_metrics(id, 15.0, &[]), Some(expected));
+        let data = fonts.font_data(id).unwrap();
+        assert_eq!(
+            fonts.metrics_from_data(id, &data, 15.0, &[]).1,
+            Some(expected)
+        );
     }
 }

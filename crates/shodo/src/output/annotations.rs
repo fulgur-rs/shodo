@@ -102,30 +102,26 @@ impl Line {
                     };
                     let style = self.data.items[*item as usize].style;
                     let size = run.font_size;
-                    let upright = run.orientation == RunOrientation::Upright;
-                    let raw = match run.orientation {
-                        RunOrientation::Combined => (size / 2., size / 2.),
-                        RunOrientation::Upright => {
-                            let (a, d, _) = crate::line::font_metrics::upright_or_em_box(
-                                run.instance.vertical_metrics,
-                                size,
-                            );
-                            (a, d)
+                    let (a, d) = match run.orientation {
+                        // Upright content edges are the em box (see
+                        // `em_content_extents`).
+                        RunOrientation::Combined | RunOrientation::Upright => {
+                            (size / 2., size / 2.)
                         }
                         _ => {
                             let m = run
                                 .instance
                                 .metrics
                                 .unwrap_or_else(|| self.data.fonts.metrics(run.font, size));
-                            (m.ascent, m.descent)
+                            crate::line::metrics::em_content_extents(
+                                &self.data,
+                                style,
+                                run.font,
+                                size,
+                                false,
+                                (m.ascent, m.descent),
+                            )
                         }
-                    };
-                    let (a, d) = if run.orientation == RunOrientation::Combined {
-                        raw
-                    } else {
-                        crate::line::metrics::em_content_extents(
-                            &self.data, style, run.font, size, upright, raw,
-                        )
                     };
                     let extents = crate::ruby::geometry::fixed_extents(&self.data, a, d, sat);
                     let marks = crate::ruby::geometry::record_emphasis(

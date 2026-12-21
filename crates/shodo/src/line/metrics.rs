@@ -28,8 +28,17 @@ pub(crate) fn extents(
     vertical: Option<crate::font::VerticalFontMetrics>,
     upright: bool,
 ) -> (f32, f32) {
-    let (a, d, lead) = font_extents(s, m, vertical, upright);
-    (a + lead, d + lead)
+    let (a, d, height) = font_extents(s, m, vertical, upright);
+    if upright {
+        // Upright text centers its height, so the leaded extents are half
+        // the line height each. Adding the half-leading to each half would
+        // leave float residue that rounds up to a spurious 1/64px.
+        let offset = (a - d) / 2.0;
+        (height / 2.0 + offset, height / 2.0 - offset)
+    } else {
+        let lead = (height - a - d) / 2.0;
+        (a + lead, d + lead)
+    }
 }
 
 /// Extents of an emphasized text record: `leaded` united with its marks.
@@ -59,6 +68,10 @@ pub(crate) fn emphasized(
 }
 
 /// Font-content edges trimmed toward the used face's normalized em height.
+///
+/// Upright content edges are the em box centered on the central baseline,
+/// as Blink's `ComputeEmHeight` normalizes them, whatever the font height;
+/// ruby annotations stack against the same edges.
 pub(crate) fn em_content_extents(
     data: &ParagraphData,
     style: u32,
@@ -67,6 +80,9 @@ pub(crate) fn em_content_extents(
     upright: bool,
     content: (f32, f32),
 ) -> (f32, f32) {
+    if upright {
+        return (size / 2.0, size / 2.0);
+    }
     let metrics = data.style_metrics[style as usize];
     // Trim toward the em box of the font that set the run, which can be a
     // fallback of the primary font whose edges it starts from.
@@ -78,14 +94,10 @@ pub(crate) fn em_content_extents(
     // Blink's `AdjustTextOverUnderOffsetsForEmHeight` trims the font edge to
     // the em box in whole pixels, never more than their difference.
     let trim = |edge: f32, em: f32| edge - (edge - em).max(0.0).floor();
-    if upright {
-        (trim(content.0, size / 2.0), trim(content.1, size / 2.0))
-    } else {
-        (
-            trim(content.0, em_ascent),
-            trim(content.1, size - em_ascent),
-        )
-    }
+    (
+        trim(content.0, em_ascent),
+        trim(content.1, size - em_ascent),
+    )
 }
 
 /// Adds marks `mark` thick outside `content` on their side.
@@ -143,7 +155,7 @@ fn combination_extents(data: &ParagraphData, style: u32, em: f32) -> (f32, f32) 
     }
 }
 
-/// Font ascent, descent and half-leading.
+/// Font ascent, descent and used line height.
 fn font_extents(
     s: &InlineStyle,
     m: FontMetrics,
@@ -160,8 +172,7 @@ fn font_extents(
         LineHeight::Px(v) => v,
         LineHeight::Number(n) => n * s.font_size,
     };
-    let lead = (h - a - d) / 2.0;
-    (a, d, lead)
+    (a, d, h)
 }
 
 fn shift(s: &InlineStyle, parent: StyleMetrics, parent_upright: bool, a: f32, d: f32) -> f32 {

@@ -151,13 +151,18 @@ pub(crate) fn font_extents(
     let m = data.style_metrics[style as usize];
     let upright = data.style.writing_mode.is_upright(s.text_orientation);
     let (a, d) = if upright {
-        let (a, d, _) =
-            crate::line::font_metrics::upright_or_em_box(m.vertical_metrics, s.font_size);
-        (a, d)
+        upright_em_box(m.size)
     } else {
         (m.metrics.ascent, m.metrics.descent)
     };
     fixed_extents(data, a, d, sat)
+}
+/// Upright edges annotations stack against: the em box centered on the
+/// central baseline, as Blink's `ComputeEmHeight` normalizes the typographic
+/// ascent and descent to 1em around it. The line's own upright struts use
+/// the taller font height instead.
+fn upright_em_box(size: f32) -> (f32, f32) {
+    (size / 2.0, size / 2.0)
 }
 pub(crate) fn fixed_extents(
     data: &ParagraphData,
@@ -190,13 +195,7 @@ pub(crate) fn record_extents(
                 .metrics
                 .unwrap_or_else(|| data.fonts.metrics(run.font, run.font_size));
             let (a, d) = match run.orientation {
-                crate::shape::orientation::RunOrientation::Upright => {
-                    let (a, d, _) = crate::line::font_metrics::upright_or_em_box(
-                        run.instance.vertical_metrics,
-                        run.font_size,
-                    );
-                    (a, d)
-                }
+                crate::shape::orientation::RunOrientation::Upright => upright_em_box(run.font_size),
                 crate::shape::orientation::RunOrientation::Combined => {
                     let size = data.styles[data.items[*item as usize].style as usize].font_size;
                     (size / 2.0, size / 2.0)
@@ -325,7 +324,9 @@ pub(crate) fn record_primary_extents(
     let half = metrics.size / 2.0;
     let (a, d) = match run.orientation {
         crate::shape::orientation::RunOrientation::Combined => (half, half),
-        crate::shape::orientation::RunOrientation::Upright => metrics.ascent_descent(true),
+        // Upright text rests on the em box, as marks do (see
+        // `crate::line::metrics::em_content_extents`).
+        crate::shape::orientation::RunOrientation::Upright => (half, half),
         _ => metrics.ascent_descent(false),
     };
     Some(fixed_extents(data, a, d, sat))

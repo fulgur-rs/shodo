@@ -72,6 +72,61 @@ fn build_paragraph(
 }
 
 #[test]
+fn upright_lines_take_the_horizontal_normal_line_height_around_the_central_baseline() {
+    // Chromium 158 sizes an upright vertical line from the horizontal ascent
+    // and descent (hhea 1160/-288 here), not from vhea (500/-500), so an
+    // all-upright line is as thick as the same text set horizontally: at
+    // 20px the whole-pixel metrics 23 + 6 give a 29px line. The central
+    // baseline is the middle of that height.
+    let limits = Limits::default();
+    let fonts = FontCollection::with_options(
+        &limits,
+        FontOptions {
+            system_fonts: false,
+            whole_pixel_metrics: true,
+            ..Default::default()
+        },
+    );
+    fonts
+        .register_face(
+            include_bytes!("../../../dev/fixtures/assets/fonts/cjk.otf").to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: "Shodo Fixture CJK".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (size, block, central) in [
+        (20.0, 29.0, 14.5),
+        (15.0, 21.0, 10.5),
+        (56.0 / 3.0, 27.0, 13.5),
+    ] {
+        for (mode, orientation) in [
+            (WritingMode::VerticalRl, TextOrientation::Mixed),
+            (WritingMode::VerticalRl, TextOrientation::Upright),
+            (WritingMode::VerticalLr, TextOrientation::Mixed),
+            (WritingMode::HorizontalTb, TextOrientation::Mixed),
+        ] {
+            let mut input = style(mode, orientation);
+            input.root.font_size = size;
+            let mut builder = ParagraphBuilder::new(&input, &limits);
+            builder.push_text(TextSource::Generated { node: NodeId(1) }, "吾輩は猫");
+            let p = builder.build(&mut LayoutContext::new(), &fonts).unwrap();
+            let line = first_line(&p, 1000., &LineOptions::default(), &AtomicSizes::EMPTY);
+            assert_eq!(line.block_size(), block, "{size} {mode:?} {orientation:?}");
+            if mode != WritingMode::HorizontalTb {
+                assert_eq!(
+                    line.baseline(BaselineKind::Central),
+                    central,
+                    "{size} {mode:?} {orientation:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn upright_latin_letters_and_digits_do_not_trigger_vertical_autospace() {
     for text in ["国X国", "国1国"] {
         for (mode, orientation, should_space) in [
@@ -771,11 +826,14 @@ fn latin_font_without_vertical_tables_synthesizes_ttb_advance_and_central_baseli
                 _ => None,
             })
             .unwrap();
-        assert_eq!(run.vertical_metrics(), None);
+        // Without vhea the upright metrics still center the hhea height.
+        let h = fonts.metrics(run.font(), 16.0);
+        let vertical = run.vertical_metrics().unwrap();
+        assert_eq!(vertical.ascent, (h.ascent + h.descent) / 2.0);
         assert_eq!(glyphs(&line)[0].advance, expected_advance);
         if orientation == TextOrientation::Upright {
-            assert_eq!(line.block_size(), 16.0);
-            assert_eq!(line.baseline(BaselineKind::Central), 8.0);
+            assert_eq!(line.block_size(), 21.796875);
+            assert_eq!(line.baseline(BaselineKind::Central), 10.890625);
         }
     }
 }
@@ -872,8 +930,8 @@ fn mixed_sideways_baseline_and_selection_share_the_central_axis() {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        // CJK hhea ascent/descent are1160/288 units; (18.56-4.608)/2
-        // is6.976px, quantized to6.96875. vhea is symmetric8/8.
+        // CJK hhea ascent/descent are 1160/288 units; (18.56-4.608)/2
+        // is 6.976px, quantized to 6.96875.
         assert_eq!(
             runs[1].baseline() - runs[0].baseline(),
             sign * 6.96875,
@@ -975,8 +1033,8 @@ fn mixed_sideways_text_edge_alignment_uses_converted_extents() {
         (WritingMode::VerticalLr, -1.0),
     ] {
         for (alignment, displacement) in [
-            (VerticalAlign::TextTop, 10.5625),
-            (VerticalAlign::TextBottom, 3.390625),
+            (VerticalAlign::TextTop, 6.96875),
+            (VerticalAlign::TextBottom, 6.96875),
         ] {
             let root = style(mode, TextOrientation::Mixed);
             let mut child = root.root.clone();
@@ -996,7 +1054,9 @@ fn mixed_sideways_text_edge_alignment_uses_converted_extents() {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            // TextTop uses18.56-8=10.56, TextBottom8-4.608=3.392.
+            // The parent's upright edges are 11.584px from the central
+            // baseline. TextTop uses 18.56-11.584=6.976, TextBottom
+            // 11.584-4.608=6.976.
             assert_eq!(
                 runs[1].baseline() - runs[0].baseline(),
                 sign * displacement,
@@ -1165,7 +1225,12 @@ fn vertical_first_line_font_change_does_not_leak_into_following_lines() {
         panic!("expected first vertical line")
     };
     assert_eq!(glyphs(&first)[0].advance, 24.0);
-    assert_eq!(first.baseline(BaselineKind::Central), 12.0);
+    // Each line centers its own font's hhea height (1.448em).
+    let central = first.baseline(BaselineKind::Central);
+    assert!(
+        (central - 1.448 * 24.0 / 2.0).abs() <= 1.0 / 64.0,
+        "{central}"
+    );
     let LineResult::Line(second) = paragraph.next_line(
         &mut cx,
         first.break_token(),
@@ -1176,7 +1241,11 @@ fn vertical_first_line_font_change_does_not_leak_into_following_lines() {
         panic!("expected second vertical line")
     };
     assert_eq!(glyphs(&second)[0].advance, 16.0);
-    assert_eq!(second.baseline(BaselineKind::Central), 8.0);
+    let central = second.baseline(BaselineKind::Central);
+    assert!(
+        (central - 1.448 * 16.0 / 2.0).abs() <= 1.0 / 64.0,
+        "{central}"
+    );
     assert!(second.fragments().all(|fragment| match fragment {
         Fragment::GlyphRun(run) => run.orientation() == shodo::GlyphOrientation::Upright,
         _ => true,
@@ -1244,7 +1313,9 @@ fn small_vertical_shaping_windows_preserve_glyphs_and_orientation() {
 }
 
 #[test]
-fn vertical_lr_uses_right_line_over_with_asymmetric_vhea() {
+fn vertical_lr_uses_right_line_over_and_ignores_asymmetric_vhea() {
+    // vhea 600/-400 does not move the central baseline: upright lines center
+    // the hhea height (23.168px at 16px) as Chromium does.
     let mut bytes = include_bytes!("../../../dev/fixtures/assets/fonts/cjk.otf").to_vec();
     let count = u16::from_be_bytes(bytes[4..6].try_into().unwrap()) as usize;
     let vhea = (0..count)
@@ -1276,8 +1347,8 @@ fn vertical_lr_uses_right_line_over_with_asymmetric_vhea() {
         )
         .unwrap();
     for (mode, expected_baseline, expected_over, expected_under) in [
-        (WritingMode::VerticalRl, 9.59375, 0.0, 16.0),
-        (WritingMode::VerticalLr, 6.40625, 16.0, 0.0),
+        (WritingMode::VerticalRl, 11.578125, 0.0, 23.171875),
+        (WritingMode::VerticalLr, 11.59375, 23.171875, 0.0),
     ] {
         let mut style = style(mode, TextOrientation::Upright);
         style.root.font_families = vec![FontFamily::Named("Asymmetric CJK".into())];
@@ -1297,9 +1368,13 @@ fn vertical_lr_uses_right_line_over_with_asymmetric_vhea() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(line.block_size(), 16.0);
+        assert_eq!(line.block_size(), 23.171875);
         assert_eq!(run.baseline(), expected_baseline, "{mode:?}");
-        assert_eq!(line.baseline(BaselineKind::Central), 8.0, "{mode:?}");
+        assert_eq!(
+            line.baseline(BaselineKind::Central),
+            expected_baseline,
+            "{mode:?}"
+        );
         let metrics = line.metrics();
         assert!((metrics.text_over - expected_over).abs() < 1.0 / 64.0);
         assert!((metrics.text_under - expected_under).abs() < 1.0 / 64.0);
@@ -1319,7 +1394,7 @@ fn vertical_lr_uses_right_line_over_with_asymmetric_vhea() {
         assert_eq!(selection.len(), 1);
         assert!(selection[0].block_start.abs() < 1.0 / 64.0, "{mode:?}");
         assert!(
-            (selection[0].block_size - 16.0).abs() < 1.0 / 64.0,
+            (selection[0].block_size - 23.171875).abs() < 1.0 / 64.0,
             "{mode:?}"
         );
     }
@@ -1458,24 +1533,33 @@ fn vertical_text_edges_align_to_parent_vertical_font_metrics() {
             } else {
                 child_run.baseline() + v.descent
             };
-            assert_eq!(line.block_size(), 16.0, "{mode:?}/{align:?}");
+            // The parent's edges are its hhea height (23.171875px at
+            // 16px) centered on the central baseline.
+            let block = 23.171875;
+            assert_eq!(line.block_size(), block, "{mode:?}/{align:?}");
+            let close = |actual: f32, expected: f32| {
+                assert!(
+                    (actual - expected).abs() <= 1.0 / 64.0,
+                    "{mode:?}/{align:?}: {actual} vs {expected}"
+                )
+            };
             if align == VerticalAlign::TextTop {
-                assert_eq!(
+                close(
                     over,
                     if mode == WritingMode::VerticalLr {
-                        16.0
+                        block
                     } else {
                         0.0
-                    }
+                    },
                 );
             } else {
-                assert_eq!(
+                close(
                     under,
                     if mode == WritingMode::VerticalLr {
                         0.0
                     } else {
-                        16.0
-                    }
+                        block
+                    },
                 );
             }
         }
@@ -1518,7 +1602,7 @@ fn vertical_atomic_without_baseline_uses_margin_box_centre() {
             NodeId(2),
             AtomicSize {
                 inline_size: 10.0,
-                block_size: 20.0,
+                block_size: 30.0,
                 ..Default::default()
             },
         );
@@ -1530,10 +1614,11 @@ fn vertical_atomic_without_baseline_uses_margin_box_centre() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(line.block_size(), 20.0);
-        assert_eq!(atomic.baseline, 10.0);
+        // The 30px box is taller than the 23.171875px text strut.
+        assert_eq!(line.block_size(), 30.0);
+        assert_eq!(atomic.baseline, 15.0);
         assert_eq!(atomic.margin_rect.block_start, 0.0);
-        assert_eq!(atomic.margin_rect.block_size, 20.0);
+        assert_eq!(atomic.margin_rect.block_size, 30.0);
     }
 }
 
@@ -1698,7 +1783,13 @@ fn combine_all_digit_sequences_take_one_em_in_vertical_modes() {
             );
             assert_eq!(line.inline_size(), 16.0, "{mode:?}/{text}");
             assert_eq!(glyphs(&line).len(), text.len(), "{mode:?}/{text}");
-            assert_eq!(line.baseline(BaselineKind::Central), 8.0, "{mode:?}/{text}");
+            // The line is as thick as the parent's normal line height,
+            // 23.171875px, and the square sits on its central baseline.
+            let central = line.baseline(BaselineKind::Central);
+            assert!(
+                (central - 23.171875 / 2.0).abs() <= 1.0 / 64.0,
+                "{mode:?}/{text}: {central}"
+            );
         }
     }
 }
@@ -2459,8 +2550,9 @@ fn combine_all_centers_its_square_on_parent_text_edges_before_alignment() {
             })
         })
         .unwrap();
-    // At 16px the parent text-over/under extents are 9.6/6.4px.
-    // The composition's square still occupies 0..16, centered at 8px.
+    // An asymmetric vhea does not move the parent text edges: they center the
+    // hhea height (23.171875px at 16px), and the 16px square is centered
+    // between them.
     bytes[vhea + 4..vhea + 6].copy_from_slice(&600i16.to_be_bytes());
     bytes[vhea + 6..vhea + 8].copy_from_slice(&(-400i16).to_be_bytes());
     let limits = Limits::default();
@@ -2497,16 +2589,17 @@ fn combine_all_centers_its_square_on_parent_text_edges_before_alignment() {
                 let p = builder.build(&mut LayoutContext::new(), &fonts).unwrap();
                 let line = first_line(&p, 100.0, &LineOptions::default(), &AtomicSizes::EMPTY);
                 assert!(
-                    (line.block_size() - (16.0 + alignment)).abs() < 1.0 / 64.0,
+                    (line.block_size() - (23.171875 + alignment)).abs() < 1.0 / 64.0,
                     "{mode:?}/{text:?}/{alignment}: {}",
                     line.block_size()
                 );
                 let square = line.text_combinations().next().unwrap().square;
-                let start = if mode == WritingMode::VerticalLr {
-                    alignment
-                } else {
-                    0.0
-                };
+                let start = (23.171875 - 16.0) / 2.0
+                    + if mode == WritingMode::VerticalLr {
+                        alignment
+                    } else {
+                        0.0
+                    };
                 assert!(
                     (square.block_start - start).abs() < 1.0 / 64.0,
                     "{mode:?}/{text:?}/{alignment}: {square:?}"
@@ -2899,7 +2992,12 @@ fn combine_all_first_line_uses_its_own_square_without_leaking_to_later_lines() {
         );
         for (line, em) in lines.iter().zip([24.0, 16.0, 16.0]) {
             assert_eq!(line.inline_size(), em);
-            assert_eq!(line.baseline(BaselineKind::Central), em / 2.0);
+            // Each line centers its own font's hhea height (1.448em).
+            let central = line.baseline(BaselineKind::Central);
+            assert!(
+                (central - 1.448 * em / 2.0).abs() <= 1.0 / 64.0,
+                "{central}"
+            );
             for fragment in line.fragments() {
                 if let Fragment::GlyphRun(run) = fragment {
                     assert_eq!(run.orientation(), shodo::GlyphOrientation::Combined);
@@ -3353,14 +3451,15 @@ fn combine_all_exposes_one_emphasis_square_without_changing_paint_owners() {
                 "one emphasis target despite two paint owners"
             );
             assert_eq!(combinations[0].text_range, 3..7);
+            // The square is centered in the 23.171875px line.
+            let square = combinations[0].square;
             assert_eq!(
-                combinations[0].square,
-                shodo::geometry::LogicalRect {
-                    inline_start: 16.0,
-                    inline_size: 16.0,
-                    block_start: 0.0,
-                    block_size: 16.0
-                }
+                (square.inline_start, square.inline_size, square.block_size),
+                (16.0, 16.0, 16.0)
+            );
+            assert!(
+                (square.block_start - (23.171875 - 16.0) / 2.0).abs() <= 1.0 / 64.0,
+                "{mode:?}/{direction:?}: {square:?}"
             );
             let mut owners = Vec::new();
             let mut eligible = 0;
@@ -3756,7 +3855,7 @@ fn combine_all_preserves_source_ownership_and_internal_caret_selection() {
 }
 
 #[test]
-fn upright_font_size_adjust_scales_actual_vmtx_and_vhea_together() {
+fn upright_font_size_adjust_scales_actual_vmtx_and_line_metrics_together() {
     use shodo::style::{FontMetricKind, FontSizeAdjust};
     for mode in [WritingMode::VerticalRl, WritingMode::VerticalLr] {
         let mut input = style(mode, TextOrientation::Upright);
@@ -3775,22 +3874,26 @@ fn upright_font_size_adjust_scales_actual_vmtx_and_vhea_together() {
         // ic-height to1.5 scales the actual instance from16 to24px.
         assert_eq!(run.font_size(), 24.0);
         assert_eq!(glyphs(&line)[0].advance, 24.0);
-        assert_eq!(line.block_size(), 24.0);
-        assert_eq!(run.baseline(), 12.0);
+        // The line centers the hhea height at the adjusted size, 1.448em.
+        assert_eq!(line.block_size(), 34.765625);
+        assert!((run.baseline() - 34.765625 / 2.0).abs() <= 1.0 / 64.0);
         let metrics = run.vertical_metrics().unwrap();
-        assert_eq!((metrics.ascent, metrics.descent), (12.0, 12.0));
+        assert!((metrics.ascent - 17.376).abs() < 1e-3, "{metrics:?}");
+        assert_eq!(metrics.descent, metrics.ascent);
     }
 }
 
 #[test]
-fn vertical_line_uses_vhea_and_central_baseline() {
-    // The pinned CJK face has vhea ascender 500, descender -500, UPEM 1000.
-    // At 16px its vertical strut is 8+8, unlike hhea's 1160+288 units.
+fn vertical_line_centers_the_horizontal_height_on_the_central_baseline() {
+    // The pinned CJK face has hhea 1160/-288 and vhea 500/-500 at UPEM 1000.
+    // As in Chromium, the upright strut splits the hhea height (23.168px at
+    // 16px) evenly around the central baseline and ignores vhea.
     for mode in [WritingMode::VerticalRl, WritingMode::VerticalLr] {
         let p = paragraph(&style(mode, TextOrientation::Upright), "水");
         let line = first_line(&p, 100.0, &LineOptions::default(), &AtomicSizes::EMPTY);
-        assert_eq!(line.block_size(), 16.0);
-        assert_eq!(line.baseline(BaselineKind::Central), 8.0);
+        assert_eq!(line.block_size(), 23.171875);
+        let central = line.baseline(BaselineKind::Central);
+        assert!((central - 23.171875 / 2.0).abs() <= 1.0 / 64.0, "{central}");
         let run = line
             .fragments()
             .find_map(|f| match f {
@@ -3798,12 +3901,11 @@ fn vertical_line_uses_vhea_and_central_baseline() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(run.baseline(), 8.0);
+        assert_eq!(run.baseline(), central);
         let vertical = run.vertical_metrics().unwrap();
-        assert_eq!(
-            (vertical.ascent, vertical.descent, vertical.line_gap),
-            (8.0, 8.0, 0.0)
-        );
+        assert!((vertical.ascent - 11.584).abs() < 1e-4, "{vertical:?}");
+        assert_eq!(vertical.descent, vertical.ascent);
+        assert_eq!(vertical.line_gap, 0.0);
     }
 }
 

@@ -127,7 +127,11 @@ fn nested_reading_edges_and_child_metrics_are_retained_without_double_counting()
                 _ => None,
             })
             .unwrap();
-        assert_eq!(child.line().block_size(), 18.);
+        // The reading line keeps its normal upright line height, 1.448em of
+        // 12px; the 6px nested reading stacks against the reading's 12px em
+        // box and overflows that line by 3.3125px; the reading line's
+        // leading under its em box is free space.
+        assert_eq!(child.line().block_size(), 20.703125);
         let c = child.line().annotation_metrics();
         assert_eq!(
             (
@@ -136,7 +140,7 @@ fn nested_reading_edges_and_child_metrics_are_retained_without_double_counting()
                 c.space_over,
                 c.space_under
             ),
-            (6., 0., 0., 0.)
+            (3.3125, 0., 0., 2.703125)
         );
     }
 }
@@ -361,4 +365,39 @@ fn hidden_ruby_and_marks_reserve_sides_while_collapsed_ruby_does_not() {
             }
         }
     }
+}
+
+#[test]
+fn upright_readings_stack_on_the_font_size_adjusted_em_box() {
+    use shodo::style::{FontMetricKind, FontSizeAdjust};
+    // A 24px base adjusted to a 12px instance (the fixture's ideographs are
+    // 1em, so an ic-height of 0.5 halves the size) stacks its reading against
+    // the same em box as an explicitly 12px base.
+    let geometry = |base: InlineStyle| {
+        let root = ParagraphStyle {
+            root: base.clone(),
+            writing_mode: WritingMode::VerticalRl,
+            ..Default::default()
+        };
+        let mut b = ParagraphBuilder::new(&root, &Limits::default());
+        b.push_ruby(
+            NodeId(8),
+            &base,
+            pair(content(1, "日", &base), content(2, "に", &style(1, 6.))),
+        );
+        let line = layout(b).remove(0);
+        let m = line.annotation_metrics();
+        (line.block_size(), m.overflow_over, m.overflow_under)
+    };
+    let mut adjusted = style(1, 24.);
+    adjusted.line_height = LineHeight::Normal;
+    adjusted.font_size_adjust = Some(FontSizeAdjust {
+        metric: FontMetricKind::IcHeight,
+        value: 0.5,
+    });
+    let mut explicit = style(1, 12.);
+    explicit.line_height = LineHeight::Normal;
+    let expected = geometry(explicit);
+    assert_eq!(expected, (20.703125, 3.3125, 0.));
+    assert_eq!(geometry(adjusted), expected);
 }
