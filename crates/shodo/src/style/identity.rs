@@ -52,10 +52,11 @@ pub(crate) fn same_variations<T: PartialEq>(
     b: &[FontVariation],
     float: impl Fn(f32) -> T,
 ) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(a, b)| a.tag == b.tag && float(a.value) == float(b.value))
+    std::ptr::eq(a, b)
+        || a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(a, b)| a.tag == b.tag && float(a.value) == float(b.value))
 }
 
 pub(crate) fn font_style_key<T>(
@@ -234,4 +235,20 @@ pub(crate) fn inherited_float_bits(style: &InlineStyle) -> [u32; 9] {
         word_spacing.to_bits(),
         word_spacing_percent.to_bits(),
     ]
+}
+
+#[cfg(test)]
+mod variation_tests {
+    use super::*;
+
+    #[test]
+    fn identical_slices_skip_value_comparisons() {
+        let settings = [FontVariation {
+            tag: *b"wght",
+            value: 400.0,
+        }];
+        assert!(same_variations(&settings, &settings, |_| -> u32 {
+            panic!("shared variation slice was scanned")
+        }));
+    }
 }

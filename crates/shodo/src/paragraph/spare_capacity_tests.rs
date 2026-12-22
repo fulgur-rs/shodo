@@ -6,6 +6,14 @@ use crate::style::{FontFamily, ParagraphStyle};
 use crate::{LayoutContext, ParagraphBuilder};
 
 #[test]
+fn trim_releases_large_overestimates_after_coalescing() {
+    let mut values = Vec::with_capacity(16384);
+    values.resize(2048, 1u8);
+    super::trim(&mut values);
+    assert_eq!(values.capacity(), values.len());
+}
+
+#[test]
 fn a_short_paragraph_keeps_no_spare_room() {
     let limits = Limits::default();
     let fonts = crate::test_support::fonts::collection(&limits);
