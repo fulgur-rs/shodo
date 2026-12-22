@@ -185,7 +185,9 @@ impl FontCollection {
                 (&mut metrics.line_gap, line_gap),
             ] {
                 if let Some(ratio) = ratio {
-                    *value = ratio * size;
+                    // Even finite inputs can overflow. Keep room for the sum
+                    // of all three metrics and subsequent leading calculations.
+                    *value = (ratio * size).min(crate::geometry::LayoutUnit::MAX.to_f32());
                 }
             }
         }
@@ -1057,6 +1059,10 @@ mod tests {
             )
         };
         let plain = register("Plain", [None; 3]).unwrap();
+        let extreme = register("Extreme", [Some(f32::MAX); 3]).unwrap();
+        let m = fonts.metrics(extreme, 20.0);
+        assert!((m.ascent + m.descent + m.line_gap).is_finite());
+        assert!(m.ascent > 0.0 && m.descent > 0.0 && m.line_gap > 0.0);
         let both = register("Both", [Some(0.8), Some(0.2), None]).unwrap();
         let gap = register("Gap", [None, None, Some(0.5)]).unwrap();
         let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} vs {b}");

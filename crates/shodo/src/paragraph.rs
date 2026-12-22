@@ -231,9 +231,11 @@ fn same_paragraph_style(a: &ParagraphStyle, b: &ParagraphStyle) -> bool {
 /// The most bytes a vector may hold for [`trim`] to move it.
 const TRIM_BYTES: usize = 1024;
 
-/// Give back the spare room of `values` when moving them is cheap.
+/// Trim small vectors and large overestimates such as glyphs coalesced into units.
 pub(crate) fn trim<T>(values: &mut Vec<T>) {
-    if std::mem::size_of_val(values.as_slice()) <= TRIM_BYTES {
+    if std::mem::size_of_val(values.as_slice()) <= TRIM_BYTES
+        || values.capacity() > values.len().saturating_mul(2)
+    {
         values.shrink_to_fit();
     }
 }
@@ -288,9 +290,8 @@ impl ParagraphData {
     /// Give back the room its small vectors grew beyond their lengths. A
     /// paragraph is not extended once it is built, and a vector grows to
     /// four elements on its first push, so a paragraph of a few words would
-    /// otherwise keep several times the room its data needs. A larger vector
-    /// keeps its room, which is at most as large as its contents, rather
-    /// than be copied once more.
+    /// otherwise keep several times the room its data needs. Larger vectors
+    /// keep spare capacity up to the size of their contents.
     pub(crate) fn release_spare_capacity(&mut self) {
         if self.text.len() <= TRIM_BYTES {
             self.text.shrink_to_fit();
