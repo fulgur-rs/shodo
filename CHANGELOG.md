@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.56](https://github.com/fulgur-rs/shodo/compare/v0.0.55...v0.0.56) - 2026-12-21
+
+### Fixed
+
+- stack upright readings on the font-size-adjusted em box
+- size upright vertical lines from the horizontal font height
+
 ## [0.0.55](https://github.com/fulgur-rs/shodo/compare/v0.0.54...v0.0.55) - 2026-12-21
 
 ### Other
