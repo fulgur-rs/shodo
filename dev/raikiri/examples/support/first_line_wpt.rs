@@ -29,20 +29,35 @@ pub fn verify_assets(root: &Path, assets: &[Value]) -> Result<(), String> {
     Ok(())
 }
 fn font_paths(root: &Path) -> Result<BTreeSet<String>, String> {
-    let mut stack = vec![root.join("fonts")];
+    let fonts = root.join("fonts");
+    if !fonts
+        .symlink_metadata()
+        .map_err(|e| e.to_string())?
+        .is_dir()
+    {
+        return Err("expected a real WPT fonts directory".into());
+    }
+    let mut stack = vec![fonts];
     let mut files = BTreeSet::new();
     while let Some(dir) = stack.pop() {
         for item in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-            let path = item.map_err(|e| e.to_string())?.path();
-            if path.is_dir() {
+            let item = item.map_err(|e| e.to_string())?;
+            let kind = item.file_type().map_err(|e| e.to_string())?;
+            let path = item.path();
+            if kind.is_symlink() {
+                return Err(format!("unexpected WPT font symlink: {}", path.display()));
+            }
+            if kind.is_dir() {
                 stack.push(path);
-            } else if matches!(
-                path.extension()
-                    .and_then(|s| s.to_str())
-                    .map(str::to_ascii_lowercase)
-                    .as_deref(),
-                Some("ttf" | "otf")
-            ) {
+            } else if kind.is_file()
+                && matches!(
+                    path.extension()
+                        .and_then(|s| s.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .as_deref(),
+                    Some("ttf" | "otf")
+                )
+            {
                 files.insert(
                     path.strip_prefix(root)
                         .map_err(|e| e.to_string())?
@@ -386,6 +401,24 @@ pub fn run(root: &Path, out: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[cfg(unix)]
+    #[test]
+    fn font_inventory_rejects_symlink_cycles_and_linked_roots() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("shodo-wpt-links-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let fonts = root.join("fonts");
+        std::fs::create_dir(&fonts).unwrap();
+        std::fs::write(fonts.join("sample.ttf"), b"font").unwrap();
+        assert!(font_paths(&root).unwrap().contains("fonts/sample.ttf"));
+        symlink(".", fonts.join("cycle")).unwrap();
+        assert!(font_paths(&root).unwrap_err().contains("symlink"));
+        std::fs::rename(&fonts, root.join("real")).unwrap();
+        symlink("real", &fonts).unwrap();
+        assert!(font_paths(&root).unwrap_err().contains("real WPT"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn changed_original_resource_is_rejected() {
         let root =
