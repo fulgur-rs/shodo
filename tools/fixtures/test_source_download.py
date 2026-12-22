@@ -42,7 +42,10 @@ class SourceServer:
     def __enter__(self):
         self.proxy.start()
         self.thread.start()
-        return f'http://127.0.0.1:{self.server.server_port}'
+        origin = f'http://127.0.0.1:{self.server.server_port}'
+        self.origin = mock.patch.object(regenerate, 'SOURCE_ORIGIN', origin)
+        self.origin.start()
+        return origin + '/'
 
     def __exit__(self, *args):
         try:
@@ -54,6 +57,7 @@ class SourceServer:
                 if worker.is_alive():
                     raise AssertionError('test HTTP worker was not collected')
         finally:
+            self.origin.stop()
             self.proxy.stop()
 
 
@@ -68,6 +72,21 @@ def body_response(data, content_length=True):
 
 
 class SourceDownloadTests(unittest.TestCase):
+    def test_untrusted_origins_are_rejected_before_requests_and_redirects(self):
+        request = Request('https://raw.githubusercontent.com/start')
+        for url in ['http://raw.githubusercontent.com/a', 'https://127.0.0.1/a',
+                    'https://[::1]/a', 'https://169.254.169.254/a', 'https://10.0.0.1/a',
+                    'https://raw.githubusercontent.com@localhost/a',
+                    'https://raw.githubusercontent.com.example.org/a',
+                    'https://raw.githubusercontent.com:444/a']:
+            with self.subTest(url=url), mock.patch.object(regenerate, 'build_opener') as opener:
+                with self.assertRaises(ValueError):
+                    regenerate._copy_source(url, True, 8, io.BytesIO())
+                opener.assert_not_called()
+                with self.assertRaises(ValueError):
+                    regenerate._RedirectWithoutBody().redirect_request(
+                        request, None, 302, 'redirect', {}, url)
+
     def test_remote_sources_reject_non_http_schemes_before_opening(self):
         for location in ['ftp://example.test/font.ttf', 'data:,font',
                          'file:///font.ttf']:
@@ -159,7 +178,7 @@ class SourceDownloadTests(unittest.TestCase):
             with self.subTest(code=code):
                 handler = regenerate._RedirectWithoutBody()
                 handler.parent = mock.Mock()
-                request = Request('http://example.test/start')
+                request = Request('https://raw.githubusercontent.com/start')
                 request.timeout = 60
                 headers = Message()
                 headers['Location'] = '/target'
@@ -171,7 +190,7 @@ class SourceDownloadTests(unittest.TestCase):
                 response.read.assert_not_called()
                 self.assertIs(result, handler.parent.open.return_value)
                 forwarded = handler.parent.open.call_args.args[0]
-                self.assertEqual(forwarded.full_url, 'http://example.test/target')
+                self.assertEqual(forwarded.full_url, 'https://raw.githubusercontent.com/target')
 
     def test_live_redirects_keep_source_bytes_without_waiting_for_the_body(self):
         for code in [301, 302, 303, 307, 308]:
@@ -360,7 +379,7 @@ class SourceDownloadTests(unittest.TestCase):
                     for index, suffix in enumerate(['first', 'second']):
                         (root / f'assets/{index}.ttf').write_bytes(b'original asset')
                         entries.append(dict(id=str(index), path=f'assets/{index}.ttf',
-                                            source_url=f'{url}/{suffix}',
+                                            source_url=f'{url}{suffix}',
                                             source_sha256=regenerate.digest(b'12345678'),
                                             sha256=regenerate.digest(b'new font')))
                     (root / 'assets/cases.json').write_text('[]', encoding='utf-8')

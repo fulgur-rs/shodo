@@ -105,9 +105,10 @@ Each original source has a 32MiB byte ceiling and a 60-second transfer deadline,
 including connection setup, headers, redirect chains, body and chunk framing.
 The same limits apply to local `--sources-dir` files. An isolated Python worker
 reads bounded chunks; the parent kills and reaps it on timeout or interruption.
-Remote source URLs and every redirect must use HTTP or HTTPS; FTP and other
-schemes are rejected before opening their protocol handlers. Offline originals
-remain supported through `--sources-dir`. Redirects retain urllib's validation
+Remote sources and every redirect must use `https://raw.githubusercontent.com/`.
+Offline originals must stay within `--sources-dir`. Font outputs, licenses and
+corpora must stay under `assets/`. Manifest paths cannot be absolute, contain
+`..` components or traverse symlinks. Redirects retain urllib's validation
 and loop limits, while their unused response
 bodies are closed without draining. Incomplete, excessive or timed-out sources
 fail before hashing/subsetting and before any asset publication. The five pinned
