@@ -354,7 +354,7 @@ fn finish(
 ) -> Result<(), LimitExceeded> {
     super::index::prepare_cuts(data, &mut result, ledger, alternate)?;
     data.ruby.intervals = super::index::ContainerIndex::new(&result, ledger)?;
-    data.ruby.mark_heights = super::geometry::MarkHeights::new(data);
+    data.ruby.mark_heights = super::geometry::MarkHeights::new(data, ledger)?;
     data.ruby.containers = result;
     Ok(())
 }

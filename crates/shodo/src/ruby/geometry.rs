@@ -5,6 +5,8 @@ use super::measure::{RubyFragmentMeasure, RubyMeasure};
 use crate::geometry::WritingMode;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::hashing::FastMap;
+use crate::limits::ledger::LimitsLedger;
+use crate::limits::{LimitExceeded, LimitKind};
 use crate::line::fragments::{FragmentRecord, GlyphSource, RecordKind};
 use crate::paragraph::ParagraphData;
 use crate::shape::ShapedRun;
@@ -432,13 +434,26 @@ pub(crate) fn record_mark_extents(
 pub(super) struct MarkHeights(Vec<[f32; 2]>);
 
 impl MarkHeights {
-    pub(super) fn new(data: &ParagraphData) -> Self {
+    pub(super) fn new(
+        data: &ParagraphData,
+        ledger: &mut LimitsLedger,
+    ) -> Result<Self, LimitExceeded> {
         if !data
             .styles
             .iter()
             .any(|style| style.text_emphasis.is_some())
         {
-            return Self::default();
+            return Ok(Self::default());
+        }
+        // Reserve one leaf and one internal slot per unit, including the
+        // unused slot at zero. Imported bases also have local byte limits.
+        const BYTES_PER_UNIT: u64 = 2 * size_of::<[f32; 2]>() as u64;
+        for units in data.units.chunk_by(|a, b| a.item == b.item) {
+            ledger.item(
+                units[0].item as usize,
+                LimitKind::AnalysisBytes,
+                (units.len() as u64).saturating_mul(BYTES_PER_UNIT),
+            )?;
         }
         let n = data.units.len();
         let mut tree = vec![[0.0_f32; 2]; 2 * n];
@@ -453,7 +468,7 @@ impl MarkHeights {
         for i in (1..n).rev() {
             tree[i] = std::array::from_fn(|side| tree[2 * i][side].max(tree[2 * i + 1][side]));
         }
-        Self(tree)
+        Ok(Self(tree))
     }
 
     fn maximum(&self, range: &Range<usize>, side: usize) -> f32 {

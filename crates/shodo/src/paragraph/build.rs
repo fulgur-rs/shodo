@@ -500,6 +500,7 @@ impl Paragraph {
         if let Some(first) = &mut data.first_line {
             let alternate = Arc::get_mut(&mut first.data)
                 .expect("new first-line data has one owner before publication");
+            ledger.select_frame(alternate_frame.expect("first-line analysis has owner frame"));
             crate::ruby::prepare::prepare_alternate(
                 alternate,
                 &rubies,
@@ -507,6 +508,7 @@ impl Paragraph {
                 ledger,
                 &first.normal_cursors,
             )?;
+            ledger.select_frame(normal_frame);
         }
         let intrinsic_single_pass_safe = data.first_line.as_ref().is_some_and(|first| {
             first.intrinsic_geometry_reused

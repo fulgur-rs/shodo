@@ -503,7 +503,7 @@ fn mark_height_queries_match_unit_styles_on_both_sides() {
         }
         let paragraph = builder.build(&mut LayoutContext::new(), &fonts).unwrap();
         let data = &paragraph.data;
-        let heights = MarkHeights::new(data);
+        let heights = MarkHeights::new(data, &mut LimitsLedger::new(&limits)).unwrap();
         for start in 0..=data.units.len() {
             let mut expected = [0.0_f32; 2];
             for end in start..=data.units.len() {
@@ -525,4 +525,27 @@ fn mark_height_queries_match_unit_styles_on_both_sides() {
             }
         }
     }
+}
+
+#[test]
+fn mark_height_storage_obeys_the_cumulative_analysis_limit() {
+    let plain = paragraph(1);
+    let marked = paragraph_with_emphasis(1, "abc", WritingMode::HorizontalTb, true);
+    let bytes = 16 * marked.data.units.len() as u64;
+    let mut ledger = LimitsLedger::new(&Limits {
+        max_analysis_bytes: Some(bytes),
+        ..Limits::unlimited()
+    });
+    assert!(
+        MarkHeights::new(&plain.data, &mut ledger)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    MarkHeights::new(&marked.data, &mut ledger).unwrap();
+    let Err(error) = MarkHeights::new(&marked.data, &mut ledger) else {
+        panic!("a second table must exceed the analysis budget");
+    };
+    assert_eq!(error.kind, LimitKind::AnalysisBytes);
+    assert_eq!(error.limit, bytes);
 }
