@@ -794,7 +794,12 @@ fn build_data(
         crate::line::decoration::prepare_widths(&mut boxes, &units, &styles, |item| {
             ledger.item(item, crate::limits::LimitKind::DecorationWork, 1)
         })?;
-    crate::line::decoration::admit_fragments(&boxes, &units, base_level, &styles, ledger)?;
+    // Both datasets admit their own fragments even when shaping is shared.
+    ledger.record_replay(false);
+    let fragments =
+        crate::line::decoration::admit_fragments(&boxes, &units, base_level, &styles, ledger);
+    ledger.record_replay(true);
+    fragments?;
     for (i, unit) in units.iter_mut().enumerate() {
         let index = combine_spans.partition_point(|span| span.text.end <= unit.text.start);
         if let Some(span) = combine_spans.get_mut(index)
