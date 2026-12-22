@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.57](https://github.com/fulgur-rs/shodo/compare/v0.0.56...v0.0.57) - 2026-12-22
+
+### Fixed
+
+- *(paragraph)* charge block strut transitions to the analysis budget
+- *(line)* exclude rebuilt fragment reservations from shaping replay
+- *(shape)* distinguish terminal mappings and deletion-only lookups
+- *(line)* avoid counting cloned continuations at unbreakable box markers
+- *(shape)* preflight GSUB expansion windows and reject incomplete buffers
+- *(ruby)* admit nested base work, merged cells and layout indexes
+- *(line)* budget nested inline fragments and bidi edge placement
+- bound font overrides, spare capacity and shared variation comparisons
+- *(context)* release cached paragraph inputs on shrink
+- *(ruby)* reserve mark height storage against analysis limits
+- *(ruby)* index emphasis mark heights for clipped bases
+
+### Other
+
+- Merge pull request #440 from fulgur-rs/fix/inline-fragment-budgets
+- Merge pull request #443 from fulgur-rs/fix/gsub-window
+- Merge pull request #442 from fulgur-rs/fix/ruby-resource-accounting
+
 ## [0.0.56](https://github.com/fulgur-rs/shodo/compare/v0.0.55...v0.0.56) - 2026-12-21
 
 ### Fixed
