@@ -595,6 +595,19 @@ impl LimitsLedger {
         }
         Ok(())
     }
+    pub(crate) fn remaining_glyphs(&self, item: usize) -> u64 {
+        let mut remaining = u64::MAX;
+        let mut owner = Some(self.item_owner(item));
+        while let Some(i) = owner {
+            let scope = &self.scopes[i];
+            if let Some(cap) = scope.limits.max_shaped_glyphs {
+                remaining = remaining.min(cap.saturating_sub(scope.spent.glyphs));
+            }
+            owner = scope.parent;
+        }
+        remaining
+    }
+
     pub(crate) fn shaping_run_bytes(&self, item: usize, parent: u64) -> u64 {
         let mut budget = parent;
         let mut cursor = Some(self.item_owner(item));

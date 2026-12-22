@@ -200,6 +200,41 @@ fn check_variation_axes(table: &[u8], limits: &Limits) -> Result<(), FontError> 
 /// the number of cache entries the shaper creates. Extension subtables
 /// resolve to exactly one subtable each, so the declared count is exact.
 /// Stops at the first exceeded limit, so the walk is bounded.
+/// Inspect the validated lookup list once per face. Contextual lookups
+/// can invoke any entry, including an extension wrapping MultipleSubst.
+pub(super) fn can_multiply(face: &peniko::FontData) -> bool {
+    let Ok(font) = skrifa::FontRef::from_index(face.data.as_ref(), face.index) else {
+        return true;
+    };
+    let Some(table) = font.table_data(skrifa::raw::types::Tag::new(b"GSUB")) else {
+        return false;
+    };
+    multiple_lookup(table.as_bytes()).unwrap_or(true)
+}
+
+fn multiple_lookup(table: &[u8]) -> Result<bool, FontError> {
+    let list = usize::from(read_u16(table, 8)?);
+    if list == 0 {
+        return Ok(false);
+    }
+    for i in 0..usize::from(read_u16(table, list)?) {
+        let lookup = list + usize::from(read_u16(table, list + 2 + 2 * i)?);
+        match read_u16(table, lookup)? {
+            2 => return Ok(true),
+            7 => {
+                for j in 0..usize::from(read_u16(table, lookup + 4)?) {
+                    let sub = lookup + usize::from(read_u16(table, lookup + 6 + 2 * j)?);
+                    if read_u16(table, sub + 2)? == 2 {
+                        return Ok(true);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 fn count_layout(
     table: &[u8],
     is_subst: bool,

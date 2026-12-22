@@ -259,6 +259,7 @@ struct Layer {
 
 struct LayerState {
     faces: Vec<FontData>,
+    can_multiply: Vec<bool>,
     /// Explicit descriptor faces grouped by CSS's ASCII-insensitive family key.
     family_faces: std::collections::HashMap<String, FamilyFaceIndices>,
     /// First stable slot for each exact blob/face identity.
@@ -381,6 +382,7 @@ impl LayerState {
             }
             self.face_infos.push(info);
             self.descriptors.push(descriptor);
+            self.can_multiply.push(check::can_multiply(&data));
             self.faces.push(data);
             if native_only {
                 self.native_faces.insert(index);
@@ -504,6 +506,7 @@ impl FontCollection {
                     family_faces: Default::default(),
                     face_slots: Default::default(),
                     native_faces: Default::default(),
+                    can_multiply: faces.iter().map(check::can_multiply).collect(),
                     descriptors: vec![None; faces.len()],
                     face_infos: faces.iter().map(matching::face_info).collect(),
                     native: fontique::Collection::new(fontique::CollectionOptions {
@@ -762,12 +765,18 @@ impl FontCollection {
     /// font parser such as Skrifa (`FontRef::from_index`) to read outlines
     /// or tables for the [`FontId`] of a [`crate::GlyphRunView`].
     pub fn font_data(&self, id: FontId) -> Option<FontData> {
+        self.shaping_face(id).map(|(data, _)| data)
+    }
+
+    pub(crate) fn shaping_face(&self, id: FontId) -> Option<(FontData, bool)> {
         #[cfg(test)]
         FONT_DATA_ACQUISITIONS.with(|count| count.set(count.get() + 1));
         if id.layer == self.layer.id {
-            self.state().faces.get(id.index as usize).cloned()
+            let state = self.state();
+            let i = id.index as usize;
+            Some((state.faces.get(i)?.clone(), state.can_multiply[i]))
         } else {
-            self.layer.parent.as_ref().and_then(|p| p.font_data(id))
+            self.layer.parent.as_ref().and_then(|p| p.shaping_face(id))
         }
     }
 

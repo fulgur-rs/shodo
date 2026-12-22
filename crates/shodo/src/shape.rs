@@ -4,6 +4,24 @@
 //! advances. Cluster groups are kept in logical order, with intra-cluster
 //! offsets normalized so public output applies bidi reversal once.
 
+// HarfRust 0.16.2 Buffer::enter sets the maximum glyph count to
+// max(65536, 512 * input length). Re-audit before updating HarfRust.
+const EXPANSION_FACTOR: u64 = 512;
+const MIN_EXPANSION: u64 = 65536;
+
+fn expansion_ceiling(scalars: usize) -> u64 {
+    MIN_EXPANSION.max((scalars as u64).saturating_mul(EXPANSION_FACTOR))
+}
+
+pub(crate) fn expansion_window(remaining: u64) -> Result<usize, LimitExceeded> {
+    Limits::check(
+        Some(remaining),
+        crate::limits::LimitKind::ShapedGlyphs,
+        MIN_EXPANSION,
+    )?;
+    Ok(usize::try_from(remaining / EXPANSION_FACTOR).unwrap_or(usize::MAX))
+}
+
 pub(crate) mod cache;
 mod features;
 pub(crate) use features::FeatureSets;
@@ -798,10 +816,13 @@ fn shape_inputs<'a>(
         let original = input.original;
         let style = &styles[original.style as usize];
         let features = feature_sets.get(original, input.width_feature);
+        let mut can_multiply = false;
         let font_data = original.font.as_ref().map(|found| {
-            fonts
-                .font_data(found.id)
-                .expect("matched face remains retained")
+            let (face, expands) = fonts
+                .shaping_face(found.id)
+                .expect("matched face remains retained");
+            can_multiply = expands;
+            face
         });
         let resolved = original
             .font
@@ -898,6 +919,12 @@ fn shape_inputs<'a>(
             } else {
                 ledger.shaping_run_bytes(input.scalars[start].item as usize, budget)
             };
+            let scalar_cap = if can_multiply {
+                let remaining = ledger.remaining_glyphs(input.scalars[start].item as usize);
+                expansion_window(remaining)?
+            } else {
+                usize::MAX
+            };
             let mut bytes = 0;
             let mut boundary = start;
             while cursor < input.scalars.len() {
@@ -906,7 +933,7 @@ fn shape_inputs<'a>(
                     boundary = cursor;
                 }
                 let next = input.scalars[cursor].c.len_utf8() as u64;
-                if bytes + next > budget && cursor > start {
+                if (bytes + next > budget || cursor - start >= scalar_cap) && cursor > start {
                     if boundary > start {
                         cursor = boundary;
                     } else {
@@ -1029,6 +1056,14 @@ fn shape_inputs<'a>(
                     .plan(Some(&plan)),
             )
             .expect("matching shaping plan and buffer properties");
+            if !buffer.allocation_successful() {
+                let ceiling = expansion_ceiling(scalars.len());
+                return Err(LimitExceeded {
+                    kind: crate::limits::LimitKind::ShapedGlyphs,
+                    limit: ceiling,
+                    actual: ceiling.saturating_add(1),
+                });
+            }
             let mut shaped = buffer;
             #[cfg(test)]
             HARFRUST_SHAPE_CALLS.with(|calls| calls.set(calls.get() + 1));

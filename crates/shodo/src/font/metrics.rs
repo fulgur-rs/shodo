@@ -322,7 +322,7 @@ impl FontCollection {
         let Some(found) = self.match_cluster(query, ch.encode_utf8(&mut encoded)) else {
             return missing;
         };
-        let Some(data) = self.font_data(found.id) else {
+        let Some((data, expands)) = self.shaping_face(found.id) else {
             return missing;
         };
         #[cfg(test)]
@@ -350,6 +350,10 @@ impl FontCollection {
         if upem == 0 {
             return missing;
         }
+        let budget = self.layer.limits.max_shaped_glyphs.unwrap_or(u64::MAX);
+        if expands && crate::shape::expansion_window(budget).is_err() {
+            return missing;
+        }
         let mut buffer = harfrust::Buffer::new();
         buffer.push_str(ch.encode_utf8(&mut encoded));
         buffer.set_direction(harfrust::Direction::LeftToRight);
@@ -363,7 +367,10 @@ impl FontCollection {
         harfrust::shape(&shaper, &mut buffer, harfrust::ShapeOptions::default())
             .expect("configured metric shaping properties");
         let shaped = buffer;
-        if shaped.glyph_positions().is_empty() {
+        if !shaped.allocation_successful()
+            || shaped.len() as u64 > budget
+            || shaped.glyph_positions().is_empty()
+        {
             return missing;
         }
         let mut sat = Saturation::default();
