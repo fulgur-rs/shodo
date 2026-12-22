@@ -16,6 +16,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub(crate) struct RubyData {
     pub(crate) containers: Vec<PreparedRuby>,
+    pub(super) mark_heights: super::geometry::MarkHeights,
     pub(crate) intervals: super::index::ContainerIndex,
 }
 
@@ -353,6 +354,7 @@ fn finish(
 ) -> Result<(), LimitExceeded> {
     super::index::prepare_cuts(data, &mut result, ledger, alternate)?;
     data.ruby.intervals = super::index::ContainerIndex::new(&result, ledger)?;
+    data.ruby.mark_heights = super::geometry::MarkHeights::new(data);
     data.ruby.containers = result;
     Ok(())
 }

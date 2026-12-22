@@ -435,3 +435,94 @@ fn emphasized_sibling_geometry_uses_bounded_interval_queries() {
         }
     }
 }
+
+#[test]
+fn growing_marked_base_probes_use_logarithmic_work_per_cut() {
+    let paragraph = paragraph_with_emphasis(1, &"a".repeat(512), WritingMode::HorizontalTb, true);
+    let data = &paragraph.data;
+    let base = &data.ruby.containers[0].columns[0].units;
+    assert!(base.len() >= 512);
+    let mut sat = Saturation::default();
+    VISITS.with(|n| n.set(0));
+    for end in base.start + 1..=base.end {
+        let range = base.start..end;
+        let ranges = std::slice::from_ref(&range);
+        assert!(mark_thickness(data, ranges, true, &mut sat) > LayoutUnit::ZERO);
+        assert_eq!(
+            mark_thickness(data, ranges, false, &mut sat),
+            LayoutUnit::ZERO
+        );
+    }
+    let visits = VISITS.with(|n| n.get());
+    let levels = data.units.len().ilog2() as usize + 1;
+    assert!(
+        visits > 0 && visits <= 4 * levels * base.len(),
+        "{visits} visits"
+    );
+}
+
+#[test]
+fn mark_height_queries_match_unit_styles_on_both_sides() {
+    use crate::style::{TextEmphasis, TextEmphasisPosition::*, TextEmphasisShape};
+    let limits = Limits::default();
+    let fonts = crate::test_support::fonts::collection(&limits);
+    for mode in [
+        WritingMode::HorizontalTb,
+        WritingMode::VerticalRl,
+        WritingMode::VerticalLr,
+    ] {
+        let mut builder = ParagraphBuilder::new(
+            &ParagraphStyle {
+                writing_mode: mode,
+                ..Default::default()
+            },
+            &limits,
+        );
+        for (i, position) in [OverRight, UnderLeft, OverRight, UnderLeft]
+            .into_iter()
+            .enumerate()
+        {
+            let style = InlineStyle {
+                font_size: 12.0 + 8.0 * i as f32,
+                text_emphasis: Some(TextEmphasis {
+                    shape: TextEmphasisShape::Dot,
+                    filled: true,
+                    position,
+                }),
+                ..Default::default()
+            };
+            builder
+                .open_inline(NodeId(i as u64), &style, Default::default())
+                .push_text(
+                    TextSource::Generated {
+                        node: NodeId(10 + i as u64),
+                    },
+                    "ab",
+                )
+                .close_inline();
+        }
+        let paragraph = builder.build(&mut LayoutContext::new(), &fonts).unwrap();
+        let data = &paragraph.data;
+        let heights = MarkHeights::new(data);
+        for start in 0..=data.units.len() {
+            let mut expected = [0.0_f32; 2];
+            for end in start..=data.units.len() {
+                if end > start {
+                    let style = data.items[data.units[end - 1].item as usize].style as usize;
+                    if let Some(mark) = data.styles[style].text_emphasis {
+                        let side = usize::from(
+                            crate::line::metrics::emphasis_over(mark.position, mode)
+                                == mode.line_over_is_block_end(),
+                        );
+                        expected[side] = expected[side].max(data.style_metrics[style].mark_height);
+                    }
+                }
+                assert_eq!(
+                    std::array::from_fn(|side| heights.maximum(&(start..end), side)),
+                    expected,
+                    "{mode:?} {start}..{end}"
+                );
+            }
+        }
+    }
+}
