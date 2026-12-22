@@ -252,7 +252,8 @@ impl LayoutContext {
     /// shrink, as is the cache of reshaped line-edge windows.
     /// Immutable width tables belong to retained paragraphs and remain with
     /// those owners; shrinking releases only context-owned scalar width state.
-    /// Completed rejected lines are also released on every explicit shrink.
+    /// Every explicit shrink also drops completed rejected lines and the
+    /// context's cached references to paragraph styles and limits.
     /// `shrink_to(0)` also releases any partial line's paragraph reference.
     pub fn shrink_to(&mut self, bytes: usize) {
         // Harfrust does not expose a plan's heap size; dropping the bounded
@@ -261,6 +262,7 @@ impl LayoutContext {
         // A rejected completed line can prolong shared paragraph/font owners.
         // Release it conservatively on any explicit shrink.
         self.completed = None;
+        self.paragraph_inputs = Default::default();
         self.ruby_ranges = Default::default();
         self.ruby_memo = Default::default();
         self.edge_shapes.clear();
