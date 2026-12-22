@@ -172,6 +172,7 @@ class RecordTests(unittest.TestCase):
             page.write_text("// newer committed source\n")
             git("add", ".")
             git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "newer")
+            git("replace", revision, "HEAD")
             page.write_text("// another task's current uncommitted source\n")
             (repo / "untracked.txt").write_text("keep")
             lock = repo / "Cargo.lock"
