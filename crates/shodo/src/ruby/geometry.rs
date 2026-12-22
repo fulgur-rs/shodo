@@ -5,6 +5,8 @@ use super::measure::{RubyFragmentMeasure, RubyMeasure};
 use crate::geometry::WritingMode;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::hashing::FastMap;
+use crate::limits::ledger::LimitsLedger;
+use crate::limits::{LimitExceeded, LimitKind};
 use crate::line::fragments::{FragmentRecord, GlyphSource, RecordKind};
 use crate::paragraph::ParagraphData;
 use crate::shape::ShapedRun;
@@ -425,27 +427,85 @@ pub(crate) fn record_mark_extents(
     }
 }
 
-/// The thickest emphasis mark of the bases on the block-start (`start`) or
-/// block-end side: the height of the mark font. Marks
-/// moved outside the annotations extend this far beyond their edge.
+/// Paragraph-wide range maxima for moved marks. The line's record bounds
+/// tell us which sides have visible marks, but the thickness comes from
+/// unit styles, independent of glyph placement and baseline shifts.
+#[derive(Default)]
+pub(super) struct MarkHeights(Vec<[f32; 2]>);
+
+impl MarkHeights {
+    pub(super) fn new(
+        data: &ParagraphData,
+        ledger: &mut LimitsLedger,
+    ) -> Result<Self, LimitExceeded> {
+        if !data
+            .styles
+            .iter()
+            .any(|style| style.text_emphasis.is_some())
+        {
+            return Ok(Self::default());
+        }
+        // Reserve one leaf and one internal slot per unit, including the
+        // unused slot at zero. Imported bases also have local byte limits.
+        const BYTES_PER_UNIT: u64 = 2 * size_of::<[f32; 2]>() as u64;
+        for units in data.units.chunk_by(|a, b| a.item == b.item) {
+            ledger.item(
+                units[0].item as usize,
+                LimitKind::AnalysisBytes,
+                (units.len() as u64).saturating_mul(BYTES_PER_UNIT),
+            )?;
+        }
+        let n = data.units.len();
+        let mut tree = vec![[0.0_f32; 2]; 2 * n];
+        for (leaf, unit) in tree[n..].iter_mut().zip(&data.units) {
+            let style = data.items[unit.item as usize].style as usize;
+            if let Some(mark) = data.styles[style].text_emphasis {
+                let before =
+                    crate::line::metrics::emphasis_before(mark.position, data.style.writing_mode);
+                leaf[usize::from(!before)] = data.style_metrics[style].mark_height;
+            }
+        }
+        for i in (1..n).rev() {
+            tree[i] = std::array::from_fn(|side| tree[2 * i][side].max(tree[2 * i + 1][side]));
+        }
+        Ok(Self(tree))
+    }
+
+    fn maximum(&self, range: &Range<usize>, side: usize) -> f32 {
+        let n = self.0.len() / 2;
+        if n == 0 {
+            return 0.0;
+        }
+        let (mut left, mut right) = (n + range.start, n + range.end);
+        let mut height = 0.0_f32;
+        while left < right {
+            #[cfg(test)]
+            bounds_tests::visit();
+            if left % 2 == 1 {
+                height = height.max(self.0[left][side]);
+                left += 1;
+            }
+            if right % 2 == 1 {
+                right -= 1;
+                height = height.max(self.0[right][side]);
+            }
+            left /= 2;
+            right /= 2;
+        }
+        height
+    }
+}
+
 fn mark_thickness(
     data: &ParagraphData,
     bases: &[Range<usize>],
     start: bool,
     sat: &mut Saturation,
 ) -> LayoutUnit {
-    let mode = data.style.writing_mode;
-    let mut thickness = 0.0_f32;
-    for unit in bases.iter().flat_map(|range| &data.units[range.clone()]) {
-        let style = data.items[unit.item as usize].style as usize;
-        if let Some(mark) = data.styles[style].text_emphasis
-            && (crate::line::metrics::emphasis_over(mark.position, mode)
-                != mode.line_over_is_block_end())
-                == start
-        {
-            thickness = thickness.max(data.style_metrics[style].mark_height);
-        }
-    }
+    let thickness = bases
+        .iter()
+        .map(|range| data.ruby.mark_heights.maximum(range, usize::from(!start)))
+        .fold(0.0_f32, f32::max);
     LayoutUnit::from_f32_round(thickness, sat)
 }
 
