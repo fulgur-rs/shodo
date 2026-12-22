@@ -49,9 +49,9 @@ pub struct Limits {
     /// Restoring a ruby snapshot charges the new builder's actual key work,
     /// not work already performed to create the immutable snapshot.
     pub max_style_work: Option<u64>,
-    /// Cumulative work units for preparing cloned inline decoration widths
+    /// Cumulative work units for cloned inline widths and bidi edge placement
     /// (2^24), shared across normal, first-line and nested ruby inputs.
-    /// Includes every edge visited for saturated chains.
+    /// Includes saturated chains, isolate controls and repeated edge passes.
     pub max_decoration_work: Option<u64>,
     /// Simultaneously open inline boxes at build time (512).
     pub max_nesting_depth: Option<u64>,

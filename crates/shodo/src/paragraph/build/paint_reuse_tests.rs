@@ -372,6 +372,31 @@ fn build_probe(
     (result, work_counts())
 }
 
+#[test]
+fn inline_fragment_cost_matches_rebuilt_first_line() {
+    let fonts = fonts();
+    let style = font_paint_style();
+    let probe = |cap, reference| {
+        let limits = Limits {
+            max_analysis_bytes: Some(cap),
+            ..Limits::default()
+        };
+        let mut b = ParagraphBuilder::new(&style, &limits);
+        b.open_inline(NodeId(1), &style.root, Default::default())
+            .push_text(TextSource::Generated { node: NodeId(2) }, "hello")
+            .close_inline();
+        build_probe(b, &fonts, reference).0
+    };
+    let mut cap = 0;
+    while let Err(error) = probe(cap, true) {
+        assert_eq!(error.kind, LimitKind::AnalysisBytes);
+        assert!(error.actual > cap);
+        cap = error.actual;
+    }
+    probe(cap, false).unwrap();
+    assert!(probe(cap - 1, false).is_err());
+}
+
 fn line_snapshot(line: &crate::Line) -> String {
     let glyphs = line
         .fragments()

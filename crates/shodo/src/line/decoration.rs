@@ -14,6 +14,94 @@ pub(crate) struct CloneWidth {
     result_saturation: Saturation,
 }
 
+/// Reserve the cost of nested inline fragments before line layout becomes
+/// infallible. A line can start at each unit, with both sets of cloned edges.
+/// Moving an outer edge can join inner parts, so allow one pass per nesting
+/// level plus the final fixed-point check, even for pieces outside the boxes.
+pub(crate) fn admit_fragments(
+    boxes: &[crate::analysis::units::InlineBoxInfo],
+    units: &[crate::analysis::units::Unit],
+    base: u8,
+    styles: &[crate::style::InlineStyle],
+    ledger: &mut crate::limits::ledger::LimitsLedger,
+) -> Result<(), crate::limits::LimitExceeded> {
+    use crate::limits::LimitKind;
+    if boxes.is_empty() {
+        return Ok(());
+    }
+    let mut depth = 0u64;
+    let mut peak = 0;
+    let mut bidi = false;
+    for unit in units {
+        bidi |= unit.level != base;
+        match unit.kind {
+            UnitKind::Open { .. } => {
+                depth += 1;
+                peak = peak.max(depth);
+            }
+            UnitKind::Close { .. } => depth -= 1,
+            _ => {}
+        }
+    }
+    let has_edges = boxes.iter().any(|b| {
+        b.edges.inline_start_total() != 0.0
+            || b.edges.inline_end_total() != 0.0
+            || b.percent_sides != 0
+    });
+    let reversed = boxes.iter().any(|b| {
+        let style = &styles[b.style as usize];
+        (style.direction == crate::geometry::Direction::Rtl) != (base % 2 == 1)
+            || style.text_orientation == crate::style::TextOrientation::Upright
+    });
+    let passes = if has_edges && (bidi || reversed) {
+        peak + 1
+    } else {
+        0
+    };
+    let mut fragments = 0u64;
+    let mut clones = 0u64;
+    for unit in units {
+        let cloned = |i: u32| u64::from(boxes[i as usize].nearest_clone == Some(i));
+        if let UnitKind::Open { box_index } = unit.kind {
+            depth += 1;
+            clones += cloned(box_index);
+        }
+        // Each piece can walk its owner chain per pass. Reissued controls
+        // can scan the cloned prefix and walk a chain at every position.
+        // Consecutive opening/closing markers do not each create a line.
+        // Count their own pieces, and charge cloned continuations at
+        // content units and independently breakable boundaries.
+        let marker = matches!(unit.kind, UnitKind::Open { .. } | UnitKind::Close { .. });
+        let pieces = if marker && unit.break_after == crate::analysis::units::BreakClass::Prohibited
+        {
+            1
+        } else {
+            1 + 2 * clones
+        };
+        let mut work = passes.saturating_mul(pieces).saturating_mul(depth + 1);
+        if matches!(unit.kind, UnitKind::BidiControl) {
+            work = work.saturating_add(depth.saturating_mul(depth + 1));
+        }
+        let item = unit.item as usize;
+        if work != 0 {
+            ledger.item(item, LimitKind::DecorationWork, work)?;
+        }
+        // A retained line may repeat every open box. Reserve a logical
+        // fragment and associated per-fragment vectors for each ancestor.
+        // In logical order consecutive box edges share a single chain.
+        if depth != 0 && (bidi || passes != 0 || !marker) {
+            let bytes = depth.saturating_mul(128);
+            fragments = fragments.saturating_add(bytes);
+            ledger.analysis_item(item, bytes)?;
+        }
+        if let UnitKind::Close { box_index } = unit.kind {
+            depth -= 1;
+            clones -= cloned(box_index);
+        }
+    }
+    ledger.charge(LimitKind::AnalysisBytes, fragments)
+}
+
 /// Prepare width queries once per resolved paragraph dataset. Rare chains
 /// whose intermediate sums saturate are replayed in the original order under
 /// an explicit work budget, so repeated queries remain constant-time.
@@ -646,6 +734,60 @@ mod tests {
             assert_eq!(width(data, boundary, start, &mut sat), LayoutUnit::MAX);
             assert_eq!(sat.saturated, 5);
             assert_eq!(sat.non_finite, 0);
+        }
+    }
+
+    #[test]
+    fn retained_fragment_budget_counts_depth_at_each_content_unit() {
+        let p = nested_with(16, None);
+        let data = &p.data;
+        let limits = Limits {
+            max_analysis_bytes: Some(16 * 128),
+            ..Limits::default()
+        };
+        let mut ledger = crate::limits::ledger::LimitsLedger::new(&limits);
+        let err = admit_fragments(
+            &data.boxes,
+            &data.units,
+            data.base_level,
+            &data.styles,
+            &mut ledger,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, crate::limits::LimitKind::AnalysisBytes);
+    }
+
+    #[test]
+    fn nested_bidi_work_is_admitted_before_layout() {
+        for isolated in [false, true] {
+            let limits = Limits {
+                max_decoration_work: Some(32),
+                ..Limits::default()
+            };
+            let fonts = crate::test_support::fonts::collection(&limits);
+            let paragraph = ParagraphStyle::default();
+            let mut inline = paragraph.root.clone();
+            inline.box_decoration_break = BoxDecorationBreak::Clone;
+            let mut edges = InlineEdges::default();
+            if isolated {
+                inline.unicode_bidi = crate::style::UnicodeBidi::Isolate;
+            } else {
+                edges.padding.inline_start = 1.0;
+            }
+            let mut builder = ParagraphBuilder::new(&paragraph, &limits);
+            for i in 0..4 {
+                builder.open_inline(NodeId(i), &inline, edges);
+            }
+            builder.push_forced_break(NodeId(5));
+            builder.push_text(TextSource::Generated { node: NodeId(6) }, "אב");
+            for _ in 0..4 {
+                builder.close_inline();
+            }
+            let err = builder
+                .build(&mut LayoutContext::new(), &fonts)
+                .err()
+                .unwrap();
+            assert_eq!(err.kind, crate::limits::LimitKind::DecorationWork);
         }
     }
 
