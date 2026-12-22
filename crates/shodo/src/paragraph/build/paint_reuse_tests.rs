@@ -1393,7 +1393,9 @@ fn combined_width_trial_limits_preserve_reference_failure() {
         Some(&LimitExceeded {
             kind: LimitKind::ShapedGlyphs,
             limit: 4,
-            actual: 6
+            // The self-referencing substitution must now be admitted
+            // before the first trial, including transient glyphs.
+            actual: 65_536
         })
     );
     assert_eq!(

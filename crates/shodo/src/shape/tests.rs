@@ -2525,6 +2525,19 @@ fn real_font_pen_splits_before_prefix_overflow() {
 }
 
 #[test]
+fn expansion_windows_fit_the_remaining_glyph_allowance() {
+    use crate::font::Expansion;
+    for cap in [65_536, 65_537, 131_072, 4_194_304] {
+        let count = expansion_window(Expansion::General, false, cap).unwrap();
+        assert!(expansion_ceiling(count) <= cap);
+        assert!(expansion_ceiling(count + 1) > cap);
+    }
+    assert!(expansion_window(Expansion::General, true, 65_535).is_err());
+    assert_eq!(expansion_window(Expansion::Terminal(9), true, 18), Ok(2));
+    assert!(expansion_window(Expansion::Terminal(9), false, 18).is_err());
+}
+
+#[test]
 fn expanded_single_cluster_pen_splits_without_new_breaks() {
     use skrifa::MetadataProvider;
     let bytes = crate::test_support::fonts::LATIN;
@@ -2585,6 +2598,26 @@ fn expanded_single_cluster_pen_splits_without_new_breaks() {
         },
         ..Default::default()
     };
+    // This substitution emits its own input, so repeated applications
+    // require the shaper's full minimum allowance before entering GSUB.
+    let tight = Limits {
+        max_shaped_glyphs: Some(31),
+        ..limits.clone()
+    };
+    let mut limited = crate::ParagraphBuilder::new(&style, &tight);
+    limited.push_text(
+        crate::node::TextSource::Generated {
+            node: crate::node::NodeId(1),
+        },
+        "a",
+    );
+    HARFRUST_SHAPE_CALLS.with(|n| n.set(0));
+    let error = limited
+        .build(&mut crate::LayoutContext::new(), &fonts)
+        .err()
+        .unwrap();
+    assert_eq!(error.kind, crate::limits::LimitKind::ShapedGlyphs);
+    assert_eq!(HARFRUST_SHAPE_CALLS.with(|n| n.get()), 0);
     let mut b = crate::ParagraphBuilder::new(&style, &limits);
     b.push_text(
         crate::node::TextSource::Generated {

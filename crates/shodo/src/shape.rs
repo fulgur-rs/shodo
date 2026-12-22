@@ -13,13 +13,23 @@ fn expansion_ceiling(scalars: usize) -> u64 {
     MIN_EXPANSION.max((scalars as u64).saturating_mul(EXPANSION_FACTOR))
 }
 
-pub(crate) fn expansion_window(remaining: u64) -> Result<usize, LimitExceeded> {
+pub(crate) fn expansion_window(
+    expansion: crate::font::Expansion,
+    ascii: bool,
+    remaining: u64,
+) -> Result<usize, LimitExceeded> {
+    use crate::font::Expansion;
+    let (minimum, factor) = match expansion {
+        Expansion::None => return Ok(usize::MAX),
+        Expansion::Terminal(n) if ascii => (u64::from(n), u64::from(n)),
+        _ => (MIN_EXPANSION, EXPANSION_FACTOR),
+    };
     Limits::check(
         Some(remaining),
         crate::limits::LimitKind::ShapedGlyphs,
-        MIN_EXPANSION,
+        minimum,
     )?;
-    Ok(usize::try_from(remaining / EXPANSION_FACTOR).unwrap_or(usize::MAX))
+    Ok(usize::try_from(remaining / factor).unwrap_or(usize::MAX))
 }
 
 pub(crate) mod cache;
@@ -816,12 +826,12 @@ fn shape_inputs<'a>(
         let original = input.original;
         let style = &styles[original.style as usize];
         let features = feature_sets.get(original, input.width_feature);
-        let mut can_multiply = false;
+        let mut expansion = crate::font::Expansion::None;
         let font_data = original.font.as_ref().map(|found| {
             let (face, expands) = fonts
                 .shaping_face(found.id)
                 .expect("matched face remains retained");
-            can_multiply = expands;
+            expansion = expands;
             face
         });
         let resolved = original
@@ -910,6 +920,8 @@ fn shape_inputs<'a>(
         // may also end right before one.
         let bidi_controls =
             icu_properties::CodePointSetData::new::<icu_properties::props::BidiControl>();
+        let ascii = matches!(expansion, crate::font::Expansion::Terminal(_))
+            && input.scalars.iter().all(|s| s.c.is_ascii());
         let mut cursor = 0;
         while cursor < input.scalars.len() {
             let start = cursor;
@@ -919,9 +931,13 @@ fn shape_inputs<'a>(
             } else {
                 ledger.shaping_run_bytes(input.scalars[start].item as usize, budget)
             };
-            let scalar_cap = if can_multiply {
-                let remaining = ledger.remaining_glyphs(input.scalars[start].item as usize);
-                expansion_window(remaining)?
+            let scalar_cap = if !matches!(expansion, crate::font::Expansion::None) {
+                let (remaining, used) = ledger.remaining_glyphs(input.scalars[start].item as usize);
+                expansion_window(expansion, ascii, remaining).map_err(|mut error| {
+                    error.actual = error.actual.saturating_add(used);
+                    error.limit = error.limit.saturating_add(used);
+                    error
+                })?
             } else {
                 usize::MAX
             };

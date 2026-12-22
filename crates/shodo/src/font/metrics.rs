@@ -351,7 +351,7 @@ impl FontCollection {
             return missing;
         }
         let budget = self.layer.limits.max_shaped_glyphs.unwrap_or(u64::MAX);
-        if expands && crate::shape::expansion_window(budget).is_err() {
+        if crate::shape::expansion_window(expands, ch.is_ascii(), budget).is_err() {
             return missing;
         }
         let mut buffer = harfrust::Buffer::new();
