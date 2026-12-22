@@ -175,10 +175,8 @@ jobs:
 
   coverage:
     runs-on: ubuntu-latest
-    # ci.yml has no workflow-level permissions; Codecov OIDC needs id-token.
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v4.4.0
       - name: Install Fontconfig development files
@@ -207,7 +205,29 @@ jobs:
           name: lcov
           path: lcov.info
           if-no-files-found: error
-      # Fork pull requests get no OIDC token, so a failed upload must not fail CI.
+      - name: Upload pull request coverage without credentials
+        if: github.event_name == 'pull_request'
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          files: lcov.info
+          fail_ci_if_error: false
+
+  publish-coverage:
+    needs: coverage
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - name: Download this run's coverage report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name lcov
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7.1.1
         with:

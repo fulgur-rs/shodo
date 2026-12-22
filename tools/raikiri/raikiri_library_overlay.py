@@ -38,7 +38,7 @@ def prepare_library(spike, raikiri, destination):
     if destination == raikiri or raikiri in destination.parents:
         raise ValueError("library output must be outside the upstream checkout")
     provenance = layout.prepare(spike, destination)
-    archive = subprocess.check_output(["git", "archive", layout.RAIKIRI_REVISION], cwd=raikiri)
+    archive = subprocess.check_output(["git", "--no-replace-objects", "archive", layout.RAIKIRI_REVISION], cwd=raikiri)
     upstream = destination / "raikiri"
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         if any(not (m.isfile() or m.isdir()) for m in tar.getmembers()):

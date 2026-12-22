@@ -141,7 +141,7 @@ def prepare(spike, destination, *, expose_layout_boundary=True):
     if destination == spike or spike in destination.parents:
         raise ValueError("benchmark output must be outside the protected spike")
     def git(*args):
-        return subprocess.check_output(["git", *args], cwd=spike)
+        return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=spike)
     def fingerprint():
         return (git("rev-parse", "HEAD").decode().strip(), sha(git("status", "--porcelain")),
                 sha(git("diff", "--binary", "HEAD")))
