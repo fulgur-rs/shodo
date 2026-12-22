@@ -68,7 +68,16 @@ pub(crate) fn admit_fragments(
         }
         // Each piece can walk its owner chain per pass. Reissued controls
         // can scan the cloned prefix and walk a chain at every position.
-        let pieces = 1 + 2 * clones;
+        // Consecutive opening/closing markers do not each create a line.
+        // Count their own pieces, and charge cloned continuations at
+        // content units and independently breakable boundaries.
+        let marker = matches!(unit.kind, UnitKind::Open { .. } | UnitKind::Close { .. });
+        let pieces = if marker && unit.break_after == crate::analysis::units::BreakClass::Prohibited
+        {
+            1
+        } else {
+            1 + 2 * clones
+        };
         let mut work = passes.saturating_mul(pieces).saturating_mul(depth + 1);
         if matches!(unit.kind, UnitKind::BidiControl) {
             work = work.saturating_add(depth.saturating_mul(depth + 1));
@@ -80,11 +89,7 @@ pub(crate) fn admit_fragments(
         // A retained line may repeat every open box. Reserve a logical
         // fragment and associated per-fragment vectors for each ancestor.
         // In logical order consecutive box edges share a single chain.
-        if depth != 0
-            && (bidi
-                || passes != 0
-                || !matches!(unit.kind, UnitKind::Open { .. } | UnitKind::Close { .. }))
-        {
+        if depth != 0 && (bidi || passes != 0 || !marker) {
             let bytes = depth.saturating_mul(128);
             fragments = fragments.saturating_add(bytes);
             ledger.analysis_item(item, bytes)?;
