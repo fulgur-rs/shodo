@@ -677,6 +677,20 @@ impl LimitsLedger {
             reach: Reach::Local,
         })
     }
+    /// Reserve repeated owner walks before the first raw analysis charge.
+    /// Each imported base adds one owner for the item and its text. Charging
+    /// by source bytes also covers text split into many separate shape items.
+    pub(crate) fn admit_base_work(&mut self, bytes: u64) -> Result<(), LimitExceeded> {
+        let depth = self.frames[self.frame].stack.len() as u64;
+        if depth > 0 {
+            self.current(
+                LimitKind::RubyCutWork,
+                depth.saturating_mul(bytes.saturating_add(1)),
+            )?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn analysis_raw(&mut self, bytes: u64) -> Result<(), LimitExceeded> {
         self.local(
             self.frames[self.frame].current,

@@ -97,6 +97,7 @@ impl Cost {
                 RawItem::Text { range, .. } => u64::from(range.end - range.start),
                 _ => 0,
             };
+            ledger.admit_base_work(bytes)?;
             ledger.analysis_raw(bytes.saturating_add(crate::logical::WORD))?;
             ledger.after_raw(item);
         }

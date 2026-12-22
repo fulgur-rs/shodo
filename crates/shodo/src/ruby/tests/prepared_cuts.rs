@@ -115,6 +115,35 @@ fn cut_work_input(limits: &Limits, first_line: bool) -> ParagraphBuilder {
 }
 
 #[test]
+fn ruby_reserves_merged_cells_even_without_internal_cuts() {
+    let s = style("Shodo Fixture CJK");
+    let mut input = cut_work_ruby();
+    for level in &mut input.levels {
+        level.annotations[0].span = RubySpan::Columns(0..64);
+    }
+    let bases = vec![
+        RubyBase {
+            node: NodeId(9),
+            content: content(9, "日", &s),
+            align: RubyAlign::Start
+        };
+        64
+    ];
+    let limits = Limits {
+        max_ruby_cut_work: Some(3000),
+        ..Limits::default()
+    };
+    let mut builder = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+    builder.push_ruby(NodeId(1), &s, Ruby::new(bases, input.levels).unwrap());
+    let err = builder
+        .build(&mut LayoutContext::new(), &fonts())
+        .err()
+        .unwrap();
+    assert_eq!(err.kind, crate::limits::LimitKind::RubyCutWork);
+    assert!(err.actual >= 4096);
+}
+
+#[test]
 fn rejected_ruby_cuts_are_bounded_before_search() {
     let fonts = fonts();
     let limits = Limits {

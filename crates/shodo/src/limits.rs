@@ -19,7 +19,8 @@ pub struct Limits {
     /// allocator overhead or unused capacity.
     pub max_mapping_bytes: Option<u64>,
     /// Analysis data and scratch space reserved for normal, first-line and
-    /// nested paragraphs (128 MiB). Reservations add up even after scratch is
+    /// nested paragraphs (128 MiB), including 4096 logical bytes per unit
+    /// for deferred layout indexes in paragraphs containing ruby. Reservations add up even after scratch is
     /// discarded or copied for replay. Does not include allocator overhead,
     /// unused capacity or bounded temporary data. This is not a process memory
     /// limit.
@@ -59,6 +60,8 @@ pub struct Limits {
     /// Work budget for matching ruby readings to base text (2^23). Shared
     /// by normal, first-line and nested ruby. Work is reserved for both the
     /// counting and building passes, including candidates later rejected.
+    /// Also covers imported base owner walks and the column-by-level
+    /// work of measuring and placing merged annotations.
     /// These are work units, not CPU instruction counts; `None` disables
     /// this limit.
     pub max_ruby_cut_work: Option<u64>,

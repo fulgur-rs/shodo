@@ -333,14 +333,32 @@ pub(crate) fn prepare_alternate(
     finish(data, result, ledger, Some((normal, parent_cursors)))
 }
 
+/// A single ruby can trigger whole-paragraph indexes at layout time.
+/// Reserve logical space for the two metric and content trees (each up
+/// to four nodes per unit), auxiliary profiles, spacing and neighbor data.
+/// The alternate dataset reserves its own indexes.
+fn reserve_layout_indexes(units: usize, ledger: &mut LimitsLedger) -> Result<(), LimitExceeded> {
+    const INDEX_BYTES_PER_UNIT: u64 = 4096;
+    ledger.charge(
+        LimitKind::AnalysisBytes,
+        (units as u64).saturating_mul(INDEX_BYTES_PER_UNIT),
+    )
+}
+
 /// Charge each input's metadata items, then build its unprepared container.
 fn charged_containers(
     data: &ParagraphData,
     inputs: &[RubyInput],
     ledger: &mut LimitsLedger,
 ) -> Result<Vec<PreparedRuby>, LimitExceeded> {
+    reserve_layout_indexes(data.units.len(), ledger)?;
     for (index, input) in inputs.iter().enumerate() {
-        ledger.container(index, input.normalized.metadata_items)?;
+        let normalized = &input.normalized;
+        ledger.container(index, normalized.metadata_items)?;
+        // A merged reading can span the entire base without creating any
+        // interior cuts. Both measurement and placement visit those cells.
+        let cells = (normalized.bases.len() as u64).saturating_mul(normalized.levels.len() as u64);
+        ledger.container_cost(index, LimitKind::RubyCutWork, cells.saturating_mul(2))?;
     }
     Ok(containers(data, inputs))
 }
@@ -357,4 +375,16 @@ fn finish(
     data.ruby.mark_heights = super::geometry::MarkHeights::new(data, ledger)?;
     data.ruby.containers = result;
     Ok(())
+}
+
+#[test]
+fn layout_index_reservations_are_cumulative() {
+    let mut ledger = LimitsLedger::new(&Limits {
+        max_analysis_bytes: Some(8192),
+        ..Limits::default()
+    });
+    reserve_layout_indexes(2, &mut ledger).unwrap();
+    let err = reserve_layout_indexes(1, &mut ledger).unwrap_err();
+    assert_eq!(err.kind, LimitKind::AnalysisBytes);
+    assert_eq!(err.actual, 12288);
 }
