@@ -452,3 +452,22 @@ fn nested_trial_commit_preserves_inner_producer_boundaries_in_outer_journal() {
         })
     );
 }
+
+#[test]
+fn nested_base_work_counts_item_and_source_bytes_at_each_depth() {
+    let limits = Limits {
+        max_ruby_cut_work: Some(8),
+        ..Limits::unlimited()
+    };
+    let mut ledger = LimitsLedger::new(&limits);
+    ledger.frames[0].stack.extend([0, 0]);
+    ledger.admit_base_work(3).unwrap();
+    assert_eq!(
+        ledger.admit_base_work(0),
+        Err(LimitExceeded {
+            kind: LimitKind::RubyCutWork,
+            limit: 8,
+            actual: 10,
+        })
+    );
+}
