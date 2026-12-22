@@ -783,13 +783,18 @@ fn build_data(
         base_level,
         &breaks,
     );
+    // Both datasets rebuild struts, even when they share shaping.
+    ledger.record_replay(false);
     let block_struts = block_struts(
         &processed.items,
         &styles,
         &style_metrics,
         (root_line_extents, root_font_extents),
         &style,
+        ledger,
     );
+    ledger.record_replay(true);
+    let block_struts = block_struts?;
     let clone_widths =
         crate::line::decoration::prepare_widths(&mut boxes, &units, &styles, |item| {
             ledger.item(item, crate::limits::LimitKind::DecorationWork, 1)
@@ -1076,16 +1081,22 @@ fn block_struts(
     style_metrics: &[crate::line::font_metrics::StyleMetrics],
     root: ((f32, f32), (f32, f32)),
     style: &ParagraphStyle,
-) -> Vec<BlockStrut> {
+    ledger: &mut LimitsLedger,
+) -> Result<Vec<BlockStrut>, LimitExceeded> {
     let mut struts = Vec::new();
     let mut current = None;
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let crate::analysis::ItemKind::BlockInInline { strut } = item.kind else {
             continue;
         };
         if strut == current {
             continue;
         }
+        ledger.item(
+            index,
+            crate::limits::LimitKind::AnalysisBytes,
+            std::mem::size_of::<BlockStrut>() as u64,
+        )?;
         current = strut;
         let (line, font) = strut.map_or(root, |s| {
             let s = s as usize;
@@ -1106,7 +1117,7 @@ fn block_struts(
             font,
         });
     }
-    struts
+    Ok(struts)
 }
 
 #[cfg(test)]

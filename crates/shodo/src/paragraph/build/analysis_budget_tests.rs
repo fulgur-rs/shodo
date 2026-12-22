@@ -493,3 +493,37 @@ fn analysis_budget_disabled_preserves_unicode_analysis() {
         assert_eq!(state.normal.breaks.caret_cuts, [3, 4, 7, 8, 11]);
     }
 }
+
+#[test]
+fn block_struts_charge_only_state_changes_in_each_dataset() {
+    let fonts = crate::test_support::fonts::collection(&Limits::default());
+    let mut style = ParagraphStyle::default();
+    style.first_line = Some(style.root.clone());
+    let probe = |alternate: bool, cap| {
+        let limits = Limits {
+            max_analysis_bytes: Some(cap),
+            ..Default::default()
+        };
+        let mut b = ParagraphBuilder::new(&style, &limits);
+        for i in 0..4 {
+            if alternate && i % 2 == 1 {
+                b.push_block_in_inline(NodeId(i));
+            } else {
+                b.push_block_in_inline_with_strut(NodeId(i), &style.root);
+            }
+        }
+        b.build(&mut crate::LayoutContext::new(), &fonts)
+    };
+    let mut cap = 0;
+    while let Err(error) = probe(false, cap) {
+        assert_eq!(error.kind, LimitKind::AnalysisBytes);
+        assert!(error.actual > cap);
+        cap = error.actual;
+    }
+    // Three additional transitions in each of the two datasets.
+    let exact = cap + 6 * std::mem::size_of::<BlockStrut>() as u64;
+    let error = probe(true, exact - 1).unwrap_err();
+    assert_eq!(error.kind, LimitKind::AnalysisBytes);
+    assert_eq!(error.actual, exact);
+    probe(true, exact).unwrap();
+}
