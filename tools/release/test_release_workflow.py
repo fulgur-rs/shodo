@@ -194,6 +194,7 @@ shutil.copyfile(os.environ['SOURCE_ARCHIVE'], sys.argv[sys.argv.index('--output'
         self.assertIn('--fail', args)
         self.assertEqual(args[args.index('--proto') + 1], '=https')
         self.assertEqual(args[args.index('--proto-redir') + 1], '=https')
+        self.assertEqual(int(args[args.index('--max-filesize') + 1]), 64 * 1024 * 1024)
 
     def test_replaced_archive_is_rejected_before_binary_execution(self):
         self.make_archive()
