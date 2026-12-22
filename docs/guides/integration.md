@@ -281,7 +281,9 @@ Callers enumerating all `Limits` fields must also supply `max_style_work`.
 `Limits::max_decoration_work` bounds cumulative preparation of cloned inline
 decoration widths across normal, first-line and nested ruby inputs. It defaults
 to 2^24 units, including the ancestor visits needed when intermediate width
-additions would saturate. Imported ruby bases also retain their local limit.
+additions would saturate. The build also reserves work for nested isolate
+controls and repeated bidi edge placement. Each content unit reserves 128 logical
+analysis bytes per enclosing inline box for retained line fragments. Imported ruby bases also retain their local limit.
 Exceeding it rejects the build with `LimitKind::DecorationWork`;
 `None` disables the limit. Prepared summaries are charged to the analysis-byte
 budget and allow subsequent width queries without walking clone ancestors.
