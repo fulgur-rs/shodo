@@ -20,7 +20,7 @@ install_dir=$(mktemp -d "$RUNNER_TEMP/release-plz.XXXXXX")
 trap 'rm -rf -- "$install_dir"' EXIT
 archive="$install_dir/release-plz.tar.gz"
 curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --retry 3 --connect-timeout 30 --max-time 120 --output "$archive" \
+    --retry 3 --connect-timeout 30 --max-time 120 --max-filesize 67108864 --output "$archive" \
     "https://github.com/release-plz/release-plz/releases/download/release-plz-v${release_plz_version}/release-plz-x86_64-unknown-linux-gnu.tar.gz"
 printf '%s  %s\n' "$release_plz_sha256" "$archive" | sha256sum --check
 tar -xzf "$archive" -C "$install_dir" release-plz
