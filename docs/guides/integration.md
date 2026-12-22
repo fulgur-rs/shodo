@@ -401,8 +401,9 @@ retained run instances and a metadata allowance; it does not measure allocator
 overhead or process RSS. A single window costing more than 1K glyph-equivalents
 is not retained. When full, the cache keeps resident results and declines new
 ones until the paragraph changes or the cache is cleared; no word cache is retained.
-`shrink_to(bytes)` drops all plans and that window cache and caps the combined
-accounted scratch/partial-line buffers, preferring scratch when it fits. It does
+`shrink_to(bytes)` drops all plans, the window cache, and the context's cached
+references to paragraph styles and limits. It caps the combined accounted
+scratch/partial-line buffers, preferring scratch when it fits. It does
 not measure separately shared paragraph/font allocations. Shaping also releases
 scratch exceeding the current run budget's conservative storage bound. See the
 [measurement record](../records/shaping-measurements.md) and

@@ -43,6 +43,27 @@ fn paragraphs_of_one_style_and_limits_share_them() {
 }
 
 #[test]
+fn shrink_releases_cached_paragraph_inputs() {
+    for bytes in [0, 1024] {
+        let mut cx = LayoutContext::new();
+        let mut style = style();
+        let limits = Limits::default();
+        let first = build(&mut cx, &style, &limits, "Item 1");
+        style.root.font_size += 1.0;
+        let second = build(&mut cx, &style, &limits, "Item 2");
+        let first_style = Arc::downgrade(&first.data.style);
+        let second_style = Arc::downgrade(&second.data.style);
+        let cached_limits = Arc::downgrade(&second.data.limits);
+        drop((first, second));
+
+        cx.shrink_to(bytes);
+        assert!(first_style.upgrade().is_none());
+        assert!(second_style.upgrade().is_none());
+        assert!(cached_limits.upgrade().is_none());
+    }
+}
+
+#[test]
 fn a_paragraph_of_another_style_or_limits_keeps_its_own() {
     let (style, limits) = (style(), Limits::default());
     let mut cx = LayoutContext::new();
