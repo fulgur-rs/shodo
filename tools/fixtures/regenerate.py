@@ -10,11 +10,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 FONTTOOLS_VERSION = '4.61.1'
 FONT_BUDGET = 768 * 1024
+SOURCE_ORIGIN = 'https://raw.githubusercontent.com'
 SOURCE_MAX_BYTES = 32 * 1024 * 1024
 SOURCE_TRANSFER_SECONDS = 60
 SOURCE_CHUNK_BYTES = 64 * 1024
@@ -27,6 +27,7 @@ import sys
 spec = importlib.util.spec_from_file_location('_fixture_source', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+module.SOURCE_ORIGIN = sys.argv[5]
 try:
     module._copy_source(sys.argv[2], sys.argv[3] == 'remote', int(sys.argv[4]), sys.stdout.buffer)
 except module._SourceTooLarge:
@@ -67,11 +68,10 @@ class _RedirectWithoutBody(HTTPRedirectHandler):
 
 
 def _require_http_source(location):
-    # FTP welcome/control replies can accumulate before a bounded body reader
-    # runs. Keep remote sources and every redirect on HTTP(S); offline originals
-    # remain available through --sources-dir.
-    if urlsplit(location).scheme not in ('http', 'https'):
-        raise ValueError('remote font sources require HTTP or HTTPS')
+    # The checked-in sources all use this exact HTTPS origin. Check the
+    # literal authority boundary before urllib opens each request.
+    if not location.startswith(SOURCE_ORIGIN + '/'):
+        raise ValueError('remote font sources require the pinned HTTPS origin')
 
 
 def _copy_bounded(stream, output, max_bytes):
@@ -113,7 +113,7 @@ def _read_source(location, remote=False):
     # disposable process; only a successful, bounded payload reaches hashing.
     deadline = time.monotonic() + SOURCE_TRANSFER_SECONDS
     command = [sys.executable, '-B', '-c', _SOURCE_WORKER, str(Path(__file__).resolve()),
-               str(location), 'remote' if remote else 'local', str(SOURCE_MAX_BYTES)]
+               str(location), 'remote' if remote else 'local', str(SOURCE_MAX_BYTES), SOURCE_ORIGIN]
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as worker:
         try:
@@ -144,10 +144,32 @@ def validate_source(data, expected):
         raise ValueError('source checksum mismatch')
 
 
+def _confined(root, name):
+    relative = Path(name)
+    if relative.anchor or not relative.parts or '..' in relative.parts:
+        raise ValueError(f'invalid fixture path: {name}')
+    path = root
+    for part in relative.parts:
+        path = path / part
+        if path.is_symlink():
+            raise ValueError(f'symlink in fixture path: {name}')
+    return path
+
+
+def _asset(root, name):
+    path = _confined(root, name)
+    if not path.is_relative_to(root / 'assets'):
+        raise ValueError(f'outside fixture assets: {name}')
+    return path
+
+
 def read_manifest(root):
-    manifest = json.loads((root / 'assets/manifest.json').read_text(encoding="utf-8"))
+    manifest = json.loads(_asset(root, 'assets/manifest.json').read_text(encoding="utf-8"))
     if manifest['format_version'] != 1:
         raise ValueError('unsupported manifest version')
+    for entry in manifest['fonts']:
+        if _asset(root, entry['path']).suffix.lower() not in ('.ttf', '.otf'):
+            raise ValueError('expected a fixture font path')
     return manifest
 
 
@@ -155,7 +177,7 @@ def check_assets(root):
     manifest = read_manifest(root)
     total = 0
     for entry in manifest['fonts']:
-        data = (root / entry['path']).read_bytes()
+        data = _asset(root, entry['path']).read_bytes()
         total += len(data)
         if digest(data) != entry['sha256']:
             raise ValueError(f"{entry['id']}: asset checksum mismatch")
@@ -163,7 +185,7 @@ def check_assets(root):
             raise ValueError(f"{entry['id']}: size or face index mismatch")
         if data[:4] not in (b'OTTO', b'\x00\x01\x00\x00'):
             raise ValueError(f"{entry['id']}: not a standalone sfnt")
-        if 'OFL' not in (root / entry['license']).read_text(encoding="utf-8"):
+        if 'OFL' not in _asset(root, entry['license']).read_text(encoding="utf-8"):
             raise ValueError(f"{entry['id']}: license notice missing")
     if total > FONT_BUDGET:
         raise ValueError('fixture font budget exceeds 768KiB')
@@ -219,9 +241,9 @@ def rebuild(root, sources_dir=None, update=False):
         if sources_dir is None:
             data = _read_source(entry['source_url'], remote=True)
         else:
-            data = _read_source(sources_dir / entry['source_file'])
+            data = _read_source(_confined(sources_dir, entry['source_file']))
         validate_source(data, entry['source_sha256'])
-        cases = json.loads((root / entry.get('corpus', 'assets/cases.json')).read_text(encoding='utf-8'))
+        cases = json.loads(_asset(root, entry.get('corpus', 'assets/cases.json')).read_text(encoding='utf-8'))
         result = subset_font(data, entry, cases)
         if not update and digest(result) != entry['sha256']:
             raise ValueError(f"{entry['id']}: rebuilt checksum mismatch")
@@ -230,13 +252,13 @@ def rebuild(root, sources_dir=None, update=False):
         raise ValueError('fixture font budget exceeds 768KiB')
     if update:
         for entry, data in outputs:
-            destination = root / entry['path']
+            destination = _asset(root, entry['path'])
             with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as staged:
                 staged.write(data)
                 name = staged.name
             os.replace(name, destination)
             entry['sha256'], entry['size'] = digest(data), len(data)
-        (root / 'assets/manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        _asset(root, 'assets/manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     print('All pinned subsets reproduced' + (' and explicitly updated.' if update else ' without modifying assets.'))
 
 

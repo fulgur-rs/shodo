@@ -14,6 +14,28 @@ _spec.loader.exec_module(regenerate)
 
 
 class RegenerationTests(unittest.TestCase):
+    def test_manifest_paths_stay_under_their_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets = root / 'assets'
+            assets.mkdir()
+            outside = root / 'outside.ttf'
+            outside.write_bytes(b'original')
+            (assets / 'link').symlink_to(root, target_is_directory=True)
+            (assets / 'alias.ttf').symlink_to(outside)
+            for name in [str(outside), 'outside.ttf', 'assets/../outside.ttf',
+                         'assets/link/outside.ttf', 'assets/alias.ttf', 'assets/manifest.json']:
+                with self.subTest(name=name):
+                    (assets / 'manifest.json').write_text(json.dumps({
+                        'format_version': 1, 'fonts': [{'path': name}],
+                    }), encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        regenerate.rebuild(root, assets, update=True)
+            for source in ['../outside.ttf', str(outside), 'link/outside.ttf', 'alias.ttf']:
+                with self.assertRaises(ValueError):
+                    regenerate._confined(assets, source)
+            self.assertEqual(outside.read_bytes(), b'original')
+
     def test_checked_in_artifacts_are_complete_and_bounded(self):
         root = Path(__file__).resolve().parents[2] / 'dev' / 'fixtures'
         regenerate.check_assets(root)
