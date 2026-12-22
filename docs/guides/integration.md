@@ -409,7 +409,15 @@ scratch exceeding the current run budget's conservative storage bound. See the
 [measurement record](../records/shaping-measurements.md) and
 [historical harfrust status proposal](../records/harfrust-shaping-status-proposal.md).
 
-Shodo uses HarfRust 0.16. `FontCollection::shaper_data(id)` returns an
+Before shaping a face with GSUB multiple substitutions, Shodo limits the
+input window so HarfRust's transient glyph ceiling fits the remaining
+`max_shaped_glyphs` budget. General substitutions require room for at least
+65,536 glyphs and up to 512 per input scalar. This conservative check can
+reject a run even when its final output would fit. A single non-recursive
+substitution on ASCII uses its known expansion length. Font unit queries
+fall back to their default advance if the budget is insufficient.
+
+Shodo pins HarfRust 0.16.2 for these buffer limits. `FontCollection::shaper_data(id)` returns an
 `Arc<harfrust::Font>` containing shared font bytes and layout caches. This replaces
 the earlier `Arc<harfrust::ShaperData>` return type. For direct shaping, construct
 `harfrust::ShaperFont::new(&font)` and pass a mutable `harfrust::Buffer` to

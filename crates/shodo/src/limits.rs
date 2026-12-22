@@ -56,6 +56,8 @@ pub struct Limits {
     /// Simultaneously open inline boxes at build time (512).
     pub max_nesting_depth: Option<u64>,
     /// Glyphs per paragraph build and reshape output (2^22).
+    /// General GSUB multiple substitutions require room for at least
+    /// 65,536 transient glyphs before shaping, even for a short run.
     pub max_shaped_glyphs: Option<u64>,
     /// Work budget for matching ruby readings to base text (2^23). Shared
     /// by normal, first-line and nested ruby. Work is reserved for both the

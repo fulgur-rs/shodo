@@ -195,6 +195,91 @@ fn check_variation_axes(table: &[u8], limits: &Limits) -> Result<(), FontError> 
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Expansion {
+    None,
+    Terminal(u16),
+    General,
+}
+
+/// A single substitution whose output never matches its input can
+/// expand a glyph only once, even if several features use the lookup.
+fn terminal_substitution(table: &[u8], sub: usize) -> Result<Expansion, FontError> {
+    let coverage = sub + usize::from(read_u16(table, sub + 2)?);
+    if read_u16(table, sub)? != 1
+        || read_u16(table, sub + 4)? != 1
+        || read_u16(table, coverage)? != 1
+        || read_u16(table, coverage + 2)? != 1
+    {
+        return Ok(Expansion::General);
+    }
+    let source = read_u16(table, coverage + 4)?;
+    let seq = sub + usize::from(read_u16(table, sub + 6)?);
+    let len = read_u16(table, seq)?;
+    for i in 0..usize::from(len) {
+        if read_u16(table, seq + 2 + i * 2)? == source {
+            return Ok(Expansion::General);
+        }
+    }
+    Ok(Expansion::Terminal(len.max(1)))
+}
+
+/// Inspect the validated lookup list once per face. Contextual lookups
+/// can invoke any entry, including an extension wrapping MultipleSubst.
+pub(super) fn expansion(face: &peniko::FontData) -> Expansion {
+    let Ok(font) = skrifa::FontRef::from_index(face.data.as_ref(), face.index) else {
+        return Expansion::General;
+    };
+    let Some(table) = font.table_data(skrifa::raw::types::Tag::new(b"GSUB")) else {
+        return Expansion::None;
+    };
+    multiple_lookup(table.as_bytes()).unwrap_or(Expansion::General)
+}
+
+fn multiple_lookup(table: &[u8]) -> Result<Expansion, FontError> {
+    let list = usize::from(read_u16(table, 8)?);
+    if list == 0 {
+        return Ok(Expansion::None);
+    }
+    // Emoji fonts also use MultipleSubst solely for deletion. Bound the
+    // additional sequence inspection independently of aliased offsets.
+    let mut remaining = 1024usize;
+    let count = usize::from(read_u16(table, list)?);
+    for i in 0..count {
+        let lookup = list + usize::from(read_u16(table, list + 2 + 2 * i)?);
+        let kind = read_u16(table, lookup)?;
+        if !matches!(kind, 2 | 7) {
+            continue;
+        }
+        let subtables = usize::from(read_u16(table, lookup + 4)?);
+        for j in 0..subtables {
+            let sub = lookup + usize::from(read_u16(table, lookup + 6 + 2 * j)?);
+            if kind == 7 {
+                if read_u16(table, sub + 2)? == 2 {
+                    return Ok(Expansion::General);
+                }
+                continue;
+            }
+            let sequences = usize::from(read_u16(table, sub + 4)?);
+            if sequences > remaining {
+                return Ok(Expansion::General);
+            }
+            remaining -= sequences;
+            for k in 0..sequences {
+                let seq = sub + usize::from(read_u16(table, sub + 6 + 2 * k)?);
+                if read_u16(table, seq)? > 1 {
+                    return if count == 1 && subtables == 1 {
+                        terminal_substitution(table, sub)
+                    } else {
+                        Ok(Expansion::General)
+                    };
+                }
+            }
+        }
+    }
+    Ok(Expansion::None)
+}
+
 /// Counts lookups and subtables per reference: a Lookup referenced by N
 /// LookupList entries is counted N times, and so are its subtables. This is
 /// the number of cache entries the shaper creates. Extension subtables
