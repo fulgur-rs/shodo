@@ -233,7 +233,7 @@ fn build_line<'a>(index: usize, line: &'a Line, hit: &LineLayout<'_>) -> Accessi
                 .map(|r| r.font())
                 .or_else(|| tab.then_some(metrics.font)),
             font_size: glyph.map_or(metrics.size, |r| r.font_size()),
-            bidi_level: glyph.map_or_else(|| bidi_level, |r| r.bidi_level()),
+            bidi_level: glyph.map_or(bidi_level, |r| r.bidi_level()),
             orientation,
             bounds: rect,
         };

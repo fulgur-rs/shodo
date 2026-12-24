@@ -377,7 +377,11 @@ fn em_ascent_ratio(face: &FontRef<'_>) -> Option<f32> {
     let os2 = face.os2().ok()?;
     let ascent = f32::from(os2.s_typo_ascender());
     let height = ascent - f32::from(os2.s_typo_descender());
-    (ascent > 0.0 && ascent <= height).then(|| ascent / height)
+    if ascent > 0.0 && ascent <= height {
+        Some(ascent / height)
+    } else {
+        None
+    }
 }
 
 /// Em box ascent of `font` at `size`, for runs set in a fallback face.
