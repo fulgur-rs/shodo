@@ -1,0 +1,91 @@
+use super::*;
+use crate::font::FontFaceDescriptor;
+use crate::style::FontFamily;
+
+#[test]
+fn short_ascii_uses_one_scalar_per_byte_without_staging_copies() {
+    for text in ["Paragraph 00000000", &"0".repeat(256)] {
+        super::super::SCALAR_CLONES.with(|count| count.set(0));
+        let p = paragraph(WritingMode::HorizontalTb, text);
+        let runs = &p.data.shape_items;
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert_eq!(run.script, *b"Latn");
+        assert_eq!(run.end as usize, text.len());
+        assert_eq!(run.scalars.len(), text.len());
+        for (i, scalar) in run.scalars.iter().enumerate() {
+            assert_eq!(scalar.offset as usize, i);
+            assert_eq!(scalar.end as usize, i + 1);
+            assert!(scalar.grapheme_start);
+            assert_eq!(scalar.c, char::from(text.as_bytes()[i]));
+        }
+        super::super::SCALAR_CLONES.with(|count| assert_eq!(count.get(), 0));
+    }
+}
+
+#[test]
+fn ascii_font_boundaries_keep_context_and_charge_the_item_limit() {
+    let fonts = crate::test_support::fonts::collection(&Limits::default());
+    fonts
+        .register_face(
+            crate::test_support::fonts::LATIN.to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: "Letters".into(),
+                unicode_ranges: vec![(97, 122)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut style = ParagraphStyle::default();
+    style.root.font_families = vec![FontFamily::Named("Letters".into())];
+    let build = |limits: &Limits| {
+        let mut builder = ParagraphBuilder::new(&style, limits);
+        builder.push_text(TextSource::Generated { node: NodeId(1) }, "abcdef123456gh");
+        builder.build(&mut LayoutContext::new(), &fonts)
+    };
+    let p = build(&Limits::default()).unwrap();
+    let runs = &p.data.shape_items;
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0].after.as_str(), "12345");
+    assert_eq!(runs[1].before.as_str(), "bcdef");
+    assert_eq!(runs[1].after.as_str(), "gh");
+    assert_eq!(runs[2].before.as_str(), "23456");
+    assert_eq!(runs[2].after.as_str(), "");
+    let limits = Limits {
+        max_items: Some(2),
+        ..Limits::default()
+    };
+    let error = build(&limits).expect_err("third run exceeds the item limit");
+    assert_eq!(error.kind, crate::limits::LimitKind::Items);
+    assert_eq!(error.actual, 3);
+}
+
+#[test]
+fn ascii_keeps_level_changes_within_a_single_style() {
+    let mut style = ParagraphStyle {
+        direction: crate::geometry::Direction::Rtl,
+        ..Default::default()
+    };
+    style.root.direction = style.direction;
+    let p = build(&style, |builder| {
+        builder.push_text(TextSource::Generated { node: NodeId(1) }, "123 abc");
+    });
+    let runs = &p.data.shape_items;
+    let levels: Vec<_> = runs.iter().map(|r| (r.end, r.level)).collect();
+    assert_eq!(levels, [(3, 2), (4, 1), (7, 2)]);
+}
+
+#[test]
+fn long_non_ascii_and_vertical_text_keep_general_itemization() {
+    for (mode, text) in [
+        (WritingMode::HorizontalTb, &"a".repeat(257)[..]),
+        (WritingMode::HorizontalTb, "日本語"),
+        (WritingMode::HorizontalTb, "a\u{301}"),
+        (WritingMode::VerticalRl, "abc"),
+    ] {
+        reset_paragraph_grapheme_comparisons();
+        let _ = paragraph(mode, text);
+        assert!(paragraph_grapheme_comparisons() > 0);
+    }
+}

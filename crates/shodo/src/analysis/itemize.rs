@@ -7,6 +7,7 @@ use crate::style::{FontFamily, FontStyle, InlineStyle, identity::shaping_compati
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+mod ascii;
 mod graphemes;
 
 #[cfg(test)]
@@ -204,6 +205,33 @@ fn after_context(scalars: &[Scalar]) -> ShapeContext {
     ShapeContext::from_chars(scalars.iter().map(|s| s.c))
 }
 
+fn font_query(s: &InlineStyle) -> FontQuery {
+    FontQuery {
+        families: s.font_families.clone(),
+        weight: s.font_weight,
+        width: s.font_width,
+        style: s.font_style,
+        language: s.lang.clone(),
+        synthesis: s.font_synthesis,
+        script: *b"Latn",
+        presentation: crate::font::FontPresentation::Auto,
+    }
+    .normalized()
+}
+
+fn select_font(
+    fonts: &FontCollection,
+    query: &FontQuery,
+    script: [u8; 4],
+    cluster: &mut FontCluster<'_>,
+) -> Option<std::sync::Arc<FontMatch>> {
+    #[cfg(test)]
+    MATCH_CALLS.with(|calls| calls.set(calls.get() + 1));
+    #[cfg(test)]
+    tests::record_cluster(cluster.as_str());
+    fonts.match_prepared(query, script, cluster)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn itemize(
     input: &Processed,
@@ -216,6 +244,19 @@ pub(crate) fn itemize(
     _limits: &Limits,
     ledger: &mut crate::limits::ledger::LimitsLedger,
 ) -> Result<Vec<ShapeItem>, LimitExceeded> {
+    if let [item] = input.items.as_slice()
+        && matches!(item.kind, ItemKind::Text)
+        && mode == crate::geometry::WritingMode::HorizontalTb
+        && combined.is_empty()
+        && item.text == (0..input.text.len() as u32)
+        && ascii::eligible(&input.text)
+        && breaks.typographic_starts.len() == input.text.len() + 1
+        && breaks.graphemes.len() == input.text.len() + 1
+    {
+        let query = font_query(&styles[item.style as usize]);
+        return ascii::runs(&input.text, item.style, &query, bidi, fonts, ledger);
+    }
+
     let revert_width: Vec<_> = combined
         .iter()
         .map(|span| {
@@ -250,19 +291,7 @@ pub(crate) fn itemize(
     for (s, &id) in styles.iter().zip(&style_queries) {
         // Ids are assigned in first-appearance order.
         if id == queries.len() {
-            queries.push(
-                FontQuery {
-                    families: s.font_families.clone(),
-                    weight: s.font_weight,
-                    width: s.font_width,
-                    style: s.font_style,
-                    language: s.lang.clone(),
-                    synthesis: s.font_synthesis,
-                    script: *b"Latn",
-                    presentation: crate::font::FontPresentation::Auto,
-                }
-                .normalized(),
-            );
+            queries.push(font_query(s));
         }
     }
     let mut result = Vec::new();
@@ -363,13 +392,7 @@ pub(crate) fn itemize(
                     },
                 );
                 let query_id = style_queries[style as usize];
-                let mut select = || {
-                    #[cfg(test)]
-                    MATCH_CALLS.with(|calls| calls.set(calls.get() + 1));
-                    #[cfg(test)]
-                    tests::record_cluster(cluster);
-                    fonts.match_prepared(&queries[query_id], script, &mut prepared)
-                };
+                let mut select = || select_font(fonts, &queries[query_id], script, &mut prepared);
                 let font = if part_start == scalar_start && part_end == scalar_end {
                     // Ordinary one-style graphemes need no local cache allocation.
                     select()
@@ -557,6 +580,7 @@ pub(crate) fn itemize(
 
 #[cfg(test)]
 mod tests {
+    mod ascii;
     use super::{QueryKey, ShapeContext};
     use crate::font::{FontCollection, FontOptions};
     use crate::geometry::WritingMode;
