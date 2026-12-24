@@ -1176,7 +1176,7 @@ fn cluster_flags_preserve_source_and_discretionary_hyphens() {
     for cluster in &clusters {
         let flags = cluster.flags;
         match cluster.source_char.unwrap() {
-            'a' | 'b' | 'c' | 'd' => assert!(!flags.emphasis_excluded),
+            'a'..='d' => assert!(!flags.emphasis_excluded),
             ',' => assert!(flags.punctuation && flags.emphasis_excluded),
             '#' | '\u{ff03}' => assert!(flags.punctuation && !flags.emphasis_excluded),
             ' ' => {
