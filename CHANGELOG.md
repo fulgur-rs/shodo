@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.59](https://github.com/fulgur-rs/shodo/compare/v0.0.58...v0.0.59) - 2026-12-24
+
+### Other
+
+- Place ruby memo tests after the implementation for Clippy 1.101
+- Avoid unnecessary closures flagged by Clippy 1.101
+- Separate ellipsis output limits from GSUB expansion preflight
+
 ## [0.0.58](https://github.com/fulgur-rs/shodo/compare/v0.0.57...v0.0.58) - 2026-12-24
 
 ### Other
