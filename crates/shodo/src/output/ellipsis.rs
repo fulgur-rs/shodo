@@ -579,24 +579,20 @@ fn shape_ellipsis(
         before: crate::analysis::itemize::ShapeContext::default(),
         after: crate::analysis::itemize::ShapeContext::default(),
     };
-    let items = [item];
-    let features = crate::shape::FeatureSets::new(&items, &data.styles);
-    let mut limits = crate::limits::Limits::clone(&data.limits);
-    limits.max_shaped_glyphs = Some(16);
+    let features = crate::shape::FeatureSets::new(std::slice::from_ref(&item), &data.styles);
     let mut warnings = std::mem::take(&mut cx.warnings);
-    let result = crate::shape::shape_items_env(
+    let result = crate::shape::shape_marker(
         cx,
-        &items,
+        &item,
         &crate::shape::ShapeEnv {
             styles: &data.styles,
             fonts: &data.fonts,
             mode: data.style.writing_mode,
-            limits: &limits,
+            limits: &data.limits,
             feature_sets: &features,
         },
         &mut warnings,
         sat,
-        &mut crate::limits::ledger::LimitsLedger::new(&limits),
     );
     cx.warnings = warnings;
     match result {
@@ -625,10 +621,34 @@ mod tests {
 
     #[test]
     fn fonts_with_an_ellipsis_glyph_shape_one_character() {
-        // The CJK fixture with U+2026 mapped to its ideographic comma.
+        check_ellipsis('、', None, 1);
+    }
+
+    #[test]
+    fn unrelated_multiple_substitution_allows_one_ellipsis_glyph() {
+        check_ellipsis('水', Some(2), 1);
+    }
+
+    #[test]
+    fn oversized_ellipsis_is_discarded() {
+        check_ellipsis('、', Some(17), 0);
+    }
+
+    #[test]
+    fn exact_ellipsis_output_limit_is_allowed() {
+        check_ellipsis('、', Some(16), 16);
+    }
+
+    fn check_ellipsis(mapped: char, expansion: Option<u16>, expected: usize) {
         let base = skrifa::FontRef::new(crate::test_support::fonts::CJK).unwrap();
-        let glyph = base.charmap().map('、').unwrap().to_u32() as u16;
+        let glyph = base.charmap().map(mapped).unwrap().to_u32() as u16;
         let mut tables = cjk_tables();
+        if let Some(count) = expansion {
+            let comma = base.charmap().map('、').unwrap().to_u32() as u16;
+            let gsub = crate::line::punctuation::tests::multiple_substitution(comma, count);
+            tables.retain(|table| table.0 != *b"GSUB");
+            tables.push((*b"GSUB", gsub));
+        }
         add_cmap_format12_mappings(&mut tables, &[(0x2026, glyph)]);
         let fonts = crate::test_support::fonts::collection(&Limits::default());
         fonts
@@ -645,7 +665,10 @@ mod tests {
         style.root.font_families = vec![FontFamily::Named("Ellipsis".into())];
         style.root.font_size = 10.0;
         let mut builder = ParagraphBuilder::new(&style, &Limits::default());
-        builder.push_text(TextSource::Generated { node: NodeId(1) }, "日本語日本語");
+        builder.push_text(
+            TextSource::Generated { node: NodeId(1) },
+            "日本語日本語日本語日本語日本語日本語日本語",
+        );
         let mut cx = LayoutContext::new();
         let paragraph = builder.build(&mut cx, &fonts).unwrap();
         let LineResult::Line(mut line) = paragraph.next_line(
@@ -657,7 +680,13 @@ mod tests {
         ) else {
             panic!("expected a line")
         };
-        let cut = line.truncate_with_ellipsis(&mut cx, 35.0).unwrap();
+        let width = if expected > 1 { 185.0 } else { 35.0 };
+        let cut = line.truncate_with_ellipsis(&mut cx, width);
+        if expected == 0 {
+            assert!(cut.is_none());
+            return;
+        }
+        let cut = cut.unwrap();
         let ellipsis: Vec<_> = line
             .fragments()
             .filter_map(|f| match f {
@@ -667,8 +696,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(ellipsis, [vec![u32::from(glyph)]]);
+        assert_eq!(ellipsis, [vec![u32::from(glyph); expected]]);
         assert_eq!(cut.fragments.len(), 1);
-        assert!(cut.inline_start + cut.inline_size <= 35.0 + 0.01);
+        assert!(cut.inline_start + cut.inline_size <= width + 0.01);
     }
 }

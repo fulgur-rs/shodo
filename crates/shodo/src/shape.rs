@@ -783,10 +783,37 @@ pub(crate) fn shape_items_env(
     )
 }
 
+/// Shape a truncation marker with the paragraph's usual GSUB preflight.
+/// The marker's small output limit applies only to actual glyphs, before
+/// copying them from the shaper into the glyph store.
+pub(crate) fn shape_marker(
+    cx: &mut crate::LayoutContext,
+    item: &crate::analysis::itemize::ShapeItem,
+    env: &ShapeEnv<'_>,
+    warnings: &mut crate::limits::WarningSink,
+    sat: &mut Saturation,
+) -> Result<(GlyphStore, Vec<ShapedRun>), LimitExceeded> {
+    shape_inputs(
+        cx,
+        std::slice::from_ref(item)
+            .iter()
+            .map(input::ShapeInput::whole),
+        env,
+        warnings,
+        sat,
+        &mut LimitsLedger::new(env.limits),
+        ShapeOptions {
+            output_limit: Some(16),
+            ..Default::default()
+        },
+    )
+}
+
 /// Mutable accounting and reuse state for one shaping call.
 #[derive(Default)]
 struct ShapeOptions<'a> {
     trial: bool,
+    output_limit: Option<u64>,
     window_instances: Option<&'a mut WindowInstances>,
 }
 
@@ -808,6 +835,7 @@ fn shape_inputs<'a>(
     } = *env;
     let ShapeOptions {
         trial,
+        output_limit,
         mut window_instances,
     } = options;
     cx.bound_shaping_scratch(limits);
@@ -978,6 +1006,11 @@ fn shape_inputs<'a>(
                 );
                 let run_instance = missing_instance.as_ref().expect("missing font instance");
                 for scalar in scalars {
+                    Limits::check(
+                        output_limit,
+                        crate::limits::LimitKind::ShapedGlyphs,
+                        store.len() as u64 + 1,
+                    )?;
                     ledger.shaped_glyphs(
                         scalar.item as usize,
                         1,
@@ -1083,6 +1116,11 @@ fn shape_inputs<'a>(
             let mut shaped = buffer;
             #[cfg(test)]
             HARFRUST_SHAPE_CALLS.with(|calls| calls.set(calls.get() + 1));
+            Limits::check(
+                output_limit,
+                crate::limits::LimitKind::ShapedGlyphs,
+                store.len() as u64 + shaped.len() as u64,
+            )?;
             ledger.shaped_glyphs(
                 scalars[0].item as usize,
                 shaped.len() as u64,

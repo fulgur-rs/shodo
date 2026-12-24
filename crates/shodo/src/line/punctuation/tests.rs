@@ -795,6 +795,13 @@ fn quote_font_with_expansion(glyph_count: u16) -> Vec<u8> {
         ],
     );
 
+    let gsub = multiple_substitution(quote_glyph, glyph_count);
+    tables.retain(|table| table.0 != *b"GSUB");
+    tables.push((*b"GSUB", gsub));
+    cjk_font(&mut tables)
+}
+
+pub(crate) fn multiple_substitution(quote_glyph: u16, glyph_count: u16) -> Vec<u8> {
     // Place Coverage after the MultipleSubst Sequence table.
     let coverage_offset = 10 + 2 * glyph_count;
     let mut gsub = Vec::new();
@@ -831,9 +838,7 @@ fn quote_font_with_expansion(glyph_count: u16) -> Vec<u8> {
     for value in [1u16, 1, quote_glyph] {
         gsub.extend(value.to_be_bytes());
     }
-    tables.retain(|table| table.0 != *b"GSUB");
-    tables.push((*b"GSUB", gsub));
-    cjk_font(&mut tables)
+    gsub
 }
 
 fn quote_font_without_quote_metric() -> (Vec<u8>, u16) {
