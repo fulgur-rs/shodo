@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.58](https://github.com/fulgur-rs/shodo/compare/v0.0.57...v0.0.58) - 2026-12-24
+
+### Other
+
+- *(itemize)* build runs directly for short ASCII labels
+
 ## [0.0.57](https://github.com/fulgur-rs/shodo/compare/v0.0.56...v0.0.57) - 2026-12-22
 
 ### Fixed
