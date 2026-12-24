@@ -318,6 +318,170 @@ impl RubyMemo {
     }
 }
 
+/// Look-ahead walk for one `start` with a non-decreasing `end`.
+#[derive(Debug)]
+pub(crate) struct WalkState {
+    /// Dataset identity (id and address), as in `MemoKey`.
+    owner: (u64, usize),
+    start: usize,
+    end: usize,
+    /// Containers in the full walk's visit order.
+    visited: Vec<usize>,
+    /// Positions in `visited` whose look-ahead was clipped by the bound.
+    clipped: Vec<usize>,
+    /// First container index a resumed walk may still visit.
+    resume: usize,
+    /// Containers the latest `advance` re-applied or visited: its work.
+    steps: u64,
+}
+
+impl WalkState {
+    pub(crate) fn visited(&self) -> &[usize] {
+        &self.visited
+    }
+
+    /// Containers the latest `advance` re-applied or newly visited.
+    pub(crate) fn steps(&self) -> u64 {
+        self.steps
+    }
+}
+
+/// Bound from which `extend` is the identity for `ruby`: below it the
+/// container stays clipped and is re-applied. Point 3 of `advance` puts every
+/// cut in `units`, making this `units.end`; taking the last cut into account
+/// as well keeps the walk exact even if a cut were ever placed past it.
+fn settled_from(ruby: &super::prepare::PreparedRuby) -> usize {
+    let last = ruby.cuts[ruby.cuts.len() - 1].unit;
+    debug_assert!(
+        last <= ruby.units.end,
+        "cut {last} after container end {}",
+        ruby.units.end
+    );
+    ruby.units.end.max(last)
+}
+
+/// One look-ahead step of `measure::walk`: extend the bound `t` to the next
+/// paired cut of `ruby` at or after `min(t, units.end)`.
+fn extend(ruby: &super::prepare::PreparedRuby, through: usize) -> usize {
+    let cut = super::measure::cut_at_or_after(ruby, through.min(ruby.units.end));
+    through.max(ruby.cuts[cut].unit)
+}
+
+/// The full walk's `through` for `start..end`, leaving `visited` equal to the
+/// full walk's visit order (`measure::walk`). A different dataset or start, or
+/// a smaller end, restarts from an empty state.
+///
+/// # Why this reproduces the full walk exactly
+///
+/// Write `f_i(t) = max(t, cuts_i[cut_at_or_after(min(t, e_i))].unit)` for
+/// container `i` with source units `s_i..e_i`.
+///
+/// 1. Start-ordered preorder. `ContainerIndex::intersecting` is a left-to-right
+///    fold over containers sorted by `s_i`: a container with `e_i <= start`
+///    is skipped (the `ends[node] <= start` prune does not stop the walk),
+///    and the first container with `s_i >= t` (the current bound) stops it,
+///    because every later container starts there too and `t` changes only
+///    when a container is visited. So the full walk for `end` visits exactly
+///    `V(end) = { i < J : e_i > start }` in index order, where `J` is the
+///    first index whose `s_J` reaches the bound accumulated so far, and
+///    `through = f_{v_k}(...f_{v_1}(end))`.
+/// 2. Monotonicity in `through`. `min(t, e_i)` is monotone, `cut_at_or_after`
+///    is a monotone partition point over cuts sorted by unit, and `max(t, .)`
+///    keeps `f_i(t) >= t`. By induction over the visit order, a larger `end`
+///    gives every container of `V(end)` a bound at least as large as before.
+///    Hence each container of `V(end)` is still visited (its `s_i` stays below
+///    a bound that only grew), and `J` can only move right: `V(end')` is
+///    `V(end)` followed by containers with indices `> max V(end)`. Indices
+///    between `max V(end)` and the old `J` that were skipped had `e_i <= start`
+///    and stay skipped, so resuming `intersecting_from` at `max V(end) + 1`
+///    with the bound reached after the prefix yields the full walk's suffix
+///    (its stop test, applied to the first leaf `>= from` of each subtree,
+///    only prunes indices at which the full walk stops as well).
+/// 3. Fully contained containers are no-ops. Every paired cut of a container
+///    lies in `s_i..=e_i`: the base cuts come from `Index::safe(ruby.units)`
+///    and `Index::bases` moves a cut only to a base end or `range.end`
+///    (`index.rs`), and source-matched first-line cuts are a subset of them,
+///    possibly without the container's own end cut. So when `t >= e_i`, the
+///    selected cut unit is `<= e_i <= t` and `f_i(t) = t`, for this and every
+///    larger bound. A container visited with `t >= e_i` therefore never moves
+///    the bound again for this start; only the clipped ones (`t < e_i`) are
+///    re-applied, in visit order, and a re-applied container whose bound
+///    reaches `e_i` leaves the clipped list for good.
+///
+///    The walk does not rely on this placement: it treats a container as
+///    clipped while `t < max(e_i, c_i)`, where `c_i` is its last cut unit
+///    (`settled_from`). For `t >= max(e_i, c_i)` the selected cut is at most
+///    `c_i <= t`, so `f_i(t) = t` holds for any cut placement, and the debug
+///    assertion `c_i <= e_i` only documents the expected invariant.
+///
+/// Like `measure::walk`, this assumes every container has at least one cut.
+pub(crate) fn advance(
+    state: &mut Option<WalkState>,
+    data: &ParagraphData,
+    start: usize,
+    end: usize,
+) -> usize {
+    let owner = (data.id, data as *const ParagraphData as usize);
+    let containers = &data.ruby.containers;
+    if !state
+        .as_ref()
+        .is_some_and(|s| s.owner == owner && s.start == start && s.end <= end)
+    {
+        *state = Some(WalkState {
+            owner,
+            start,
+            end,
+            visited: Vec::new(),
+            clipped: Vec::new(),
+            resume: 0,
+            steps: 0,
+        });
+    }
+    let WalkState {
+        end: last_end,
+        visited,
+        clipped,
+        resume,
+        steps,
+        ..
+    } = state.as_mut().expect("walk state was just ensured");
+    // Re-applied plus newly visited containers.
+    *steps = clipped.len() as u64;
+    let mut through = end;
+    // Re-apply the clipped prefix containers; the unclipped ones are
+    // identities for every bound at least as large as before (point 3).
+    let mut kept = 0;
+    for i in 0..clipped.len() {
+        super::index::visit();
+        let position = clipped[i];
+        let ruby = &containers[visited[position]];
+        if through < settled_from(ruby) {
+            clipped[kept] = position;
+            kept += 1;
+        }
+        through = extend(ruby, through);
+    }
+    clipped.truncate(kept);
+    data.ruby.intervals.intersecting_from(
+        containers,
+        start,
+        *resume,
+        &mut through,
+        |container, through| {
+            let ruby = &containers[container];
+            if *through < settled_from(ruby) {
+                clipped.push(visited.len());
+            }
+            *through = extend(ruby, *through);
+            visited.push(container);
+            *steps += 1;
+            *resume = container + 1;
+        },
+    );
+    *last_end = end;
+    through
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,168 +738,4 @@ mod tests {
         memo.put_walk(None);
         assert_eq!(complete_walk(&mut memo, &p.data, 2).steps(), 0);
     }
-}
-
-/// Look-ahead walk for one `start` with a non-decreasing `end`.
-#[derive(Debug)]
-pub(crate) struct WalkState {
-    /// Dataset identity (id and address), as in `MemoKey`.
-    owner: (u64, usize),
-    start: usize,
-    end: usize,
-    /// Containers in the full walk's visit order.
-    visited: Vec<usize>,
-    /// Positions in `visited` whose look-ahead was clipped by the bound.
-    clipped: Vec<usize>,
-    /// First container index a resumed walk may still visit.
-    resume: usize,
-    /// Containers the latest `advance` re-applied or visited: its work.
-    steps: u64,
-}
-
-impl WalkState {
-    pub(crate) fn visited(&self) -> &[usize] {
-        &self.visited
-    }
-
-    /// Containers the latest `advance` re-applied or newly visited.
-    pub(crate) fn steps(&self) -> u64 {
-        self.steps
-    }
-}
-
-/// Bound from which `extend` is the identity for `ruby`: below it the
-/// container stays clipped and is re-applied. Point 3 of `advance` puts every
-/// cut in `units`, making this `units.end`; taking the last cut into account
-/// as well keeps the walk exact even if a cut were ever placed past it.
-fn settled_from(ruby: &super::prepare::PreparedRuby) -> usize {
-    let last = ruby.cuts[ruby.cuts.len() - 1].unit;
-    debug_assert!(
-        last <= ruby.units.end,
-        "cut {last} after container end {}",
-        ruby.units.end
-    );
-    ruby.units.end.max(last)
-}
-
-/// One look-ahead step of `measure::walk`: extend the bound `t` to the next
-/// paired cut of `ruby` at or after `min(t, units.end)`.
-fn extend(ruby: &super::prepare::PreparedRuby, through: usize) -> usize {
-    let cut = super::measure::cut_at_or_after(ruby, through.min(ruby.units.end));
-    through.max(ruby.cuts[cut].unit)
-}
-
-/// The full walk's `through` for `start..end`, leaving `visited` equal to the
-/// full walk's visit order (`measure::walk`). A different dataset or start, or
-/// a smaller end, restarts from an empty state.
-///
-/// # Why this reproduces the full walk exactly
-///
-/// Write `f_i(t) = max(t, cuts_i[cut_at_or_after(min(t, e_i))].unit)` for
-/// container `i` with source units `s_i..e_i`.
-///
-/// 1. Start-ordered preorder. `ContainerIndex::intersecting` is a left-to-right
-///    fold over containers sorted by `s_i`: a container with `e_i <= start`
-///    is skipped (the `ends[node] <= start` prune does not stop the walk),
-///    and the first container with `s_i >= t` (the current bound) stops it,
-///    because every later container starts there too and `t` changes only
-///    when a container is visited. So the full walk for `end` visits exactly
-///    `V(end) = { i < J : e_i > start }` in index order, where `J` is the
-///    first index whose `s_J` reaches the bound accumulated so far, and
-///    `through = f_{v_k}(...f_{v_1}(end))`.
-/// 2. Monotonicity in `through`. `min(t, e_i)` is monotone, `cut_at_or_after`
-///    is a monotone partition point over cuts sorted by unit, and `max(t, .)`
-///    keeps `f_i(t) >= t`. By induction over the visit order, a larger `end`
-///    gives every container of `V(end)` a bound at least as large as before.
-///    Hence each container of `V(end)` is still visited (its `s_i` stays below
-///    a bound that only grew), and `J` can only move right: `V(end')` is
-///    `V(end)` followed by containers with indices `> max V(end)`. Indices
-///    between `max V(end)` and the old `J` that were skipped had `e_i <= start`
-///    and stay skipped, so resuming `intersecting_from` at `max V(end) + 1`
-///    with the bound reached after the prefix yields the full walk's suffix
-///    (its stop test, applied to the first leaf `>= from` of each subtree,
-///    only prunes indices at which the full walk stops as well).
-/// 3. Fully contained containers are no-ops. Every paired cut of a container
-///    lies in `s_i..=e_i`: the base cuts come from `Index::safe(ruby.units)`
-///    and `Index::bases` moves a cut only to a base end or `range.end`
-///    (`index.rs`), and source-matched first-line cuts are a subset of them,
-///    possibly without the container's own end cut. So when `t >= e_i`, the
-///    selected cut unit is `<= e_i <= t` and `f_i(t) = t`, for this and every
-///    larger bound. A container visited with `t >= e_i` therefore never moves
-///    the bound again for this start; only the clipped ones (`t < e_i`) are
-///    re-applied, in visit order, and a re-applied container whose bound
-///    reaches `e_i` leaves the clipped list for good.
-///
-///    The walk does not rely on this placement: it treats a container as
-///    clipped while `t < max(e_i, c_i)`, where `c_i` is its last cut unit
-///    (`settled_from`). For `t >= max(e_i, c_i)` the selected cut is at most
-///    `c_i <= t`, so `f_i(t) = t` holds for any cut placement, and the debug
-///    assertion `c_i <= e_i` only documents the expected invariant.
-///
-/// Like `measure::walk`, this assumes every container has at least one cut.
-pub(crate) fn advance(
-    state: &mut Option<WalkState>,
-    data: &ParagraphData,
-    start: usize,
-    end: usize,
-) -> usize {
-    let owner = (data.id, data as *const ParagraphData as usize);
-    let containers = &data.ruby.containers;
-    if !state
-        .as_ref()
-        .is_some_and(|s| s.owner == owner && s.start == start && s.end <= end)
-    {
-        *state = Some(WalkState {
-            owner,
-            start,
-            end,
-            visited: Vec::new(),
-            clipped: Vec::new(),
-            resume: 0,
-            steps: 0,
-        });
-    }
-    let WalkState {
-        end: last_end,
-        visited,
-        clipped,
-        resume,
-        steps,
-        ..
-    } = state.as_mut().expect("walk state was just ensured");
-    // Re-applied plus newly visited containers.
-    *steps = clipped.len() as u64;
-    let mut through = end;
-    // Re-apply the clipped prefix containers; the unclipped ones are
-    // identities for every bound at least as large as before (point 3).
-    let mut kept = 0;
-    for i in 0..clipped.len() {
-        super::index::visit();
-        let position = clipped[i];
-        let ruby = &containers[visited[position]];
-        if through < settled_from(ruby) {
-            clipped[kept] = position;
-            kept += 1;
-        }
-        through = extend(ruby, through);
-    }
-    clipped.truncate(kept);
-    data.ruby.intervals.intersecting_from(
-        containers,
-        start,
-        *resume,
-        &mut through,
-        |container, through| {
-            let ruby = &containers[container];
-            if *through < settled_from(ruby) {
-                clipped.push(visited.len());
-            }
-            *through = extend(ruby, *through);
-            visited.push(container);
-            *steps += 1;
-            *resume = container + 1;
-        },
-    );
-    *last_end = end;
-    through
 }
