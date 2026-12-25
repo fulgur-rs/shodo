@@ -126,14 +126,25 @@ pub(crate) struct Tree {
     right: Vec<u32>,
     hang_left: Vec<u32>,
     hang_right: Vec<u32>,
-    pub(super) item_nodes: Vec<u32>,
+    item_nodes: Vec<u32>,
     pub(super) has_content: Vec<bool>,
 }
 
 impl Tree {
+    pub(super) fn item_node(&self, item: usize) -> u32 {
+        if self.item_nodes.is_empty() {
+            0
+        } else {
+            self.item_nodes[item]
+        }
+    }
+
     /// Clone edges exist on every fragment. Slice edges are represented by
     /// their actual Open/Close markers in the candidate's visual summary.
     pub(super) fn cloned_outer_clear(&self, node: usize, left: bool) -> bool {
+        if node == 0 {
+            return true;
+        }
         if left {
             self.hang_left[node] == 0
         } else {
@@ -141,10 +152,18 @@ impl Tree {
         }
     }
     pub(super) fn unobstructed(&self, left: usize, right: usize) -> bool {
+        if left == right {
+            return true;
+        }
         let common = self.common(left, right);
         self.right[left] == self.right[common] && self.left[right] == self.left[common]
     }
     pub(crate) fn build(data: &ParagraphData) -> Self {
+        // Without inline boxes every item belongs to the root, which has no
+        // edges. Only non-root nodes are queried for content.
+        if data.boxes.is_empty() {
+            return Self::default();
+        }
         let n = data.boxes.len() + 1;
         let mut tree = Self {
             depth: vec![0; n],
@@ -230,6 +249,9 @@ impl Tree {
     }
 
     pub(super) fn common(&self, mut a: usize, mut b: usize) -> usize {
+        if a == b {
+            return a;
+        }
         if self.depth[a] < self.depth[b] {
             std::mem::swap(&mut a, &mut b);
         }
@@ -290,6 +312,9 @@ fn boundary_style(data: &ParagraphData, a: Edge, b: Edge) -> Option<usize> {
     let tree = &data.spacing_tree;
     let left = a.box_node as usize;
     let right = b.box_node as usize;
+    if left == 0 && right == 0 {
+        return Some(0);
+    }
     let common = tree.common(left, right);
     if tree.right[left] != tree.right[common] || tree.left[right] != tree.left[common] {
         return None;
@@ -422,7 +447,7 @@ pub(crate) fn initialize(data: &mut ParagraphData, warnings: &mut crate::limits:
         while marker < item {
             let candidate = &data.items[marker];
             if matches!(candidate.kind, crate::analysis::ItemKind::OpenInline { .. }) {
-                let node = data.spacing_tree.item_nodes[marker] as usize;
+                let node = data.spacing_tree.item_node(marker) as usize;
                 if node != 0 && !data.spacing_tree.has_content[node] {
                     let edges = data.boxes[node - 1].edges;
                     if [
@@ -470,7 +495,7 @@ pub(crate) fn initialize(data: &mut ParagraphData, warnings: &mut crate::limits:
         let edge = Edge {
             unit: unit_cursor as u32,
             punct: index as u32,
-            box_node: data.spacing_tree.item_nodes[item],
+            box_node: data.spacing_tree.item_node(item),
             ..Default::default()
         };
         if let Some((prev, previous_level)) = previous

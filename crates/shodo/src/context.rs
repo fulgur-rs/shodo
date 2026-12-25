@@ -41,8 +41,9 @@ pub struct LayoutContext {
     pub(crate) completed: Option<Box<crate::line::completed::CompletedLine>>,
     pub(crate) ruby_ranges: crate::line::range::RangeCache,
     pub(crate) edge_shapes: crate::line::windows::EdgeShapeCache,
-    /// Prepared font instances of recent edge windows, shared by paragraphs.
+    /// Prepared font instances shared by paragraphs and line-edge windows.
     pub(crate) window_instances: crate::shape::WindowInstances,
+    pub(crate) punctuation_geometry: crate::line::punctuation::GeometryCache,
     #[cfg(feature = "bench-counters")]
     pub(crate) ruby_descendant_counters: RubyDescendantCounters,
     /// Bytes of edge reshape windows requested by the current `next_line` or
@@ -249,7 +250,7 @@ impl LayoutContext {
     /// Releases shaping plans and bounds the combined accounted storage of
     /// shaping scratch and partial-line buffers by `bytes`. Context-owned ruby
     /// scalar, metric and neighbor indexes are released on every explicit
-    /// shrink, as is the cache of reshaped line-edge windows.
+    /// shrink, as are cached instances, punctuation geometry and line-edge windows.
     /// Immutable width tables belong to retained paragraphs and remain with
     /// those owners; shrinking releases only context-owned scalar width state.
     /// Every explicit shrink also drops completed rejected lines and the
@@ -267,6 +268,7 @@ impl LayoutContext {
         self.ruby_memo = Default::default();
         self.edge_shapes.clear();
         self.window_instances.clear();
+        self.punctuation_geometry = Default::default();
         if bytes == 0 || self.scratch_bytes > bytes {
             self.scratch = None;
             self.scratch_bytes = 0;

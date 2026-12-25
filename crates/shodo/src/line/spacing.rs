@@ -91,7 +91,7 @@ pub(crate) fn build(
                             tracking,
                             kind: Kind::Atomic,
                             unit: index as u32,
-                            box_node: data.spacing_tree.item_nodes[unit.item as usize],
+                            box_node: data.spacing_tree.item_node(unit.item as usize),
                             ..Default::default()
                         },
                         Some(data),
@@ -125,13 +125,14 @@ pub(crate) fn build(
                             summary.autospace_after = true;
                             continue;
                         }
+                        let gc = category.get(ch);
                         if matches!(
-                            category.get(ch),
+                            gc,
                             GeneralCategory::Format | GeneralCategory::Control
                         ) {
                             continue;
                         }
-                        let cursive = is_cursive_letter(script.get(ch), category.get(ch));
+                        let cursive = is_cursive_letter(script.get(ch), gc);
                         // A resource-limited cluster can span source items and
                         // inline markers; ownership comes from the character,
                         // not the cluster's first shaping slice.
@@ -153,7 +154,7 @@ pub(crate) fn build(
                             tracking: LayoutUnit::from_f32_round(style.letter_spacing, sat).raw(),
                             kind: if cursive { Kind::Cursive } else { Kind::Text },
                             unit: index as u32,
-                            box_node: data.spacing_tree.item_nodes[source],
+                            box_node: data.spacing_tree.item_node(source),
                             class: super::autospace::classify(
                                 ch,
                                 data.style.writing_mode,

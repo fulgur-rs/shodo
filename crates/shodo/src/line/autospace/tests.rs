@@ -182,3 +182,41 @@ fn deep_inline_index_keeps_logarithmic_ancestor_queries() {
     );
     assert_eq!(lines.len(), 1);
 }
+
+#[test]
+fn boxless_items_share_an_implicit_root_without_allocating_tree_storage() {
+    let limits = crate::limits::Limits::default();
+    let style = ParagraphStyle::default();
+    let mut b = crate::ParagraphBuilder::new(&style, &limits);
+    b.push_text(TextSource::Generated { node: NodeId(1) }, "水a");
+    b.push_text(TextSource::Generated { node: NodeId(2) }, "。、1");
+    let p = b
+        .build(
+            &mut crate::LayoutContext::new(),
+            &crate::test_support::fonts::collection(&limits),
+        )
+        .unwrap();
+    assert!(p.data.boxes.is_empty());
+    assert!(!p.data.items.is_empty());
+    let tree = &p.data.spacing_tree;
+    for i in 0..p.data.items.len() {
+        assert_eq!(tree.item_node(i), 0);
+    }
+    assert_eq!(tree.common(0, 0), 0);
+    assert!(tree.unobstructed(0, 0));
+    assert!(tree.cloned_outer_clear(0, true));
+    assert!(tree.cloned_outer_clear(0, false));
+    assert_eq!(
+        [
+            tree.depth.capacity(),
+            tree.jumps.capacity(),
+            tree.left.capacity(),
+            tree.right.capacity(),
+            tree.hang_left.capacity(),
+            tree.hang_right.capacity(),
+            tree.item_nodes.capacity(),
+            tree.has_content.capacity()
+        ],
+        [0; 8]
+    );
+}

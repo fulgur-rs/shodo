@@ -490,12 +490,20 @@ fn build(data: &ParagraphData, atomics: &AtomicSizes, cx: &mut LayoutContext) ->
 
 fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
     count!(cx.ruby_range_build_units += data.units.len());
-    let mut advances = vec![0_i64];
-    let mut hanging_advances = vec![0_i64];
+    // These five prefix arrays contain a sentinel and one entry per unit.
+    // Keep sparse lists lazy.
+    let len = data.units.len() + 1;
+    let mut advances = Vec::with_capacity(len);
+    let mut hanging_advances = Vec::with_capacity(len);
     let mut hanging_units = Vec::new();
-    let mut last_content = vec![0];
-    let mut last_preserved = vec![0];
-    let mut last_blocked_preserved = vec![0];
+    let mut last_content = Vec::with_capacity(len);
+    let mut last_preserved = Vec::with_capacity(len);
+    let mut last_blocked_preserved = Vec::with_capacity(len);
+    advances.push(0_i64);
+    hanging_advances.push(0_i64);
+    last_content.push(0);
+    last_preserved.push(0);
+    last_blocked_preserved.push(0);
     let mut atomics = Vec::new();
     let mut saturated = Vec::new();
     let mut running = Saturation::default();

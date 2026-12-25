@@ -956,7 +956,7 @@ fn finalize_data(
     data.spacing_tree = crate::line::autospace::Tree::build(data);
     crate::line::autospace::initialize(data, warnings);
     crate::line::reshape::initialize_slices(data, first_line_cuts, cx, warnings, sat);
-    data.punctuation = crate::line::punctuation::build(data, sat);
+    data.punctuation = crate::line::punctuation::build(data, sat, &mut cx.punctuation_geometry);
     (
         data.unit_spacing,
         data.spacing_summaries,

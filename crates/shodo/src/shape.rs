@@ -154,6 +154,16 @@ pub(crate) enum ByteBasis {
 }
 
 impl GlyphStore {
+    fn reserve_glyphs(&mut self, additional: usize) {
+        self.id.reserve(additional);
+        self.advance.reserve(additional);
+        self.pen.reserve(additional);
+        self.offset_inline.reserve(additional);
+        self.offset_block.reserve(additional);
+        self.cluster.reserve(additional);
+        self.flags.reserve(additional);
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.id.len()
     }
@@ -398,7 +408,8 @@ pub(crate) fn shape_items_with_combined_width_reuse(
     // Shape `items[range]` through the ordinary path and append the output.
     macro_rules! shape_whole {
         ($range:expr) => {{
-            let (group_glyphs, group_runs) = shape_inputs(
+            let mut instances = std::mem::take(&mut cx.window_instances);
+            let result = shape_inputs(
                 cx,
                 items[$range].iter().map(input::ShapeInput::whole),
                 &ShapeEnv {
@@ -411,8 +422,13 @@ pub(crate) fn shape_items_with_combined_width_reuse(
                 warnings,
                 sat,
                 ledger,
-                ShapeOptions::default(),
-            )?;
+                ShapeOptions {
+                    window_instances: Some(&mut instances),
+                    ..Default::default()
+                },
+            );
+            cx.window_instances = instances;
+            let (group_glyphs, group_runs) = result?;
             append_shape_output(&mut glyphs, &mut runs, group_glyphs, group_runs);
         }};
     }
@@ -815,6 +831,7 @@ fn shape_inputs<'a>(
     // Typically each input emits one run. Cap the initial estimate so a
     // large paragraph cannot preallocate all runs before glyph admission.
     let items = items.into_iter();
+    let single_input = items.size_hint().1 == Some(1);
     let initial_runs = items.size_hint().0.clamp(1, 64);
     let mut runs: Vec<ShapedRun> = Vec::new();
     let mut instance_cache = instance_cache::InstanceCache::default();
@@ -1088,6 +1105,11 @@ fn shape_inputs<'a>(
                 shaped.len() as u64,
                 trial.then_some(store.len() as u64 + shaped.len() as u64),
             )?;
+            // A later window could double a tightly reserved column for one glyph.
+            // Keep geometric growth unless this window covers the entire input stream.
+            if single_input && start == 0 && cursor == input.scalars.len() {
+                store.reserve_glyphs(shaped.len());
+            }
             let scale = font_size / shaper.units_per_em() as f32;
             // Sort clusters into logical order while preserving the shaper's
             // intra-cluster order. Public output positions handle RTL groups.

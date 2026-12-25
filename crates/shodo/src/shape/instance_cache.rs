@@ -1,6 +1,6 @@
 //! Bounded preparation reuse within one shape_inputs call. Keys borrow the
 //! paragraph's immutable input; only fully initialized instances are shared.
-//! `WindowInstances` extends the same reuse across the line-edge window
+//! `WindowInstances` extends the same reuse across paragraph and line-edge window
 //! shapes of every paragraph of a layout context.
 use super::instance::{ResolutionWarning, RunInstance};
 use crate::{
@@ -265,7 +265,7 @@ struct WindowEntry {
     bytes: usize,
 }
 
-/// Prepared instances of recent line-edge windows.
+/// Prepared instances of recent paragraphs and line-edge windows.
 ///
 /// A line scan shapes a window at many break candidates, and each call used
 /// to resolve the instance and read the font metrics again although the
