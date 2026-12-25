@@ -89,25 +89,33 @@ pub(crate) fn skips_bidi_controls(c: char) -> bool {
     ('\u{3001}'..='\u{d7ff}').contains(&c)
 }
 
-/// Bidi-class shortcuts for ASCII. ASCII has no R/AL/explicit-format
-/// characters, its only letters are L, and its only paragraph separators are
-/// the B class controls (LF, CR, FS, GS, RS). Other possible separators take the table.
-fn paragraph_separator(c: char) -> bool {
-    if c.is_ascii() {
-        matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}')
-    } else {
-        c == '\u{2028}' || (!skips_bidi_controls(c) && bidi_class(c) == BidiClass::B)
-    }
+/// The analysis budget and the resolver must classify the same text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BidiPlan {
+    SingleLtr,
+    SplitLtr,
+    Resolve,
 }
 
-fn forces_bidi(c: char) -> bool {
+fn classify(c: char) -> BidiPlan {
     use BidiClass::*;
-    !c.is_ascii()
-        && !skips_bidi_controls(c)
-        && matches!(
-            bidi_class(c),
-            R | AL | RLE | RLO | RLI | LRE | LRO | LRI | FSI | PDF | PDI
-        )
+    use BidiPlan::*;
+    if c.is_ascii() {
+        return if matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}') {
+            SplitLtr
+        } else {
+            SingleLtr
+        };
+    }
+    if skips_bidi_controls(c) {
+        return SingleLtr;
+    }
+    match bidi_class(c) {
+        R | AL | RLE | RLO | RLI | LRE | LRO | LRI | FSI | PDF | PDI => Resolve,
+        B => SplitLtr,
+        _ if c == '\u{2028}' => SplitLtr,
+        _ => SingleLtr,
+    }
 }
 
 /// `Some(is_L)` for ASCII, `None` when the table must decide.
@@ -115,18 +123,29 @@ fn strong_ltr_ascii(c: char) -> Option<bool> {
     c.is_ascii().then(|| c.is_ascii_alphabetic())
 }
 
-pub(crate) fn needs_bidi(
+pub(crate) fn plan(
     text: &str,
     style: &ParagraphStyle,
     styles: &[InlineStyle],
     direction: Direction,
-) -> bool {
-    style.unicode_bidi_plaintext
+) -> BidiPlan {
+    if style.unicode_bidi_plaintext
         || direction == Direction::Rtl
         || styles
             .iter()
             .any(|s| s.direction != Direction::Ltr || s.unicode_bidi != UnicodeBidi::Normal)
-        || text.chars().any(forces_bidi)
+    {
+        return BidiPlan::Resolve;
+    }
+    let mut plan = BidiPlan::SingleLtr;
+    for c in text.chars() {
+        match classify(c) {
+            BidiPlan::Resolve => return BidiPlan::Resolve,
+            BidiPlan::SplitLtr => plan = BidiPlan::SplitLtr,
+            BidiPlan::SingleLtr => {}
+        }
+    }
+    plan
 }
 
 fn first_strong(text: &str) -> Option<u8> {
@@ -153,22 +172,24 @@ fn first_strong(text: &str) -> Option<u8> {
 pub(crate) fn analyze_bidi(
     text: &str,
     style: &ParagraphStyle,
-    styles: &[InlineStyle],
+    plan: BidiPlan,
     direction: Direction,
 ) -> BidiAnalysis {
     let coordinate_level = u8::from(direction == Direction::Rtl);
-    if !needs_bidi(text, style, styles, direction) {
+    if plan != BidiPlan::Resolve {
         let mut paragraphs = Vec::new();
         let mut start = 0;
-        for (pos, c) in text.char_indices() {
-            if paragraph_separator(c) {
-                let end = (pos + c.len_utf8()) as u32;
-                paragraphs.push(BidiParagraph {
-                    text: start..end,
-                    base_level: 0,
-                    inline_level: 0,
-                });
-                start = end;
+        if plan == BidiPlan::SplitLtr {
+            for (pos, c) in text.char_indices() {
+                if classify(c) == BidiPlan::SplitLtr {
+                    let end = (pos + c.len_utf8()) as u32;
+                    paragraphs.push(BidiParagraph {
+                        text: start..end,
+                        base_level: 0,
+                        inline_level: 0,
+                    });
+                    start = end;
+                }
             }
         }
         if start < text.len() as u32 {

@@ -4,12 +4,12 @@ fn fast_paths_match_the_unicode_tables() {
     for c in '\0'..=char::MAX {
         let class = bidi_class(c);
         assert_eq!(
-            paragraph_separator(c),
+            classify(c) == BidiPlan::SplitLtr,
             class == BidiClass::B || c == '\u{2028}',
             "separator {c:?}"
         );
         assert_eq!(
-            forces_bidi(c),
+            classify(c) == BidiPlan::Resolve,
             matches!(
                 class,
                 BidiClass::R
@@ -128,7 +128,7 @@ fn plaintext_multiple_paragraph_directions() {
         unicode_bidi_plaintext: true,
         ..Default::default()
     };
-    let a = analyze_bidi(
+    let a = analyze_text(
         "abc\nאב\n123\nxyz",
         &style,
         std::slice::from_ref(&style.root),
@@ -150,7 +150,7 @@ fn line_separator_starts_new_plaintext_paragraph() {
         unicode_bidi_plaintext: true,
         ..Default::default()
     };
-    let a = analyze_bidi(
+    let a = analyze_text(
         "אב\u{2028}abc",
         &style,
         std::slice::from_ref(&style.root),
@@ -187,7 +187,7 @@ fn unicode_paragraph_separator_and_crlf_keep_plaintext_byte_ranges() {
     ];
 
     for (text, expected_paragraphs, expected_levels) in cases {
-        let analysis = analyze_bidi(
+        let analysis = analyze_text(
             text,
             &style,
             std::slice::from_ref(&style.root),
@@ -211,7 +211,7 @@ fn isolated_strong_character_does_not_set_plaintext_line_direction() {
         unicode_bidi_plaintext: true,
         ..Default::default()
     };
-    let a = analyze_bidi(
+    let a = analyze_text(
         "\u{2066}abc\u{2069} 123\nabc",
         &style,
         std::slice::from_ref(&style.root),
@@ -360,4 +360,38 @@ fn plaintext_indent_is_on_resolved_inline_start() {
         })
         .fold(0.0, f32::max);
     assert_eq!(end, 88.0);
+}
+
+fn analyze_text(
+    text: &str,
+    style: &ParagraphStyle,
+    styles: &[InlineStyle],
+    direction: Direction,
+) -> BidiAnalysis {
+    analyze_bidi(text, style, plan(text, style, styles, direction), direction)
+}
+
+fn needs_bidi(
+    text: &str,
+    style: &ParagraphStyle,
+    styles: &[InlineStyle],
+    direction: Direction,
+) -> bool {
+    plan(text, style, styles, direction) == BidiPlan::Resolve
+}
+
+#[test]
+fn separators_do_not_hide_a_later_rtl_run() {
+    let style = ParagraphStyle::default();
+    let choose = |text| {
+        plan(
+            text,
+            &style,
+            std::slice::from_ref(&style.root),
+            style.direction,
+        )
+    };
+    assert_eq!(choose("日本語abc"), BidiPlan::SingleLtr);
+    assert_eq!(choose("a\u{2028}漢字"), BidiPlan::SplitLtr);
+    assert_eq!(choose("a\nאב"), BidiPlan::Resolve);
 }

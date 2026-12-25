@@ -35,6 +35,8 @@ impl Index {
         let mut classes = vec![BreakClass::Prohibited; data.units.len() + 1];
         let mut emergency_min_content = vec![false];
         ordinals.push(0);
+        let starts = data.breaks.typographic_starts();
+        let carets = data.breaks.caret_cuts();
         let mut character = 0;
         let mut caret = 0;
         let mut ordinal = 0;
@@ -46,20 +48,14 @@ impl Index {
                 UnitKind::Cluster { .. } | UnitKind::Atomic { .. } | UnitKind::Tab
             ) {
                 if matches!(unit.kind, UnitKind::Cluster { .. }) {
-                    while character < data.breaks.typographic_starts.len()
-                        && data.breaks.typographic_starts[character] < unit.text.end
-                    {
+                    while character < starts.len() && starts[character] < unit.text.end {
                         visit();
-                        let start = data.breaks.typographic_starts[character];
-                        while caret < data.breaks.caret_cuts.len()
-                            && data.breaks.caret_cuts[caret] < start
-                        {
+                        let start = starts[character];
+                        while caret < carets.len() && carets[caret] < start {
                             visit();
                             caret += 1;
                         }
-                        if start >= unit.text.start
-                            && data.breaks.caret_cuts.get(caret) == Some(&start)
-                        {
+                        if start >= unit.text.start && carets.get(caret) == Some(&start) {
                             ordinal += 1;
                         }
                         character += 1;

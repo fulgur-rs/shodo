@@ -327,9 +327,8 @@ impl ParagraphData {
         trim(&mut glyphs.flags);
         let breaks = &mut self.breaks;
         trim(&mut breaks.graphemes);
-        trim(&mut breaks.typographic_starts);
+        breaks.trim_extra_cuts();
         trim(&mut breaks.authored_bidi_controls);
-        trim(&mut breaks.caret_cuts);
         trim(&mut breaks.opportunities);
     }
 

@@ -76,9 +76,9 @@ fn prepared_snapshot(data: &PreparedBuild) -> String {
                 .collect::<Vec<_>>(),
             (
                 &data.breaks.graphemes,
-                &data.breaks.typographic_starts,
+                data.breaks.typographic_starts(),
                 &data.breaks.authored_bidi_controls,
-                &data.breaks.caret_cuts,
+                data.breaks.caret_cuts(),
                 &data.breaks.opportunities
             ),
             (

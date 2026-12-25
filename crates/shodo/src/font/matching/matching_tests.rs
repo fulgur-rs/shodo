@@ -1019,7 +1019,7 @@ fn the_thread_cache_keeps_no_more_entries_of_a_collection_than_its_cap() {
 fn two_clusters_colliding_in_the_thread_cache_stay_local() {
     let (fonts, query) = web_fonts(2);
     let query = query.normalized();
-    let slot = |text: &str| (key_hash(&query, query.script, text) >> 56) % 2;
+    let slot = |text: &str| (finish_key(query_hash(&query), query.script, text) >> 56) % 2;
     let other = ('b'..='z')
         .map(|c| c.to_string())
         .find(|text| slot(text) == slot("a"))
@@ -1033,4 +1033,38 @@ fn two_clusters_colliding_in_the_thread_cache_stay_local() {
         assert_eq!(fonts.match_cluster(&query, &other), second);
     }
     assert_eq!(SHARED_LOOKUPS.with(Cell::get), 0);
+}
+
+#[test]
+fn reused_query_distinguishes_scripts_clusters_and_generation_changes() {
+    let (fonts, _) = web_fonts(8);
+    let query = FontQuery {
+        families: vec![FontFamily::Generic(GenericFamily::Serif)],
+        ..Default::default()
+    }
+    .normalized();
+    fonts.set_generic_families(GenericFamily::Serif, vec!["Web".into()]);
+    let mut select = fonts.script_matcher(&query);
+    let first = select(*b"Latn", &mut FontCluster::new("a")).unwrap();
+    assert!(select(*b"Latn", &mut FontCluster::new("z")).is_none());
+    let _ = select(*b"Hani", &mut FontCluster::new("a"));
+    assert_eq!(fonts.caches().matches.len(), 3);
+    let again = fonts.match_scripted(&query, *b"Latn", "a").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &again));
+    let other = fonts
+        .register_face(
+            super::super::browser_tests::test_font("Other", &['a'], 600),
+            0,
+            FontFaceDescriptor {
+                family: "Other".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    fonts.set_generic_families(GenericFamily::Serif, vec!["Other".into()]);
+    assert_ne!(first.id, other);
+    assert_eq!(
+        select(*b"Latn", &mut FontCluster::new("a")).unwrap().id,
+        other
+    );
 }

@@ -55,7 +55,7 @@ fn run(case: &str, unit: &str, root: InlineStyle, mode: WritingMode) -> Oracle {
     let transform_charge = budget.used - before + (processed.mapping_cost.used - mapping_before);
 
     let before = budget.used;
-    budget
+    let bidi_plan = budget
         .analysis(&processed, &styles, &style, false, &mut bases)
         .unwrap();
     let analysis_charge = budget.used - before;
@@ -71,6 +71,7 @@ fn run(case: &str, unit: &str, root: InlineStyle, mode: WritingMode) -> Oracle {
             true,
             None,
             budget,
+            bidi_plan,
         )
     });
     drop(prepared);
