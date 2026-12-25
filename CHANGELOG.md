@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.61](https://github.com/fulgur-rs/shodo/compare/v0.0.60...v0.0.61) - 2026-12-25
+
+### Other
+
+- *(line)* index spacing across tracked text and transparent inline markers
+- Skip disjoint subtrees and identity joins in spacing range queries
+- *(build)* shape directly from analysis for immediate paragraph builds
+
 ## [0.0.60](https://github.com/fulgur-rs/shodo/compare/v0.0.59...v0.0.60) - 2026-12-25
 
 ### Other
