@@ -42,6 +42,11 @@ fn check_ranges(text: &str, prefix: bool) {
         assert!(matches!(&index, SpacingIndex::Neutral(span) if *span == (1..n-1)));
     }
     assert!(data.units[1..n - 1].iter().all(|u| u.parent_box == Some(0)));
+    compare_with_tree(data, &index);
+}
+
+fn compare_with_tree(data: &ParagraphData, index: &SpacingIndex) {
+    let n = data.units.len();
     let tree = RangeIndex::new(
         (0..n).map(|i| (spacing_level(data, i), data.spacing_summaries.get(i))),
         Some(data),
@@ -74,7 +79,7 @@ fn check_ranges(text: &str, prefix: bool) {
 }
 
 #[test]
-fn bidi_barriers_and_tracking_keep_the_general_index() {
+fn bidi_and_barriers_keep_the_general_index() {
     for text in ["aאb", "a\u{200b}b"] {
         let p = paragraph(text, &ParagraphStyle::default());
         assert!(
@@ -82,8 +87,54 @@ fn bidi_barriers_and_tracking_keep_the_general_index() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn tracked_ranges_match_tree_across_transparent_units() {
+    for tracking in [-1.0, 0.25] {
+        let mut style = ParagraphStyle::default();
+        style.root.letter_spacing = tracking;
+        for text in ["abcd", "a b c", "a\u{ad}b", "水a水", "office"] {
+            let p = paragraph(text, &style);
+            let index = SpacingIndex::new(&p.data);
+            assert!(
+                matches!(index, SpacingIndex::Sparse(_)),
+                "{text}: {index:?}"
+            );
+            compare_with_tree(&p.data, &index);
+        }
+    }
+}
+
+#[test]
+fn mixed_tracking_matches_tree_across_inline_markers() {
+    let limits = crate::limits::Limits::default();
+    let fonts = crate::test_support::fonts::collection(&limits);
+    let style = ParagraphStyle::default();
+    let mut inner = style.root.clone();
+    inner.letter_spacing = 0.25;
+    let mut builder = crate::ParagraphBuilder::new(&style, &limits);
+    builder
+        .push_text(TextSource::Generated { node: NodeId(1) }, "a")
+        .open_inline(NodeId(2), &inner, InlineEdges::default())
+        .push_text(TextSource::Generated { node: NodeId(3) }, "水b")
+        .close_inline()
+        .push_text(TextSource::Generated { node: NodeId(4) }, "c");
+    let p = builder
+        .build(&mut crate::LayoutContext::new(), &fonts)
+        .unwrap();
+    let index = SpacingIndex::new(&p.data);
+    assert!(matches!(index, SpacingIndex::Sparse(_)));
+    compare_with_tree(&p.data, &index);
+}
+
+#[test]
+fn first_line_keeps_the_general_index() {
     let mut style = ParagraphStyle::default();
-    style.root.letter_spacing = 1.0;
+    style.first_line = Some(crate::style::InlineStyle {
+        letter_spacing: 2.5,
+        ..style.root.clone()
+    });
     let p = paragraph("abcd", &style);
     assert!(matches!(
         SpacingIndex::new(&p.data),
