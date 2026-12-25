@@ -12,19 +12,23 @@ use skrifa::{
     instance::{LocationRef, Size},
 };
 
-// These entries live only for this paragraph build. Coordinates are borrowed
-// from retained runs; raw bounds can be shared across languages, orientations,
-// features and synthetic styles because their placement is applied below.
-struct FontGeometry<'a> {
+// Font IDs identify immutable faces across the lifetime of a context.
+// Cache only raw measurements. Direction, language and synthetic style
+// still affect placement on each use. No font bytes or runs are retained.
+#[derive(Debug, Default)]
+pub(crate) struct GeometryCache(Vec<FontGeometry>);
+
+#[derive(Debug)]
+struct FontGeometry {
     font: crate::font::FontId,
     size: u32,
-    coords: &'a [crate::font::NormalizedCoord],
+    coords: Box<[crate::font::NormalizedCoord]>,
     nominal: Option<f32>,
     proportional: bool,
     bounds: FastMap<u32, Option<skrifa::metrics::BoundingBox>>,
 }
 
-impl FontGeometry<'_> {
+impl FontGeometry {
     fn bounds(
         &mut self,
         metrics: &skrifa::metrics::GlyphMetrics<'_>,
@@ -37,7 +41,7 @@ impl FontGeometry<'_> {
         tests::BOUNDS_REQUESTS.with(|count| count.set(count.get() + 1));
         let bounds = metrics.bounds(GlyphId::new(id));
         // A full cache remains useful for its existing glyphs; new glyphs use
-        // the uncached path without growing paragraph-local working storage.
+        // the uncached path without growing context storage.
         if self.bounds.len() < 64 {
             self.bounds.insert(id, bounds);
         }
@@ -92,6 +96,18 @@ impl Punctuation {
 }
 
 pub(crate) fn classify(ch: char, language: Option<&str>) -> PunctuationClass {
+    classify_with_category(
+        ch,
+        language,
+        CodePointMapData::<GeneralCategory>::new().get(ch),
+    )
+}
+
+fn classify_with_category(
+    ch: char,
+    language: Option<&str>,
+    category: GeneralCategory,
+) -> PunctuationClass {
     use PunctuationClass as P;
     // Only bracket punctuation reads the width, so look it up lazily.
     let full = || {
@@ -117,7 +133,7 @@ pub(crate) fn classify(ch: char, language: Option<&str>) -> PunctuationClass {
                 P::Closing
             }
         }
-        _ => match CodePointMapData::<GeneralCategory>::new().get(ch) {
+        _ => match category {
             GeneralCategory::OpenPunctuation if full() => P::Opening,
             GeneralCategory::ClosePunctuation if full() => P::Closing,
             GeneralCategory::OpenPunctuation => P::Ps,
@@ -159,9 +175,28 @@ pub(super) fn last_edge(data: &ParagraphData, end: usize) -> bool {
     data.last_content_unit.is_some_and(|i| i < end)
 }
 
+// Each pass usually visits consecutive clusters or repeats an offset.
+// Keep the upper bound so duplicates always select the last equal start.
+// Jumps, reordered runs and non-start offsets use the full sorted slice.
+fn start_lookup(starts: &[u32]) -> impl FnMut(u32) -> Option<usize> + '_ {
+    let mut next = 0;
+    move |offset| {
+        if starts.get(next) == Some(&offset) && starts.get(next + 1) != Some(&offset) {
+            next += 1;
+        } else if next == 0 || starts[next - 1] != offset {
+            next = starts.partition_point(|&s| s <= offset);
+        }
+        next.checked_sub(1).filter(|&i| starts[i] == offset)
+    }
+}
+
 /// One entry per typographic start, so compressed/shared storage pieces do
 /// not substitute their first character's punctuation class for every glyph.
-pub(crate) fn build(data: &ParagraphData, sat: &mut Saturation) -> Vec<Punctuation> {
+pub(crate) fn build(
+    data: &ParagraphData,
+    sat: &mut Saturation,
+    cache: &mut GeometryCache,
+) -> Vec<Punctuation> {
     let mut item = 0;
     let mut shaping = 0;
     let mut result: Vec<_> = data
@@ -205,7 +240,11 @@ pub(crate) fn build(data: &ParagraphData, sat: &mut Saturation) -> Vec<Punctuati
             };
             Punctuation {
                 source: offset,
-                class: classify(shaped, style.lang.as_deref()),
+                class: if shaped == ch {
+                    classify_with_category(ch, style.lang.as_deref(), gc)
+                } else {
+                    classify(shaped, style.lang.as_deref())
+                },
                 size: style.font_size,
                 trim: style.text_spacing_trim,
                 hanging: style.hanging_punctuation,
@@ -240,14 +279,8 @@ pub(crate) fn build(data: &ParagraphData, sat: &mut Saturation) -> Vec<Punctuati
             }
         })
         .collect();
-    // `typographic_starts` is sorted, so a binary search replaces the
-    // offset -> index map (no hashing, no extra allocation); the last equal
-    // start wins, as it did when the map was collected.
     let starts = &data.breaks.typographic_starts;
-    let start_index = |offset: u32| {
-        let after = starts.partition_point(|s| *s <= offset);
-        after.checked_sub(1).filter(|i| starts[*i] == offset)
-    };
+    let mut start_index = start_lookup(starts);
     for (g, &offset) in data.glyphs.cluster.iter().enumerate() {
         if let Some(index) = start_index(offset) {
             result[index].advance = result[index].advance.add(data.glyphs.advance[g], sat);
@@ -262,7 +295,8 @@ pub(crate) fn build(data: &ParagraphData, sat: &mut Saturation) -> Vec<Punctuati
         return result;
     }
     let mut shaping = 0;
-    let mut geometry: Vec<FontGeometry<'_>> = Vec::new();
+    let mut start_index = start_lookup(starts);
+    let geometry = &mut cache.0;
     'runs: for run in &data.runs {
         while data
             .shape_items
@@ -282,7 +316,7 @@ pub(crate) fn build(data: &ParagraphData, sat: &mut Saturation) -> Vec<Punctuati
         let cached = geometry.iter().rposition(|entry| {
             entry.font == run.font
                 && entry.size == run.font_size.to_bits()
-                && entry.coords == run.instance.coords
+                && entry.coords.as_ref() == run.instance.coords.as_slice()
         });
         let cached = if let Some(cached) = cached {
             cached
@@ -325,7 +359,7 @@ pub(crate) fn build(data: &ParagraphData, sat: &mut Saturation) -> Vec<Punctuati
             geometry.push(FontGeometry {
                 font: run.font,
                 size: run.font_size.to_bits(),
-                coords: &run.instance.coords,
+                coords: run.instance.coords.as_slice().into(),
                 nominal,
                 proportional,
                 bounds: FastMap::default(),

@@ -4382,3 +4382,45 @@ fn edge_windows_of_later_paragraphs_reuse_prepared_instances() {
         assert_eq!(run.instance.metrics, cold.instance.metrics);
     }
 }
+
+#[test]
+fn whole_paragraphs_reuse_instances_until_shrink() {
+    use crate::node::{NodeId, TextSource};
+    let (_, fonts, style) = mixed_instance_paragraph("a水b");
+    let mut cx = crate::LayoutContext::new();
+    let build =
+        |cx: &mut crate::LayoutContext, text: &str, style: &crate::style::ParagraphStyle| {
+            let mut b = crate::ParagraphBuilder::new(style, &Limits::default());
+            b.push_text(TextSource::Generated { node: NodeId(1) }, text);
+            instance::INSTANCE_BUILDS.with(|n| n.set(0));
+            let p = b.build(cx, &fonts).unwrap();
+            (p, instance::INSTANCE_BUILDS.with(std::cell::Cell::get))
+        };
+    let (a, cold) = build(&mut cx, "a水b", &style);
+    let (b, warm) = build(&mut cx, "b水a", &style);
+    assert!(cold >= 2);
+    assert_eq!(warm, 0);
+    assert!(Arc::ptr_eq(
+        &a.data.runs[0].instance,
+        &b.data.runs[0].instance
+    ));
+    let (reference, _) = build(&mut crate::LayoutContext::new(), "b水a", &style);
+    assert_eq!(b.data.glyphs.id, reference.data.glyphs.id);
+    assert_eq!(b.data.glyphs.advance, reference.data.glyphs.advance);
+    let mut larger = style.clone();
+    larger.root.font_size *= 2.0;
+    let (changed, resized) = build(&mut cx, "b水a", &larger);
+    assert!(resized >= 2);
+    assert!(!Arc::ptr_eq(
+        &a.data.runs[0].instance,
+        &changed.data.runs[0].instance
+    ));
+    cx.shrink_to(0);
+    let (fresh, restarted) = build(&mut cx, "b水a", &style);
+    assert!(restarted >= 2);
+    assert!(!Arc::ptr_eq(
+        &a.data.runs[0].instance,
+        &fresh.data.runs[0].instance
+    ));
+    println!("instance builds cold={cold} warm={warm} resized={resized} restarted={restarted}");
+}

@@ -41,8 +41,9 @@ pub struct LayoutContext {
     pub(crate) completed: Option<Box<crate::line::completed::CompletedLine>>,
     pub(crate) ruby_ranges: crate::line::range::RangeCache,
     pub(crate) edge_shapes: crate::line::windows::EdgeShapeCache,
-    /// Prepared font instances of recent edge windows, shared by paragraphs.
+    /// Prepared font instances shared by paragraphs and line-edge windows.
     pub(crate) window_instances: crate::shape::WindowInstances,
+    pub(crate) punctuation_geometry: crate::line::punctuation::GeometryCache,
     #[cfg(feature = "bench-counters")]
     pub(crate) ruby_descendant_counters: RubyDescendantCounters,
     /// Bytes of edge reshape windows requested by the current `next_line` or
@@ -249,7 +250,7 @@ impl LayoutContext {
     /// Releases shaping plans and bounds the combined accounted storage of
     /// shaping scratch and partial-line buffers by `bytes`. Context-owned ruby
     /// scalar, metric and neighbor indexes are released on every explicit
-    /// shrink, as is the cache of reshaped line-edge windows.
+    /// shrink, as are cached instances, punctuation geometry and line-edge windows.
     /// Immutable width tables belong to retained paragraphs and remain with
     /// those owners; shrinking releases only context-owned scalar width state.
     /// Every explicit shrink also drops completed rejected lines and the
@@ -267,6 +268,7 @@ impl LayoutContext {
         self.ruby_memo = Default::default();
         self.edge_shapes.clear();
         self.window_instances.clear();
+        self.punctuation_geometry = Default::default();
         if bytes == 0 || self.scratch_bytes > bytes {
             self.scratch = None;
             self.scratch_bytes = 0;
@@ -279,53 +281,4 @@ impl LayoutContext {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use crate::limits::Limits;
-    use crate::node::{NodeId, OutOfFlowKind, TextSource};
-    use crate::style::ParagraphStyle;
-    use crate::{AtomicSizes, LineConstraint, LineResult, ParagraphBuilder};
-
-    #[test]
-    fn shrink_budget_is_shared_by_real_shaping_and_partial_line_buffers() {
-        let limits = Limits::default();
-        let fonts = crate::test_support::fonts::collection(&limits);
-        fonts
-            .register(crate::test_support::fonts::LATIN.to_vec())
-            .unwrap();
-        let mut style = ParagraphStyle::default();
-        style.first_line = Some(style.root.clone());
-        let mut b = ParagraphBuilder::new(&style, &limits);
-        b.push_text(TextSource::Generated { node: NodeId(1) }, "ffi before ")
-            .push_out_of_flow(NodeId(2), OutOfFlowKind::Float)
-            .push_text(TextSource::Generated { node: NodeId(3) }, "after");
-        let mut cx = LayoutContext::new();
-        let p = b.build(&mut cx, &fonts).unwrap();
-        assert!(matches!(
-            p.next_line(
-                &mut cx,
-                p.start_token(),
-                &Default::default(),
-                &LineConstraint::new(1000.0),
-                &AtomicSizes::EMPTY
-            ),
-            LineResult::FloatEncountered { .. }
-        ));
-        assert!(cx.scratch.is_some());
-        assert!(cx.plans.len() > 0);
-        let partial = cx.partial.as_ref().unwrap().bytes();
-        assert!(partial > 0 && cx.scratch_bytes > 0);
-        let cap = partial.max(cx.scratch_bytes);
-        cx.shrink_to(cap);
-        let retained = cx.scratch_bytes + cx.partial.as_ref().map_or(0, |p| p.bytes());
-        assert!(
-            retained <= cap,
-            "retained {retained} exceeds aggregate cap {cap}"
-        );
-        cx.shrink_to(0);
-        assert!(cx.scratch.is_none() && cx.partial.is_none());
-        assert_eq!(cx.scratch_bytes, 0);
-        assert_eq!(cx.plans.len(), 0);
-    }
-}
+mod tests;

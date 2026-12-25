@@ -444,7 +444,7 @@ fn raw_bounds_cache_keeps_missing_outlines_and_stays_bounded() {
     let mut geometry = FontGeometry {
         font: id,
         size: 16.0f32.to_bits(),
-        coords: &[],
+        coords: Box::default(),
         nominal: None,
         proportional: false,
         bounds: crate::hashing::FastMap::default(),
@@ -1115,4 +1115,68 @@ fn proportional_quote_with_multiple_glyphs_keeps_closing_class() {
         .find(|p| p.source == quote_offset)
         .unwrap();
     assert_eq!(quote.class, P::Closing);
+}
+
+#[test]
+fn start_lookup_matches_last_equal_start_across_jumps_and_repeated_offsets() {
+    for starts in [&[][..], &[0], &[1, 1, 3, 4, 4, 4, 7], &[0, 1, 2, 3]] {
+        let mut lookup = start_lookup(starts);
+        for offset in [0, 1, 1, 2, 3, 4, 4, 7, 8, 1, 0, 4, u32::MAX, 7, 3, 2] {
+            assert_eq!(lookup(offset), starts.iter().rposition(|&s| s == offset));
+        }
+    }
+}
+
+#[test]
+fn punctuation_geometry_is_shared_only_for_the_same_face_and_size_until_shrink() {
+    let limits = Limits::default();
+    let collection = || {
+        let fonts = crate::test_support::fonts::collection(&limits);
+        fonts
+            .register_face(
+                crate::test_support::fonts::CJK.to_vec(),
+                0,
+                FontFaceDescriptor {
+                    family: "CJK".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        fonts
+    };
+    let first = collection();
+    let second = collection();
+    let mut cx = LayoutContext::new();
+    let build = |cx: &mut LayoutContext, fonts: &crate::font::FontCollection, size: f32| {
+        let style = ParagraphStyle {
+            root: InlineStyle {
+                font_families: vec![FontFamily::Named("CJK".into())],
+                font_size: size,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut builder = ParagraphBuilder::new(&style, &limits);
+        builder.push_text(TextSource::Generated { node: NodeId(1) }, "「");
+        METRIC_PROBES.with(|count| count.set(0));
+        BOUNDS_REQUESTS.with(|count| count.set(0));
+        let p = builder.build(cx, fonts).unwrap();
+        assert_eq!(p.data.punctuation[0].left.to_f32(), size / 2.0);
+        (
+            METRIC_PROBES.with(std::cell::Cell::get),
+            BOUNDS_REQUESTS.with(std::cell::Cell::get),
+        )
+    };
+    assert_eq!(build(&mut cx, &first, 16.0), (1, 1));
+    assert_eq!(build(&mut cx, &first, 16.0), (0, 0));
+    assert_eq!(build(&mut cx, &second, 16.0), (1, 1));
+    assert_eq!(build(&mut cx, &first, 32.0), (1, 1));
+    cx.shrink_to(1024);
+    assert_eq!(cx.punctuation_geometry.0.capacity(), 0);
+    assert_eq!(build(&mut cx, &first, 16.0), (1, 1));
+    for size in 17..=25 {
+        build(&mut cx, &first, size as f32 * 2.0);
+        assert!(cx.punctuation_geometry.0.len() <= 8);
+    }
+    assert_eq!(build(&mut cx, &first, 16.0), (1, 1));
 }
