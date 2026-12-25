@@ -71,12 +71,8 @@ fn edge_template(b: &ParagraphBuilder) -> Option<Arc<ParagraphBuilder>> {
 
 impl ParagraphAnalysis {
     pub(crate) fn from_builder(b: ParagraphBuilder) -> Result<Self, LimitExceeded> {
-        if let Some(error) = b.error {
-            return Err(error);
-        }
-        let template = edge_template(&b);
         let mut ledger = LimitsLedger::new(&b.limits);
-        let state = Paragraph::analyze_builder_with_ledger(b, template, &mut ledger)?;
+        let state = Paragraph::analyze_with(b, &mut ledger, |state, _| Ok(state))?;
         Ok(Self { state, ledger })
     }
 
@@ -106,18 +102,29 @@ impl Paragraph {
         }
         let previous = ledger.frame();
         ledger.paragraph(&b.limits, &[], parent);
-        let template = edge_template(&b);
-        let result = Self::analyze_builder_with_ledger(b, template, ledger)
-            .and_then(|state| Self::shape_analysis(state, cx, fonts, ledger));
+        let result = Self::analyze_and_shape(b, cx, fonts, ledger);
         ledger.select_frame(previous);
         result
     }
 
-    fn analyze_builder_with_ledger(
+    pub(crate) fn analyze_and_shape(
         b: ParagraphBuilder,
-        edge_template: Option<Arc<ParagraphBuilder>>,
+        cx: &mut crate::LayoutContext,
+        fonts: &FontCollection,
         ledger: &mut LimitsLedger,
-    ) -> Result<BuildAnalysis, LimitExceeded> {
+    ) -> Result<Self, LimitExceeded> {
+        Self::analyze_with(b, ledger, |state, ledger| {
+            Self::shape_analysis(state, cx, fonts, ledger)
+        })
+    }
+
+    // Only deferred shaping returns the analysis to the caller.
+    fn analyze_with<T>(
+        b: ParagraphBuilder,
+        ledger: &mut LimitsLedger,
+        finish: impl FnOnce(BuildAnalysis, &mut LimitsLedger) -> Result<T, LimitExceeded>,
+    ) -> Result<T, LimitExceeded> {
+        let edge_template = edge_template(&b);
         let ruby_first_line = b.has_ruby_first_line();
         ledger.register_bases(&b.rubies);
         let normal_frame = ledger.frame();
@@ -358,7 +365,7 @@ impl Paragraph {
         } else {
             (None, None)
         };
-        Ok(BuildAnalysis {
+        let state = BuildAnalysis {
             normal,
             alternate,
             alternate_reuses_analysis,
@@ -370,7 +377,8 @@ impl Paragraph {
             warnings,
             edge_template,
             edge_basis,
-        })
+        };
+        finish(state, ledger)
     }
 
     fn shape_analysis(
