@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.60](https://github.com/fulgur-rs/shodo/compare/v0.0.59...v0.0.60) - 2026-12-25
+
+### Other
+
+- *(analysis)* reuse paragraph boundaries and streamline text itemization
+- Merge pull request #453 from fulgur-rs/perf/raikiri-layout-reuse
+- *(layout)* reuse font data across paragraphs and reduce per-paragraph allocations
+- move layout and shaping unit tests into sibling modules
+
 ## [0.0.59](https://github.com/fulgur-rs/shodo/compare/v0.0.58...v0.0.59) - 2026-12-24
 
 ### Other
