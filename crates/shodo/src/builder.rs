@@ -897,6 +897,11 @@ impl ParagraphBuilder {
         }
     }
 
+    fn finish_input(&mut self) -> Result<(), LimitExceeded> {
+        self.close_unbalanced();
+        self.error.map_or(Ok(()), Err)
+    }
+
     /// Analyze and retain the paragraph's context-free layout data.
     ///
     /// This stage does not use a [`crate::LayoutContext`], so callers can prepare
@@ -907,10 +912,7 @@ impl ParagraphBuilder {
     /// Returns [`LimitExceeded`] if input or analysis exceeds the configured
     /// limits, including a violation recorded by an earlier builder call.
     pub fn analyze(mut self) -> Result<crate::ParagraphAnalysis, LimitExceeded> {
-        self.close_unbalanced();
-        if let Some(error) = self.error {
-            return Err(error);
-        }
+        self.finish_input()?;
         crate::ParagraphAnalysis::from_builder(self)
     }
 
@@ -927,13 +929,15 @@ impl ParagraphBuilder {
     /// configured limits, including a violation recorded by an earlier call.
     /// Missing fonts produce warnings and fallback glyphs rather than an error.
     pub fn build(
-        self,
+        mut self,
         cx: &mut LayoutContext,
         fonts: &FontCollection,
     ) -> Result<Paragraph, LimitExceeded> {
         // Building can replace shaping/edge caches used by a retained trial.
         cx.completed = None;
-        self.analyze()?.shape(cx, fonts)
+        self.finish_input()?;
+        let mut ledger = crate::limits::ledger::LimitsLedger::new(&self.limits);
+        Paragraph::analyze_and_shape(self, cx, fonts, &mut ledger)
     }
 }
 

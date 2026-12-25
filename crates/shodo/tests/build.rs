@@ -57,6 +57,55 @@ fn paragraph_analysis_can_be_shaped_later_without_a_layout_context() {
 }
 
 #[test]
+fn immediate_and_deferred_builds_agree_on_warnings_and_limits() {
+    let style = ParagraphStyle {
+        first_line: Some(InlineStyle {
+            font_size: f32::NAN,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let fonts = fonts();
+    let mut cx = LayoutContext::new();
+    for (limits, expected) in [
+        (Limits::default(), None),
+        (
+            Limits {
+                max_shaped_glyphs: Some(1),
+                ..Limits::default()
+            },
+            Some(LimitKind::ShapedGlyphs),
+        ),
+        (
+            Limits {
+                max_text_bytes: Some(1),
+                ..Limits::default()
+            },
+            Some(LimitKind::TextBytes),
+        ),
+    ] {
+        let mut builder = ParagraphBuilder::new(&style, &limits);
+        builder
+            .open_inline(NodeId(1), &InlineStyle::default(), InlineEdges::default())
+            .push_text(dom(2), "a  b");
+        let immediate = builder.clone().build(&mut cx, &fonts);
+        let deferred = builder
+            .analyze()
+            .and_then(|analysis| analysis.shape(&mut cx, &fonts));
+        if let Some(kind) = expected {
+            let error = immediate.unwrap_err();
+            assert_eq!(error.kind, kind);
+            assert_eq!(error, deferred.unwrap_err());
+        } else {
+            let immediate = immediate.unwrap();
+            let deferred = deferred.unwrap();
+            assert_eq!(immediate.text(), deferred.text());
+            assert_eq!(immediate.warnings(), deferred.warnings());
+        }
+    }
+}
+
+#[test]
 fn empty_and_all_space_paragraphs_build() {
     let mut cx = LayoutContext::new();
     for text in ["", "   "] {
