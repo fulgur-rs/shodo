@@ -817,82 +817,11 @@ pub(super) fn positions(
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn many_styles_are_not_rescanned_for_every_line() {
-        use crate::node::{InlineEdges, NodeId, TextSource};
-        use crate::style::{InlineStyle, ParagraphStyle, TextAutospace, WordBreak};
-        let limits = crate::limits::Limits::default();
-        let mut root = ParagraphStyle::default();
-        root.root.text_autospace = TextAutospace::NoAutospace;
-        root.root.word_break = WordBreak::BreakAll;
-        let mut b = crate::ParagraphBuilder::new(&root, &limits);
-        for i in 0..1000 {
-            let style = InlineStyle {
-                font_size: 10.0 + i as f32,
-                ..root.root.clone()
-            };
-            b.open_inline(NodeId(i * 2 + 1), &style, InlineEdges::default())
-                .push_text(
-                    TextSource::Generated {
-                        node: NodeId(i * 2 + 2),
-                    },
-                    "a",
-                )
-                .close_inline();
-        }
-        let p = b
-            .build(
-                &mut crate::LayoutContext::new(),
-                &crate::font::FontCollection::new(&limits),
-            )
-            .unwrap();
-        let lines = p.break_all(
-            &mut crate::LayoutContext::new(),
-            &Default::default(),
-            1.0,
-            &crate::AtomicSizes::EMPTY,
-        );
-        assert_eq!(lines.len(), 1000);
-        let visits = p
-            .data
-            .spacing_setup_visits
-            .load(std::sync::atomic::Ordering::Relaxed);
-        assert!(
-            visits <= 10_000,
-            "{visits} whole-paragraph spacing setup visits"
-        );
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod memory_tests {
-    use super::*;
-
-    #[test]
-    fn ordinary_text_keeps_spacing_below_64_bytes_per_unit() {
-        let limits = crate::limits::Limits::default();
-        let style = crate::style::ParagraphStyle::default();
-        let fonts = crate::test_support::fonts::collection(&limits);
-        let mut builder = crate::ParagraphBuilder::new(&style, &limits);
-        builder.push_text(
-            crate::node::TextSource::Generated {
-                node: crate::node::NodeId(1),
-            },
-            &"abcd".repeat(1024),
-        );
-        let paragraph = builder
-            .build(&mut crate::LayoutContext::new(), &fonts)
-            .unwrap();
-        assert_eq!(paragraph.data.units.len(), 4096);
-        let bytes = paragraph.data.unit_spacing.capacity() * std::mem::size_of::<UnitSpacing>()
-            + paragraph.data.spacing_summaries.retained_bytes();
-        assert!(
-            bytes <= 64 * paragraph.data.units.len(),
-            "ordinary spacing retains {bytes} bytes for 4096 units"
-        );
-    }
-}
+#[path = "spacing/memory_tests.rs"]
+mod memory_tests;
 
 #[cfg(test)]
 #[path = "spacing/partition_tests.rs"]
