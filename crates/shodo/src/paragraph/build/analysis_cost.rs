@@ -181,14 +181,14 @@ impl Cost {
         style: &ParagraphStyle,
         first_line: bool,
         ledger: &mut LimitsLedger,
-    ) -> Result<(), LimitExceeded> {
+    ) -> Result<crate::analysis::bidi::BidiPlan, LimitExceeded> {
         let vertical = style.writing_mode.is_typographic_vertical();
         let internal_bidi = vertical
             && styles
                 .iter()
                 .any(|s| s.text_combine_upright != TextCombineUpright::None);
         let direction = crate::analysis::bidi::used_root_direction(style, &styles[0]);
-        let bidi = crate::analysis::bidi::needs_bidi(&input.text, style, styles, direction);
+        let bidi = crate::analysis::bidi::plan(&input.text, style, styles, direction);
         let manual = styles.iter().any(|s| s.word_break == WordBreak::Manual);
         self.styles(styles, ledger, |_| breaks::PROFILE_BYTES)?;
         let boundary = 4 * size_of::<u32>() as u64 + size_of::<breaks::BreakOpportunity>() as u64;
@@ -217,7 +217,7 @@ impl Cost {
                         .saturating_add(combine::ANALYSIS_ITEM_BYTES)
                         .saturating_add(len); // upright view
                 }
-                if bidi {
+                if bidi == crate::analysis::bidi::BidiPlan::Resolve {
                     bytes = bytes
                         .saturating_add(len.saturating_mul(BIDI_SCRATCH_PER_BYTE))
                         .saturating_add(len); // optional same-width U+2028 normalization
@@ -235,7 +235,8 @@ impl Cost {
                 }
                 bytes
             },
-        )
+        )?;
+        Ok(bidi)
     }
 
     fn styles(

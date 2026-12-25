@@ -68,7 +68,7 @@ pub(crate) fn build(
     // `partition_point(|item| item.text.end <= offset)` instead of
     // re-searching `data.items` from the start for every character.
     let mut item_cursor = 0usize;
-    let starts = &data.breaks.typographic_starts;
+    let starts = data.breaks.typographic_starts();
     let mut cursor = 0;
     let mut result: Vec<_> = data
         .units
@@ -108,7 +108,7 @@ pub(crate) fn build(
                     previous_text = Some(unit.text.clone());
                     let start = partition(starts, &mut cursor, |g| g < unit.text.start);
                     let end = partition(starts, &mut cursor, |g| g < unit.text.end);
-                    for (character, &offset) in data.breaks.typographic_starts[start..end]
+                    for (character, &offset) in starts[start..end]
                         .iter()
                         .enumerate()
                     {
@@ -373,7 +373,7 @@ pub(super) fn justification_metadata(
     }
     let category = CodePointMapData::<GeneralCategory>::new();
     let script = CodePointMapData::<Script>::new();
-    let cuts = &data.breaks.caret_cuts;
+    let cuts = data.breaks.caret_cuts();
     let begin = cuts.partition_point(|c| *c < text.start);
     let end = cuts.partition_point(|c| *c < text.end);
     let (mut count, mut first, mut last) = (0, None, None);

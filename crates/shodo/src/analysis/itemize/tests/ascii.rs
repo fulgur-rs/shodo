@@ -77,11 +77,27 @@ fn ascii_keeps_level_changes_within_a_single_style() {
 }
 
 #[test]
-fn long_non_ascii_and_vertical_text_keep_general_itemization() {
+fn long_and_non_ascii_text_reuse_complete_graphemes() {
+    for (text, count) in [(&"a".repeat(257)[..], 257), ("日本語", 3), ("a\u{301}", 1)] {
+        assert!(!super::super::ascii::eligible(text));
+        reset_paragraph_grapheme_comparisons();
+        let p = paragraph(WritingMode::HorizontalTb, text);
+        let scalars = p.data.shape_items.iter().flat_map(|run| &run.scalars);
+        assert_eq!(scalars.clone().filter(|s| s.grapheme_start).count(), count);
+        assert_eq!(
+            scalars
+                .map(|s| (s.offset as usize, s.c))
+                .collect::<Vec<_>>(),
+            text.char_indices().collect::<Vec<_>>()
+        );
+        assert_eq!(paragraph_grapheme_comparisons(), 0);
+    }
+}
+
+#[test]
+fn vertical_text_and_authored_controls_keep_general_itemization() {
     for (mode, text) in [
-        (WritingMode::HorizontalTb, &"a".repeat(257)[..]),
-        (WritingMode::HorizontalTb, "日本語"),
-        (WritingMode::HorizontalTb, "a\u{301}"),
+        (WritingMode::HorizontalTb, "a\u{2067}אב\u{2069}b"),
         (WritingMode::VerticalRl, "abc"),
     ] {
         reset_paragraph_grapheme_comparisons();

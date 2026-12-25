@@ -201,7 +201,7 @@ pub(crate) fn build(
     let mut shaping = 0;
     let mut result: Vec<_> = data
         .breaks
-        .typographic_starts
+        .typographic_starts()
         .iter()
         .map(|&offset| {
             while data.items.get(item).is_some_and(|i| i.text.end <= offset) {
@@ -279,7 +279,7 @@ pub(crate) fn build(
             }
         })
         .collect();
-    let starts = &data.breaks.typographic_starts;
+    let starts = data.breaks.typographic_starts();
     let mut start_index = start_lookup(starts);
     for (g, &offset) in data.glyphs.cluster.iter().enumerate() {
         if let Some(index) = start_index(offset) {

@@ -1,6 +1,6 @@
 //! Direct run construction for short horizontal ASCII labels.
 
-use super::{Scalar, ShapeContext, ShapeItem, after_context, select_font};
+use super::{Scalar, ShapeContext, ShapeItem, after_context, font_selector};
 use crate::analysis::bidi::BidiAnalysis;
 use crate::font::{FontCluster, FontCollection, FontQuery};
 use crate::limits::{LimitExceeded, ledger::LimitsLedger};
@@ -21,10 +21,11 @@ pub(super) fn runs(
     ledger: &mut LimitsLedger,
 ) -> Result<Vec<ShapeItem>, LimitExceeded> {
     let script = *b"Latn";
+    let mut select = font_selector(fonts, query);
     let mut runs: Vec<ShapeItem> = Vec::with_capacity(1);
     for (i, byte) in text.bytes().enumerate() {
         let mut cluster = FontCluster::new(&text[i..i + 1]);
-        let font = select_font(fonts, query, script, &mut cluster);
+        let font = select(script, &mut cluster);
         let level = bidi.levels[i];
         let offset = i as u32;
         let end = offset + 1;

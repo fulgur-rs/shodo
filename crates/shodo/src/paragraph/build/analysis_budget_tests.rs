@@ -164,14 +164,14 @@ fn analysis_budget_first_line_clone_and_replay_have_identical_boundaries() {
                     (
                         a.state.normal.analysis_cost.used,
                         a.state.alternate.as_ref().unwrap().analysis_cost.used,
-                        a.state.normal.breaks.caret_cuts,
+                        a.state.normal.breaks.caret_cuts().to_vec(),
                         a.state
                             .alternate
                             .as_ref()
                             .unwrap()
                             .breaks
-                            .caret_cuts
-                            .clone(),
+                            .caret_cuts()
+                            .to_vec(),
                     )
                 })
             };
@@ -414,8 +414,8 @@ fn analysis_budget_transparent_gap_projection_and_plaintext_upright_remain_bound
     };
     let bounded = build(&exact).analyze().unwrap().state;
     assert_eq!(
-        bounded.normal.breaks.caret_cuts,
-        state.normal.breaks.caret_cuts
+        bounded.normal.breaks.caret_cuts(),
+        state.normal.breaks.caret_cuts()
     );
 
     let mut style = ParagraphStyle {
@@ -489,8 +489,8 @@ fn analysis_budget_disabled_preserves_unicode_analysis() {
         .unwrap()
         .state;
         assert_eq!(state.normal.breaks.graphemes, [3, 4, 8]);
-        assert_eq!(state.normal.breaks.typographic_starts, [3, 7, 11]);
-        assert_eq!(state.normal.breaks.caret_cuts, [3, 4, 7, 8, 11]);
+        assert_eq!(state.normal.breaks.typographic_starts(), [3, 7, 11]);
+        assert_eq!(state.normal.breaks.caret_cuts(), [3, 4, 7, 8, 11]);
     }
 }
 

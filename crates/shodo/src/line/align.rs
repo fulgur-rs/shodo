@@ -314,7 +314,7 @@ fn inter_character_opportunities(
             add_opportunity(&mut opportunities, *point, internal);
             let (last, last_offset) = last.unwrap();
             previous = Some((*point, last, last_offset));
-        } else if data.breaks.caret_cuts.binary_search(&text.start).is_err()
+        } else if data.breaks.caret_cuts().binary_search(&text.start).is_err()
             && let Some((previous_point, _, _)) = &mut previous
         {
             // A mark or indivisible transformed continuation belongs to
@@ -505,52 +505,4 @@ pub(super) fn apply(
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn only_justification_allocates_positions() {
-        use crate::limits::Limits;
-        use crate::style::{LineOptions, ParagraphStyle, TextAlign};
-        use crate::{AtomicSizes, LayoutContext, LineConstraint, LineResult, ParagraphBuilder};
-        let mut b = ParagraphBuilder::new(&ParagraphStyle::default(), &Limits::default());
-        b.push_text(
-            crate::node::TextSource::Generated {
-                node: crate::node::NodeId(1),
-            },
-            "a b",
-        );
-        let p = b
-            .build(
-                &mut LayoutContext::new(),
-                &crate::font::FontCollection::new(&Limits::default()),
-            )
-            .unwrap();
-        for a in [TextAlign::Start, TextAlign::JustifyAll] {
-            let o = LineOptions {
-                text_align: a,
-                ..LineOptions::default()
-            };
-            let LineResult::Line(l) = p.next_line(
-                &mut LayoutContext::new(),
-                p.start_token(),
-                &o,
-                &LineConstraint::new(100.0),
-                &AtomicSizes::EMPTY,
-            ) else {
-                panic!()
-            };
-            if a == TextAlign::Start {
-                assert!(l.positions.is_none());
-            } else {
-                assert_eq!(
-                    l.positions.unwrap().1.len()
-                        * std::mem::size_of::<crate::geometry::LayoutUnit>(),
-                    3 * 4
-                );
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "align/tests.rs"]
-mod reorder_tests;
+mod tests;

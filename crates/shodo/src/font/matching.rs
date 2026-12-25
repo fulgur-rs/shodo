@@ -166,16 +166,13 @@ impl std::hash::Hasher for PreHashed {
     }
 }
 
-fn key_hash(query: &FontQuery, script: [u8; 4], cluster: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    #[cfg(test)]
-    work_tests::record_hash(cluster.len());
+fn query_hash(query: &FontQuery) -> foldhash::fast::FoldHasher<'static> {
+    use std::hash::Hash;
     // f32 equality treats -0.0 == 0.0; hash them identically.
     let bits = |x: f32| if x == 0.0 { 0 } else { x.to_bits() };
     // Deterministic seed: keys are hashed only to index a bounded, self-
     // verifying cache, so DoS resistance is not needed.
     let mut h = std::hash::BuildHasher::build_hasher(&foldhash::fast::FixedState::default());
-    cluster.hash(&mut h);
     query.families.len().hash(&mut h);
     for family in &query.families {
         match family {
@@ -190,11 +187,19 @@ fn key_hash(query: &FontQuery, script: [u8; 4], cluster: &str) -> u64 {
         FontStyle::Italic => 1u8.hash(&mut h),
         FontStyle::Oblique(angle) => (2u8, bits(angle)).hash(&mut h),
     }
-    script.hash(&mut h);
     query.language.hash(&mut h);
     (query.presentation as u8).hash(&mut h);
     let s = query.synthesis;
     (s.weight, s.style, s.small_caps).hash(&mut h);
+    h
+}
+
+fn finish_key(mut h: foldhash::fast::FoldHasher<'static>, script: [u8; 4], cluster: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    #[cfg(test)]
+    work_tests::record_hash(cluster.len());
+    script.hash(&mut h);
+    cluster.hash(&mut h);
     h.finish()
 }
 
@@ -622,19 +627,10 @@ impl FontCollection {
         script: [u8; 4],
         cluster: &str,
     ) -> Option<std::sync::Arc<FontMatch>> {
-        self.match_prepared(base, script, &mut FontCluster::new(cluster))
-    }
-
-    pub(crate) fn match_prepared(
-        &self,
-        base: &FontQuery,
-        script: [u8; 4],
-        cluster: &mut FontCluster<'_>,
-    ) -> Option<std::sync::Arc<FontMatch>> {
-        if cluster.as_str().is_empty() {
+        if cluster.is_empty() {
             return None;
         }
-        self.cached_match_normalized(base, script, cluster)
+        self.cached_match_normalized(base, script, &mut FontCluster::new(cluster))
     }
 
     fn cached_match_normalized(
@@ -643,15 +639,17 @@ impl FontCollection {
         script: [u8; 4],
         cluster: &mut FontCluster<'_>,
     ) -> Option<std::sync::Arc<FontMatch>> {
-        let generations = self.generations();
-        let cap = self.layer.match_cache_entries;
-        // Unretainable keys cannot hit the cache. Reject them before hashing
-        // the cluster, including when caching is disabled by the caller.
-        let key_bytes = base.families.iter().fold(
-            cluster
-                .as_str()
-                .len()
-                .saturating_add(base.language.as_ref().map_or(0, String::len)),
+        self.script_matcher(base)(script, cluster)
+    }
+
+    // Only the normalized query is stable across graphemes. Read font
+    // generations and verify complete cache keys on every lookup.
+    pub(crate) fn script_matcher<'a>(
+        &'a self,
+        base: &'a FontQuery,
+    ) -> impl FnMut([u8; 4], &mut FontCluster<'_>) -> Option<std::sync::Arc<FontMatch>> + 'a {
+        let bytes = base.families.iter().fold(
+            base.language.as_ref().map_or(0, String::len),
             |bytes, family| {
                 bytes.saturating_add(match family {
                     FontFamily::Named(name) => name.len(),
@@ -659,8 +657,35 @@ impl FontCollection {
                 })
             },
         );
-        let hash = (cap > 0 && key_bytes <= MAX_CACHE_KEY_BYTES && base.families.len() <= 128)
-            .then(|| key_hash(base, script, cluster.as_str()));
+        let limit = if self.layer.match_cache_entries > 0 && base.families.len() <= 128 {
+            MAX_CACHE_KEY_BYTES.checked_sub(bytes)
+        } else {
+            None
+        };
+        // A disabled cache or oversized cluster must not trigger hashing.
+        let mut prefix = None;
+        move |script, cluster| {
+            let text = cluster.as_str();
+            let hash = limit.filter(|max| text.len() <= *max).map(|_| {
+                finish_key(
+                    prefix.get_or_insert_with(|| query_hash(base)).clone(),
+                    script,
+                    text,
+                )
+            });
+            self.match_with_key(base, script, cluster, hash)
+        }
+    }
+
+    fn match_with_key(
+        &self,
+        base: &FontQuery,
+        script: [u8; 4],
+        cluster: &mut FontCluster<'_>,
+        hash: Option<u64>,
+    ) -> Option<std::sync::Arc<FontMatch>> {
+        let generations = self.generations();
+        let cap = self.layer.match_cache_entries;
         let layer = self.layer.id;
         if let Some(hash) = hash {
             if let Some(result) = thread_cache::get(

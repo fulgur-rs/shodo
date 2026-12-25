@@ -362,7 +362,7 @@ fn french_space(data: &ParagraphData, a: Edge, b: Edge) -> Option<bool> {
     }
     let character = |edge: Edge| {
         data.breaks
-            .typographic_starts
+            .typographic_starts()
             .get(edge.punct as usize)
             .and_then(|offset| data.text[*offset as usize..].chars().next())
             .map(|ch| {
@@ -433,7 +433,7 @@ pub(crate) fn initialize(data: &mut ParagraphData, warnings: &mut crate::limits:
     let mut cuts = Vec::new();
     let mut marker = 0;
     let mut unit_cursor = 0;
-    for (index, &offset) in data.breaks.typographic_starts.iter().enumerate() {
+    for (index, &offset) in data.breaks.typographic_starts().iter().enumerate() {
         let Some(ch) = data.text[offset as usize..].chars().next() else {
             continue;
         };

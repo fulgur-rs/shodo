@@ -102,3 +102,46 @@ fn uniform_opportunities_preserve_residual_distribution_and_owned_metadata() {
     assert_eq!(extras, [4, 2, 1]);
     assert_eq!(reorder_vector_constructions(), 0);
 }
+
+#[test]
+fn only_justification_allocates_positions() {
+    use crate::limits::Limits;
+    use crate::style::{LineOptions, ParagraphStyle, TextAlign};
+    use crate::{AtomicSizes, LayoutContext, LineConstraint, LineResult, ParagraphBuilder};
+    let mut b = ParagraphBuilder::new(&ParagraphStyle::default(), &Limits::default());
+    b.push_text(
+        crate::node::TextSource::Generated {
+            node: crate::node::NodeId(1),
+        },
+        "a b",
+    );
+    let p = b
+        .build(
+            &mut LayoutContext::new(),
+            &crate::font::FontCollection::new(&Limits::default()),
+        )
+        .unwrap();
+    for a in [TextAlign::Start, TextAlign::JustifyAll] {
+        let o = LineOptions {
+            text_align: a,
+            ..LineOptions::default()
+        };
+        let LineResult::Line(l) = p.next_line(
+            &mut LayoutContext::new(),
+            p.start_token(),
+            &o,
+            &LineConstraint::new(100.0),
+            &AtomicSizes::EMPTY,
+        ) else {
+            panic!()
+        };
+        if a == TextAlign::Start {
+            assert!(l.positions.is_none());
+        } else {
+            assert_eq!(
+                l.positions.unwrap().1.len() * std::mem::size_of::<crate::geometry::LayoutUnit>(),
+                3 * 4
+            );
+        }
+    }
+}

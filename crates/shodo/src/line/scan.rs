@@ -436,7 +436,7 @@ pub(super) fn scan(
         let character_cut = max_graphemes.is_some()
             && graphemes_seen > 0
             && i + 1 < units.len()
-            && data.breaks.caret_cuts.binary_search(&cut).is_ok()
+            && data.breaks.caret_cuts().binary_search(&cut).is_ok()
             && normal_cursors.is_none_or(|cursors| cursors.get(i + 1).is_some_and(Option::is_some))
             && data
                 .combine_spans

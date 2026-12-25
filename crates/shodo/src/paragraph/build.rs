@@ -241,7 +241,7 @@ impl Paragraph {
         if alternate_styles.is_none() {
             processed.source_spans = Vec::new();
         }
-        analysis_cost.analysis(
+        let bidi_plan = analysis_cost.analysis(
             &processed,
             &styles,
             &style,
@@ -258,6 +258,7 @@ impl Paragraph {
             true,
             line_break_override.as_deref(),
             analysis_cost,
+            bidi_plan,
         );
         let normal_reservations = normal_checkpoint.map(|checkpoint| ledger.captured(checkpoint));
 
@@ -332,7 +333,7 @@ impl Paragraph {
                     normal.style.writing_mode,
                     ledger,
                 )?;
-                analysis_cost.analysis(
+                let bidi_plan = analysis_cost.analysis(
                     &processed,
                     &alternate_styles,
                     &alternate_style,
@@ -349,6 +350,7 @@ impl Paragraph {
                     false,
                     line_break_override.as_deref(),
                     analysis_cost,
+                    bidi_plan,
                 )
             };
             alternate_warnings = Some(deferred_warnings);
@@ -555,6 +557,7 @@ fn analyze_data(
     report_combine_rejections: bool,
     line_break_override: Option<&crate::analysis::breaks::OverrideCallback>,
     analysis_cost: analysis_cost::Cost,
+    bidi_plan: crate::analysis::bidi::BidiPlan,
 ) -> PreparedBuild {
     #[cfg(test)]
     ANALYSIS_PASSES.with(|count| count.set(count.get() + 1));
@@ -599,10 +602,15 @@ fn analyze_data(
         style.writing_mode,
         &combine_spans,
     );
+    // Upright substitution can change the strong direction of the text.
+    let bidi_plan = match bidi_text.as_deref() {
+        Some(text) => crate::analysis::bidi::plan(text, &style, &styles, used_direction),
+        None => bidi_plan,
+    };
     let bidi = analyze_bidi(
         bidi_text.as_deref().unwrap_or(&processed.text),
         &style,
-        &styles,
+        bidi_plan,
         used_direction,
     );
 
