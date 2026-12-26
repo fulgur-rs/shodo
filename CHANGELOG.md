@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.62](https://github.com/fulgur-rs/shodo/compare/v0.0.61...v0.0.62) - 2026-12-26
+
+### Added
+
+- *(first-line)* first-line inline edges and leading blocks with lines
+
+### Other
+
+- Merge pull request #460 from fulgur-rs/claude/first-line-edges-and-block-lines
+- Cover first-line edge limit failures and drop an unreachable token check
+- Carry first-line state through break plans and count first-line edges against limits
+
 ## [0.0.61](https://github.com/fulgur-rs/shodo/compare/v0.0.60...v0.0.61) - 2026-12-26
 
 ### Other
