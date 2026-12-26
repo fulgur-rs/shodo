@@ -650,3 +650,21 @@ fn block_ellipsis_keeps_a_zero_width_atomic_before_hanging_spaces() {
     assert!(is_ellipsis);
     assert!((dots_start - content).abs() < 0.01, "{runs:?}");
 }
+
+#[test]
+fn block_ellipsis_follows_a_tab_that_does_not_hang() {
+    let mut style = style();
+    style.root.white_space_collapse = WhiteSpaceCollapse::BreakSpaces;
+    let p = text(&style, "abc\t");
+    let mut l = line(&p, &AtomicSizes::EMPTY);
+    let content = l.inline_size();
+    assert!(content > line(&text(&style, "abc"), &AtomicSizes::EMPTY).inline_size());
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), 1e6)
+        .expect("truncates");
+    let (_, dots_start, _, is_ellipsis) = runs(&l).last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert!(
+        (dots_start - content).abs() < 0.01,
+        "{dots_start} {content}"
+    );
+}

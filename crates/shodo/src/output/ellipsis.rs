@@ -204,6 +204,16 @@ impl Line {
                 }
             }
         }
+        if always {
+            // Tabs are not pieces. A block ellipsis follows a tab that is
+            // part of the content and fits, and drops only hanging ones.
+            for tab in self.tabs.iter() {
+                let tab_end = tab.start.add(tab.width, &mut sat);
+                if tab.start < hidden_from && tab.start < content_end && tab_end <= cut {
+                    end = end.max(tab_end);
+                }
+            }
+        }
         let hidden_text = HiddenText::new(
             (0..pieces.len())
                 .filter(|&i| !kept[i])
