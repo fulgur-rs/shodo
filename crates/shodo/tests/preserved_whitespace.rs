@@ -1000,9 +1000,11 @@ fn other_space_separators_hang_at_the_end_of_a_line_and_stay() {
                     .push_text(TextSource::Generated { node: NodeId(3) }, "cd");
             });
             // The separator hangs instead of being measured, but is not
-            // removed like a collapsible space would be.
+            // removed like a collapsible space would be, except the ogham
+            // space mark, which is visible.
             assert_eq!(l.inline_size(), 20.0, "{sep:?} {collapse:?}");
-            assert_eq!(glyphs(&l).len(), 3, "{sep:?} {collapse:?}");
+            let kept = if sep == '\u{1680}' { 2 } else { 3 };
+            assert_eq!(glyphs(&l).len(), kept, "{sep:?} {collapse:?}");
         }
         // Under `pre` it neither hangs nor wraps, and under `break-spaces`
         // it takes up space.

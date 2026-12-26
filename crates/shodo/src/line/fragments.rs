@@ -114,6 +114,17 @@ fn trims_box(data: &ParagraphData, i: usize, trim_start: usize) -> bool {
     i >= trim_start && super::quirk::trims(data, i)
 }
 
+/// A collapsible U+1680 OGHAM SPACE MARK that ends the line is removed,
+/// glyph included, since unlike a space it is visible (CSS Text 3 §4.1.3).
+fn removed_ogham(data: &ParagraphData, i: usize, trim_start: usize) -> bool {
+    let unit = &data.units[i];
+    trims_box(data, i, trim_start)
+        && data
+            .text
+            .get(unit.text.start as usize..unit.text.end as usize)
+            == Some("\u{1680}")
+}
+
 /// Builds the records of one line in logical order.
 fn build_logical(
     data: &ParagraphData,
@@ -185,7 +196,7 @@ fn build_logical(
     for (k, i) in units.enumerate() {
         let unit = &data.units[i];
         let w = widths[k];
-        if trims_box(data, i, trim_start) {
+        if trims_box(data, i, trim_start) && !removed_ogham(data, i, trim_start) {
             trimmed = trimmed + w;
         }
         match &unit.kind {
@@ -227,7 +238,7 @@ fn build_logical(
                     pos = pos + w;
                     continue;
                 }
-                if hidden_hyphen(unit) {
+                if hidden_hyphen(unit) || removed_ogham(data, i, trim_start) {
                     continue;
                 }
                 if let Some(last) = out.last_mut()
@@ -767,6 +778,7 @@ fn build_bidi(
                     .get(unit.text.start as usize..unit.text.end as usize)
                     == Some("\u{ad}")
                     && visible_hyphen != Some(unit.text.start)
+                    || removed_ogham(data, i, trim_start)
                 {
                     continue;
                 }
