@@ -117,7 +117,7 @@ fn trailing_char(c: char) -> bool {
         )
 }
 
-pub(super) fn transparent(data: &ParagraphData, i: usize) -> bool {
+pub(crate) fn transparent(data: &ParagraphData, i: usize) -> bool {
     match data.units[i].kind {
         UnitKind::Close { .. }
         | UnitKind::BidiControl

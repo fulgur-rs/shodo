@@ -68,12 +68,48 @@ impl Line {
         cx: &mut LayoutContext,
         available: f32,
     ) -> Option<Truncation> {
+        self.truncate(cx, available, false)
+    }
+
+    /// Ends the line in a block-overflow ellipsis (CSS Overflow 4 §4.2
+    /// `block-ellipsis: auto`, as `line-clamp` uses it on the last line
+    /// before the clamp point), whether or not the line overflows.
+    ///
+    /// Like [`Self::truncate_with_ellipsis`], except that a line that fits
+    /// still gets the ellipsis: it follows the content directly, after
+    /// hanging trailing spaces are dropped, when content and ellipsis fit in
+    /// `available`, and otherwise content is hidden from the inline-end side
+    /// until the ellipsis fits. Returns `None` and leaves the line unchanged
+    /// when it is empty, when `available` is not finite, when it was already
+    /// truncated, or when the ellipsis cannot be shaped within the
+    /// paragraph's limits.
+    ///
+    /// The ellipsis is appended after the line was aligned, so the caller
+    /// lays out the line with the ellipsis's room taken off its inline end
+    /// (as the last line before a clamp point is broken in Blink): then an
+    /// end-aligned, centered or justified line keeps its content and the
+    /// ellipsis fills the room left for it.
+    pub fn truncate_with_block_ellipsis(
+        &mut self,
+        cx: &mut LayoutContext,
+        available: f32,
+    ) -> Option<Truncation> {
+        self.truncate(cx, available, true)
+    }
+
+    fn truncate(
+        &mut self,
+        cx: &mut LayoutContext,
+        available: f32,
+        always: bool,
+    ) -> Option<Truncation> {
         if self.ellipsis.is_some() || self.empty || !available.is_finite() {
             return None;
         }
         let mut sat = Saturation::default();
         let limit = LayoutUnit::from_f32_round(available, &mut sat);
-        if self.origin.add(self.inline_size, &mut sat) <= limit {
+        let content_end = self.origin.add(self.inline_size, &mut sat);
+        if !always && content_end <= limit {
             return None;
         }
         let (store, runs) = shape_ellipsis(self, cx, &mut sat)?;
@@ -94,8 +130,19 @@ impl Line {
         };
         // Everything from the first piece that would end past the cut onward
         // is hidden, so the remaining content is one run from inline-start.
+        // A block ellipsis follows the content, not the trailing spaces that
+        // hang past it, so those spaces neither set the boundary nor stay.
+        // Hanging punctuation and zero-width content at the content end stay.
+        let spaces = if always {
+            self.trailing_space_text_start()
+        } else {
+            None
+        };
+        let removable = |i: usize| {
+            spaces.is_some_and(|s| pieces[i].start >= content_end && pieces[i].text.start >= s)
+        };
         let mut hidden_from = (0..pieces.len())
-            .filter(|&i| effective_end(i) > cut)
+            .filter(|&i| effective_end(i) > cut && !removable(i))
             .map(effective_start)
             .min()
             .unwrap_or(LayoutUnit::MAX);
@@ -111,7 +158,9 @@ impl Line {
                 .min()
                 .unwrap_or(LayoutUnit::MAX);
         }
-        let mut kept: Vec<bool> = pieces.iter().map(|p| p.start < hidden_from).collect();
+        let mut kept: Vec<bool> = (0..pieces.len())
+            .map(|i| pieces[i].start < hidden_from && !removable(i))
+            .collect();
         // Within a glyph run, keep a logical prefix (a suffix when the run
         // displays reversed) even when negative spacing makes cluster
         // positions overlap, so narrowing never moves a kept glyph.
@@ -131,8 +180,11 @@ impl Line {
         }
         // Negative spacing can put a run's first kept cluster after one that
         // fails; still keep the first piece of the visually first record.
+        // Hanging spaces a block ellipsis drops are never brought back.
         if !kept.iter().any(|k| *k)
-            && let Some(first) = (0..pieces.len()).min_by_key(|&i| pieces[i].start)
+            && let Some(first) = (0..pieces.len())
+                .filter(|&i| !removable(i))
+                .min_by_key(|&i| pieces[i].start)
             && let Some(record) = by_record.iter().position(|r| r.contains(&first))
         {
             let range = by_record[record].clone();
@@ -140,7 +192,7 @@ impl Line {
                 Some(run) if run.reversed => range.end - 1,
                 _ => range.start,
             };
-            kept[walk_start] = true;
+            kept[walk_start] = !removable(walk_start);
         }
         let mut end = (0..pieces.len())
             .filter(|&i| kept[i])
@@ -149,9 +201,24 @@ impl Line {
             .unwrap_or(self.origin);
         for record in &self.fragments {
             if matches!(record.kind, RecordKind::InlineBox { .. }) {
-                let box_end = record.inline_start.add(record.inline_size, &mut sat);
+                let mut box_end = record.inline_start.add(record.inline_size, &mut sat);
+                if always {
+                    // A box keeps the hanging spaces inside it as geometry,
+                    // but the ellipsis follows the content before them.
+                    box_end = box_end.min(content_end);
+                }
                 if record.inline_start < hidden_from && box_end <= cut {
                     end = end.max(box_end);
+                }
+            }
+        }
+        if always {
+            // Tabs are not pieces. A block ellipsis follows a tab that is
+            // part of the content and fits, and drops only hanging ones.
+            for tab in self.tabs.iter() {
+                let tab_end = tab.start.add(tab.width, &mut sat);
+                if tab.start < hidden_from && tab.start < content_end && tab_end <= cut {
+                    end = end.max(tab_end);
                 }
             }
         }
@@ -160,7 +227,21 @@ impl Line {
                 .filter(|&i| !kept[i])
                 .map(|i| pieces[i].text.clone()),
         );
-        let ellipsis_text = hidden_text.start().unwrap_or(self.text_range.end);
+        // Tabs are not pieces, so a dropped tab is not in `hidden_text`; the
+        // ellipsis still starts at the first hidden offset.
+        let dropped_tab = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.start >= end)
+            .map(|tab| self.data.units[tab.unit as usize].text.start)
+            .min();
+        // With nothing hidden the ellipsis sits at the end of the content,
+        // before a forced break that ends the line.
+        let first_hidden = hidden_text.start().into_iter().chain(dropped_tab).min();
+        let ellipsis_text = first_hidden.unwrap_or_else(|| {
+            self.forced_break()
+                .map_or(self.text_range.end, |forced| forced.text_range.start as u32)
+        });
 
         // Rebuild the records in visual order.
         let mut map = vec![None; self.fragments.len()];
@@ -294,7 +375,13 @@ impl Line {
         self.block_shifts = shifts;
         self.emphasis_offsets = emphasis_offsets;
         self.ellipsis = Some(first_index as u32..last_index as u32);
-        self.inline_size = position.sub(self.origin, &mut sat);
+        let inline_size = position.sub(self.origin, &mut sat);
+        if always {
+            // A line that fit loses the room the ellipsis now takes.
+            let grown = inline_size.sub(self.inline_size, &mut sat);
+            self.remaining = self.remaining.sub(grown, &mut sat).max(LayoutUnit::ZERO);
+        }
+        self.inline_size = inline_size;
         self.trailing_whitespace = LayoutUnit::ZERO;
         self.hanging_end = LayoutUnit::ZERO;
         cx.warnings.record_saturation(&sat);
@@ -303,6 +390,27 @@ impl Line {
             inline_start: end.to_f32(),
             inline_size: position.sub(end, &mut sat).to_f32(),
         })
+    }
+
+    /// Text offset where the run of space clusters and tabs that ends the
+    /// line's content starts, ignoring what line-end whitespace handling
+    /// treats as transparent after it (a forced break, closing box edges,
+    /// bidi controls, floats and absolutely positioned anchors); `None` when
+    /// the content does not end in one.
+    fn trailing_space_text_start(&self) -> Option<u32> {
+        use crate::analysis::units::UnitKind;
+        let mut start = None;
+        for i in (self.units.start as usize..self.units.end as usize).rev() {
+            let unit = &self.data.units[i];
+            match unit.kind {
+                UnitKind::Cluster { space: true, .. } | UnitKind::Tab => {
+                    start = Some(unit.text.start);
+                }
+                _ if crate::line::transparent_unit(&self.data, i) => {}
+                _ => break,
+            }
+        }
+        start
     }
 
     /// Pieces in record order, the piece range of each record, and each

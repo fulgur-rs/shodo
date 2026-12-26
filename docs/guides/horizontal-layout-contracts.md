@@ -121,6 +121,20 @@ hidden offset. The line's text, offsets, break token and block metrics are
 unchanged, so later lines and accessibility text are unaffected; hit testing,
 carets and selections see only the remaining fragments. A line truncates once.
 
+`Line::truncate_with_block_ellipsis(cx, available)` places the block-overflow
+ellipsis of `line-clamp` (CSS Overflow 4 `block-ellipsis: auto`) on the last line
+before the clamp point. It works like `truncate_with_ellipsis`, but a line that
+fits also gets the ellipsis: it follows the content directly, after the trailing
+spaces that hang past the content are dropped (hanging punctuation and
+zero-width content stay), and content is hidden from the inline end only when
+content and ellipsis do not both fit in `available`. With nothing hidden the
+ellipsis's empty text range sits at the end of the content, before a forced
+break that ends the line. The ellipsis is appended after alignment and
+justification, so break that line with the ellipsis's advance taken off its
+inline end (as Blink breaks the line before a clamp point); then an end-aligned,
+centered or justified line keeps its content. `remaining_inline_size()` drops by
+the room the ellipsis takes.
+
 ## Quirks-mode line height
 
 `ParagraphStyle::line_height_quirk` implements the line height calculation
