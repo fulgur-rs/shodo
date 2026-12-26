@@ -49,6 +49,9 @@ pub(crate) enum UnitKind {
     },
     BlockInInline {
         node: NodeId,
+        /// The box's own lines follow as lines of the paragraph, so a first
+        /// line starting at the box continues after it.
+        holds_lines: bool,
     },
     ForcedBreak,
     Tab,
@@ -352,8 +355,11 @@ pub(crate) fn build_units(
                 };
                 push(unit, BreakClass::Prohibited, parent_box);
             }
-            ItemKind::BlockInInline { .. } => push(
-                UnitKind::BlockInInline { node },
+            ItemKind::BlockInInline { holds_lines, .. } => push(
+                UnitKind::BlockInInline {
+                    node,
+                    holds_lines: *holds_lines,
+                },
                 BreakClass::Prohibited,
                 parent_box,
             ),

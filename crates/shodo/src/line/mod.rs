@@ -247,8 +247,13 @@ impl Paragraph {
                 binding: None,
                 data: std::sync::Arc::clone(&first.data),
             };
+            // The first line starts at the paragraph's start, or after the
+            // start of a leading box whose lines are the paragraph's.
+            let Some(start) = first.alternate_cursor(token.unit) else {
+                return F::from_full(LineResult::InvalidToken);
+            };
             let mut alternate_token = token;
-            alternate_token.unit = 0;
+            alternate_token.unit = start as u32;
             let planned_end = constraint.break_plan.and_then(|p| {
                 if plan::matches(p, self, &options, &constraint, atomics) {
                     let normal_end = *p.ends.first()?;
@@ -344,12 +349,19 @@ impl Paragraph {
             cx.completed = None;
             return F::from_full(LineResult::Done);
         }
-        if let UnitKind::BlockInInline { node } = data.units[start].kind {
+        if let UnitKind::BlockInInline { node, holds_lines } = data.units[start].kind {
             cx.completed = None;
+            // A box whose lines are the paragraph's, met before any line,
+            // holds the first formatted line: the line after its start is it.
+            let first = if holds_lines {
+                token.flags & BreakToken::FIRST_LINE
+            } else {
+                0
+            };
             let token_after = BreakToken {
                 para: data.id,
                 unit: token.unit + 1,
-                flags: BreakToken::AFTER_FORCED,
+                flags: BreakToken::AFTER_FORCED | first,
             };
             return F::from_full(LineResult::BlockInInline { node, token_after });
         }
