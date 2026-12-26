@@ -596,3 +596,57 @@ fn block_ellipsis_sits_before_a_forced_break_and_keeps_zero_width_atomics() {
     assert!((l.inline_size() - (before + dots_size)).abs() < 0.01);
     assert!((l.remaining_inline_size() - (remaining - dots_size).max(0.0)).abs() < 0.01);
 }
+
+#[test]
+fn block_ellipsis_drops_trailing_spaces_before_an_absolute_anchor() {
+    let mut style = style();
+    style.root.white_space_collapse = WhiteSpaceCollapse::Collapse;
+    let content = line(&text(&style, "abc"), &AtomicSizes::EMPTY).inline_size();
+    let p = build(&style, |b| {
+        b.push_text(TextSource::Generated { node: NodeId(3) }, "abc ")
+            .push_out_of_flow(NodeId(5), shodo::node::OutOfFlowKind::Absolute)
+            .push_forced_break(NodeId(6))
+            .push_text(TextSource::Generated { node: NodeId(4) }, "def");
+    });
+    let mut l = line(&p, &AtomicSizes::EMPTY);
+    assert!(l.trailing_whitespace() > 0.0);
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), 1e6)
+        .expect("truncates");
+    let runs = runs(&l);
+    assert!(runs.iter().all(|r| r.3 || r.0.end <= 3), "{runs:?}");
+    let (_, dots_start, _, is_ellipsis) = runs.last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert!((dots_start - content).abs() < 0.01, "{runs:?}");
+}
+
+#[test]
+fn block_ellipsis_keeps_a_zero_width_atomic_before_hanging_spaces() {
+    let mut style = style();
+    style.root.white_space_collapse = WhiteSpaceCollapse::Collapse;
+    let dots = ellipsis_width(&style);
+    let mut atomics = AtomicSizes::new();
+    atomics.insert(NodeId(5), AtomicSize::default());
+    let p = build(&style, |b| {
+        b.push_text(TextSource::Generated { node: NodeId(3) }, "abc")
+            .push_atomic(NodeId(5), &style.root, InlineEdges::default())
+            .push_text(TextSource::Generated { node: NodeId(7) }, " ")
+            .push_forced_break(NodeId(6))
+            .push_text(TextSource::Generated { node: NodeId(4) }, "def");
+    });
+    let mut l = line(&p, &atomics);
+    let content = l.inline_size();
+    // Exactly room for the content and the ellipsis, not the space.
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), content + dots)
+        .expect("truncates");
+    assert_eq!(
+        l.fragments()
+            .filter(|f| matches!(f, Fragment::Atomic(_)))
+            .count(),
+        1
+    );
+    let runs = runs(&l);
+    assert_eq!(runs[0].0, 0..3, "{runs:?}");
+    let (_, dots_start, _, is_ellipsis) = runs.last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert!((dots_start - content).abs() < 0.01, "{runs:?}");
+}

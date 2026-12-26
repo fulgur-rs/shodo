@@ -130,8 +130,19 @@ impl Line {
         };
         // Everything from the first piece that would end past the cut onward
         // is hidden, so the remaining content is one run from inline-start.
+        // A block ellipsis follows the content, not the trailing spaces that
+        // hang past it, so those spaces neither set the boundary nor stay.
+        // Hanging punctuation and zero-width content at the content end stay.
+        let spaces = if always {
+            self.trailing_space_text_start()
+        } else {
+            None
+        };
+        let removable = |i: usize| {
+            spaces.is_some_and(|s| pieces[i].start >= content_end && pieces[i].text.start >= s)
+        };
         let mut hidden_from = (0..pieces.len())
-            .filter(|&i| effective_end(i) > cut)
+            .filter(|&i| effective_end(i) > cut && !removable(i))
             .map(effective_start)
             .min()
             .unwrap_or(LayoutUnit::MAX);
@@ -147,17 +158,9 @@ impl Line {
                 .min()
                 .unwrap_or(LayoutUnit::MAX);
         }
-        let mut kept: Vec<bool> = pieces.iter().map(|p| p.start < hidden_from).collect();
-        if always && let Some(spaces) = self.trailing_space_text_start() {
-            // A block ellipsis follows the content, not the trailing spaces
-            // that hang past it. Hanging punctuation and zero-width content
-            // at the content end stay.
-            for (keep, piece) in kept.iter_mut().zip(&pieces) {
-                if piece.start >= content_end && piece.text.start >= spaces {
-                    *keep = false;
-                }
-            }
-        }
+        let mut kept: Vec<bool> = (0..pieces.len())
+            .map(|i| pieces[i].start < hidden_from && !removable(i))
+            .collect();
         // Within a glyph run, keep a logical prefix (a suffix when the run
         // displays reversed) even when negative spacing makes cluster
         // positions overlap, so narrowing never moves a kept glyph.
@@ -363,20 +366,20 @@ impl Line {
     }
 
     /// Text offset where the run of space clusters and tabs that ends the
-    /// line's content starts, ignoring a forced break, closing box edges and
-    /// bidi controls after it; `None` when the content does not end in one.
+    /// line's content starts, ignoring what line-end whitespace handling
+    /// treats as transparent after it (a forced break, closing box edges,
+    /// bidi controls, floats and absolutely positioned anchors); `None` when
+    /// the content does not end in one.
     fn trailing_space_text_start(&self) -> Option<u32> {
         use crate::analysis::units::UnitKind;
         let mut start = None;
-        for unit in self.data.units[self.units.start as usize..self.units.end as usize]
-            .iter()
-            .rev()
-        {
+        for i in (self.units.start as usize..self.units.end as usize).rev() {
+            let unit = &self.data.units[i];
             match unit.kind {
-                UnitKind::ForcedBreak | UnitKind::Close { .. } | UnitKind::BidiControl => {}
                 UnitKind::Cluster { space: true, .. } | UnitKind::Tab => {
                     start = Some(unit.text.start);
                 }
+                _ if crate::line::transparent_unit(&self.data, i) => {}
                 _ => break,
             }
         }
