@@ -84,6 +84,9 @@ pub(super) struct MetricIndex {
     resolver: ProfileResolver,
     /// Quirks-mode strut contributions; `None` unless `line_height_quirk`.
     quirk: Option<Box<quirk::QuirkIndex>>,
+    /// Whether the text holds an U+1680 OGHAM SPACE MARK, whose glyph is
+    /// removed where it collapses at the end of a line.
+    ogham: bool,
 }
 
 pub(super) fn unit_record(
@@ -432,6 +435,7 @@ impl MetricIndex {
             boxes,
             resolver,
             quirk,
+            ogham: data.text.contains('\u{1680}'),
         }
     }
 
@@ -450,14 +454,27 @@ impl MetricIndex {
         sat: &mut Saturation,
     ) -> Selection {
         // First unit of the trailing run that a quirks-mode line trims.
-        let trailing = self
-            .quirk
-            .as_ref()
-            .map(|q| q.trailing_start(range.start, range.end));
+        let trailing = self.quirk.as_ref().map(|q| {
+            super::whitespace::trim_start(data, q.trailing_start(range.start, range.end), range.end)
+        });
+        let mut removed = Vec::new();
+        if self.ogham {
+            // A collapsible ogham space mark that ends the line has no glyph
+            // (`fragments::build`), so it sizes nothing either.
+            let t = super::whitespace::trim_start(
+                data,
+                super::whitespace::trailing_start(data, range.start, range.end),
+                range.end,
+            );
+            removed.extend(
+                (t..range.end)
+                    .filter(|&i| super::whitespace::removed_ogham(data, i, t))
+                    .map(|i| i..i + 1),
+            );
+        }
         let mut replacements = BTreeMap::<usize, Summary>::new();
         let mut content_replacements = BTreeMap::<usize, ContentSummary>::new();
         let mut ghost_replacements = BTreeMap::<usize, Bounds>::new();
-        let mut removed = Vec::new();
         // Only edge-window owners are replaced. Box/atomic leaves keep their
         // real profiles, and unaffected glyphs reuse the indexed summaries.
         for window in windows {

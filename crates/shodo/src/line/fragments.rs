@@ -109,8 +109,9 @@ pub(super) fn adjusted_glyph_starts<'a>(
 
 /// Collapsible terminal spaces retain their source/glyph advance, but are
 /// removed from inline background and border geometry (CSS Text 3 §4.1.2).
-fn trims_box(data: &ParagraphData, i: usize, hang_start: usize) -> bool {
-    i >= hang_start && super::quirk::trims(data, i)
+/// `trim_start` is the line's `whitespace::trim_start`.
+fn trims_box(data: &ParagraphData, i: usize, trim_start: usize) -> bool {
+    i >= trim_start && super::quirk::trims(data, i)
 }
 
 /// Builds the records of one line in logical order.
@@ -123,6 +124,7 @@ fn build_logical(
     atomics: &AtomicSizes,
     visible_hyphen: Option<u32>,
 ) -> Built {
+    let trim_start = super::whitespace::trim_start(data, hang_start, units.end);
     let hidden_hyphen = |unit: &Unit| {
         data.text
             .get(unit.text.start as usize..unit.text.end as usize)
@@ -183,7 +185,8 @@ fn build_logical(
     for (k, i) in units.enumerate() {
         let unit = &data.units[i];
         let w = widths[k];
-        if trims_box(data, i, hang_start) {
+        if trims_box(data, i, trim_start) && !super::whitespace::removed_ogham(data, i, trim_start)
+        {
             trimmed = trimmed + w;
         }
         match &unit.kind {
@@ -225,7 +228,7 @@ fn build_logical(
                     pos = pos + w;
                     continue;
                 }
-                if hidden_hyphen(unit) {
+                if hidden_hyphen(unit) || super::whitespace::removed_ogham(data, i, trim_start) {
                     continue;
                 }
                 if let Some(last) = out.last_mut()
@@ -619,6 +622,7 @@ fn build_bidi(
     atomics: &AtomicSizes,
     visible_hyphen: Option<u32>,
 ) -> Built {
+    let trim_start = super::whitespace::trim_start(data, hang_start, units.end);
     let base = data
         .bidi_paragraph_at_unit(units.start)
         .map_or(data.base_level, |p| p.base_level);
@@ -764,11 +768,16 @@ fn build_bidi(
                     .get(unit.text.start as usize..unit.text.end as usize)
                     == Some("\u{ad}")
                     && visible_hyphen != Some(unit.text.start)
+                    || super::whitespace::removed_ogham(data, i, trim_start)
                 {
                     continue;
                 }
-                if trailing && *space && unit.level != base {
-                    // L1 moves hanging spaces to the paragraph level.
+                if trailing
+                    && (*space || super::whitespace::other_space(data, i))
+                    && unit.level != base
+                {
+                    // L1 moves hanging spaces, and the other space separators
+                    // among them, to the paragraph level in logical order.
                     // Collapsible spaces no longer paint their box and can
                     // leave its owner to avoid splitting it around the space.
                     // Preserved spaces still belong to the painted box.
@@ -777,7 +786,7 @@ fn build_bidi(
                         unit,
                         w,
                         level,
-                        if trims_box(data, i, hang_start) {
+                        if trims_box(data, i, trim_start) {
                             None
                         } else {
                             unit.parent_box
@@ -795,7 +804,7 @@ fn build_bidi(
                         &mut shared_record,
                         &mut continuations,
                     );
-                    if trims_box(data, i, hang_start) {
+                    if trims_box(data, i, trim_start) {
                         let amount = box_trims.entry(piece).or_insert(LayoutUnit::ZERO);
                         *amount = *amount + w;
                     }

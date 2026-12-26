@@ -964,3 +964,31 @@ fn an_isolate_at_the_line_end_keeps_its_place() {
     let ab = runs.iter().find(|r| r.text_range().start == 0).unwrap();
     assert_eq!(ab.inline_start(), 0.0);
 }
+
+#[test]
+fn hanging_spaces_and_other_separators_keep_their_order() {
+    // In an RTL isolate ending an LTR line, a collapsible space before an
+    // ideographic space is not removed; L1 moves both to the paragraph level
+    // in logical order, still painted by the span like preserved spaces.
+    let line = one_line(Direction::Ltr, |b| {
+        b.push_text(dom(1), "x")
+            .open_inline(NodeId(2), &rtl_isolate(), InlineEdges::default())
+            .push_text(dom(3), "\u{5D0}\u{5D1} \u{3000}")
+            .close_inline()
+            .push_forced_break(NodeId(4))
+            .push_text(dom(5), "y");
+    });
+    let mut glyphs = Vec::new();
+    for f in line.fragments() {
+        if let Fragment::GlyphRun(run) = f {
+            glyphs.extend(run.glyphs().map(|g| (g.cluster, g.inline_position)));
+        }
+    }
+    glyphs.sort_by_key(|g| g.0);
+    let positions: Vec<f32> = glyphs.iter().map(|g| g.1).collect();
+    // x, then the isolate's two letters right to left, then the space and
+    // the ideographic space at the paragraph level, in logical order.
+    assert_eq!(positions, [0.0, 20.0, 10.0, 30.0, 40.0], "{glyphs:?}");
+    let covered: f32 = boxes(&line).iter().map(|b| b.rect.inline_size).sum();
+    assert_eq!(covered, 40.0);
+}
