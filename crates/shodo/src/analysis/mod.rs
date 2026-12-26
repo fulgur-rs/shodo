@@ -61,6 +61,8 @@ pub(crate) enum ItemKind {
         /// The style whose strut replaces the root inline box's strut on the
         /// lines after this box, or `None` for the root's own.
         strut: Option<u32>,
+        /// The box's own lines follow as lines of the paragraph.
+        holds_lines: bool,
     },
     ForcedBreak,
     Tab,

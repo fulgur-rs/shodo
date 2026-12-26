@@ -247,8 +247,11 @@ impl Paragraph {
                 binding: None,
                 data: std::sync::Arc::clone(&first.data),
             };
-            let mut alternate_token = token;
-            alternate_token.unit = 0;
+            // The first line starts at the paragraph's start, or after the
+            // start of a leading box whose lines are the paragraph's. Both
+            // sets begin with the same units up to there, so the token's unit
+            // is valid in the alternate set as it is.
+            let alternate_token = token;
             let planned_end = constraint.break_plan.and_then(|p| {
                 if plan::matches(p, self, &options, &constraint, atomics) {
                     let normal_end = *p.ends.first()?;
@@ -344,12 +347,19 @@ impl Paragraph {
             cx.completed = None;
             return F::from_full(LineResult::Done);
         }
-        if let UnitKind::BlockInInline { node } = data.units[start].kind {
+        if let UnitKind::BlockInInline { node, holds_lines } = data.units[start].kind {
             cx.completed = None;
+            // A leading box whose lines are the paragraph's holds the first
+            // formatted line: the line after its start is it.
+            let first = if holds_lines && start == 0 {
+                token.flags & BreakToken::FIRST_LINE
+            } else {
+                0
+            };
             let token_after = BreakToken {
                 para: data.id,
                 unit: token.unit + 1,
-                flags: BreakToken::AFTER_FORCED,
+                flags: BreakToken::AFTER_FORCED | first,
             };
             return F::from_full(LineResult::BlockInInline { node, token_after });
         }
@@ -372,7 +382,8 @@ impl Paragraph {
             constraint.break_plan.and_then(|p| {
                 if plan::matches(p, self, &options, &constraint, atomics) {
                     let index = p.ends.partition_point(|end| *end <= token.unit);
-                    let valid_start = token.unit == 0
+                    let valid_start = token.unit as usize == data.first_line_start()
+                        || token.unit == 0
                         || index > 0 && p.ends[index - 1] == token.unit
                         || start > 0
                             && matches!(data.units[start - 1].kind, UnitKind::BlockInInline { .. })

@@ -11,7 +11,7 @@ use crate::builder::RawItem;
 use crate::geometry::Direction;
 use crate::limits::{LimitExceeded, LimitKind, Limits};
 use crate::mapping::{MappingCost, MappingKind, MappingUnit, OffsetMapping, TRANSFORM_SPAN_BYTES};
-use crate::node::{NodeId, TextSource};
+use crate::node::{InlineEdges, NodeId, TextSource};
 use crate::style::{InlineStyle, UnicodeBidi, WhiteSpaceCollapse};
 
 const OBJECT_REPLACEMENT: char = '\u{FFFC}';
@@ -38,6 +38,9 @@ pub(crate) struct Processed {
 pub(crate) struct ProcessInput<'a> {
     pub(crate) raw_text: &'a str,
     pub(crate) raw: &'a [RawItem],
+    /// Edges that replace those of some open items, by item index: the
+    /// first-line edges in the first-line pass.
+    pub(crate) first_line_edges: Option<&'a crate::hashing::FastMap<u32, InlineEdges>>,
     pub(crate) styles: &'a [InlineStyle],
     pub(crate) with_mapping: bool,
     pub(crate) limits: &'a Limits,
@@ -57,6 +60,7 @@ pub(crate) fn process(
         ProcessInput {
             raw_text,
             raw,
+            first_line_edges: None,
             styles,
             with_mapping,
             limits,
@@ -91,6 +95,7 @@ pub(crate) fn process_input_with_flags(
     let ProcessInput {
         raw_text,
         raw,
+        first_line_edges,
         styles,
         with_mapping,
         limits,
@@ -119,7 +124,7 @@ pub(crate) fn process_input_with_flags(
         annotation,
         ledger,
     };
-    for item in raw {
+    for (index, item) in raw.iter().enumerate() {
         p.ledger.before_raw(item);
         match item {
             RawItem::RubyBoundary {
@@ -160,6 +165,9 @@ pub(crate) fn process_input_with_flags(
                 edges,
                 percents,
             } => {
+                let edges = first_line_edges
+                    .and_then(|map| map.get(&(index as u32)))
+                    .unwrap_or(edges);
                 p.marker(
                     ItemKind::OpenInline {
                         edges: *edges,
@@ -209,9 +217,17 @@ pub(crate) fn process_input_with_flags(
                     *node,
                 )?;
             }
-            RawItem::BlockInInline { node, style, strut } => {
+            RawItem::BlockInInline {
+                node,
+                style,
+                strut,
+                holds_lines,
+            } => {
                 p.close_bidi_scopes()?;
-                let kind = ItemKind::BlockInInline { strut: *strut };
+                let kind = ItemKind::BlockInInline {
+                    strut: *strut,
+                    holds_lines: *holds_lines,
+                };
                 p.generated(kind, PARAGRAPH_SEPARATOR, *style, *node)?;
                 p.open_bidi_scopes()?;
                 p.after_space = true;
@@ -738,6 +754,7 @@ mod tests {
                     let input = ProcessInput {
                         raw_text: &builder.text,
                         raw: &builder.items,
+                        first_line_edges: None,
                         styles: &builder.styles,
                         with_mapping,
                         limits: &builder.limits,
@@ -765,6 +782,7 @@ mod tests {
         let flags_input = ProcessInput {
             raw_text: &builder.text,
             raw: &builder.items,
+            first_line_edges: None,
             styles: &builder.styles,
             with_mapping: true,
             limits: &builder.limits,
@@ -1302,6 +1320,7 @@ mod ledger_admission_tests {
                 ProcessInput {
                     raw_text: "",
                     raw: &raw,
+                    first_line_edges: None,
                     styles: &styles,
                     with_mapping: false,
                     limits: &limits,
