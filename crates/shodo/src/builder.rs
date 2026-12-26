@@ -435,7 +435,8 @@ impl ParagraphBuilder {
     /// with its first-line styles: the box's fragments on that line, and the
     /// first-line part of [`Paragraph::intrinsic_sizes`], take these edges.
     /// Setting them activates first-line layout like an explicit first-line
-    /// style. A call that does not directly follow an inline open is ignored
+    /// style. The edges count as one item against [`Limits::max_items`].
+    /// A call that does not directly follow an inline open is ignored
     /// with an [`WarningKind::UnbalancedInline`] warning. Boxes inside ruby
     /// bases and annotations keep their open call's edges on every line.
     ///
@@ -470,7 +471,11 @@ impl ParagraphBuilder {
         match self.items.last() {
             Some(RawItem::Open { .. }) => {
                 let index = (self.items.len() - 1) as u32;
-                self.first_line_edges.insert(index, edges);
+                if let Some(stored) = self.first_line_edges.get_mut(&index) {
+                    *stored = edges;
+                } else if self.reserve_items(1) {
+                    self.first_line_edges.insert(index, edges);
+                }
             }
             _ => self.warnings.push(
                 WarningKind::UnbalancedInline,
@@ -630,7 +635,7 @@ impl ParagraphBuilder {
     /// which ends it. The lines take their strut from `strut`, as with
     /// [`Self::push_block_in_inline_with_strut`].
     ///
-    /// When the box comes before any line of the paragraph, the first
+    /// When the box is the first thing pushed to the paragraph, the first
     /// formatted line of the paragraph is the box's first line (CSS
     /// Pseudo-Elements 4 §2.1.1): the line after the box's start keeps
     /// first-line layout, with the paragraph's first-line styles and edges,
@@ -758,8 +763,15 @@ impl ParagraphBuilder {
     }
 
     pub(crate) fn reserve_item(&mut self) -> bool {
+        self.reserve_items(1)
+    }
+
+    /// Check that `more` items fit beside the recorded ones. A box's
+    /// first-line edges count as one item.
+    fn reserve_items(&mut self, more: u64) -> bool {
         let count = (self.items.len() as u64)
-            .saturating_add(1)
+            .saturating_add(self.first_line_edges.len() as u64)
+            .saturating_add(more)
             .saturating_add(self.ruby_cost.items);
         self.check(self.limits.max_items, LimitKind::Items, count)
     }

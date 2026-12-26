@@ -251,3 +251,25 @@ fn non_finite_first_line_edges_become_zero_with_a_warning() {
     let ls = lines(&p, 500.0);
     assert_eq!(boxes(&ls[0])[0].content_rect.inline_start, 30.0);
 }
+
+#[test]
+fn first_line_edges_count_as_an_item() {
+    let style = style();
+    let limits = Limits {
+        max_items: Some(2),
+        ..Limits::default()
+    };
+    let attempt = |set_first: bool| {
+        let mut b = ParagraphBuilder::new(&style, &limits);
+        b.open_inline(NodeId(1), &style.root, em_edges(10.0));
+        if set_first {
+            // A second call for the same box replaces the first.
+            b.set_first_line_edges(em_edges(20.0))
+                .set_first_line_edges(em_edges(20.0));
+        }
+        b.push_text(dom(2), "a");
+        b.error().map(|error| error.kind)
+    };
+    assert_eq!(attempt(false), None);
+    assert_eq!(attempt(true), Some(shodo::limits::LimitKind::Items));
+}

@@ -1,7 +1,9 @@
 use shodo::font::{FontCollection, FontOptions};
 use shodo::limits::Limits;
 use shodo::node::{NodeId, TextSource};
-use shodo::style::{InlineStyle, LineHeight, LineOptions, ParagraphStyle, TextIndent, TextWrapStyle};
+use shodo::style::{
+    InlineStyle, LineHeight, LineOptions, ParagraphStyle, TextIndent, TextWrapStyle,
+};
 use shodo::{
     AtomicIntrinsics, AtomicSizes, LayoutContext, Line, LineConstraint, LineResult, Paragraph,
     ParagraphBuilder,
@@ -112,10 +114,14 @@ fn a_leading_block_without_lines_keeps_its_line_ordinary() {
     assert_eq!(sizes(&p, &LineOptions::default()), [20.0, 20.0]);
 }
 
-/// The indent of a line laid out 500px wide: what neither its content nor
+/// The indent of a line laid out `width` wide: what neither its content nor
 /// the space left takes.
+fn indent_in(line: &Line, width: f32) -> f32 {
+    width - line.inline_size() - line.remaining_inline_size()
+}
+
 fn indent(line: &Line) -> f32 {
-    500.0 - line.inline_size() - line.remaining_inline_size()
+    indent_in(line, 500.0)
 }
 
 #[test]
@@ -218,7 +224,10 @@ fn the_first_line_of_a_leading_block_takes_the_first_line_strut() {
         line_height: LineHeight::Px(30.0),
         ..style.root.clone()
     };
+    // The strut on the first line has the line's 20px font, so it sits as
+    // the text does.
     let first_strut = InlineStyle {
+        font_size: 20.0,
         line_height: LineHeight::Px(5.0),
         ..strut.clone()
     };
@@ -236,4 +245,38 @@ fn the_first_line_of_a_leading_block_takes_the_first_line_strut() {
     };
     assert_eq!(heights(Some(&first_strut))[0], 5.0);
     assert_eq!(heights(None)[0], 30.0);
+}
+
+#[test]
+fn pretty_plans_indent_the_first_line_inside_a_leading_block() {
+    let mut plain = style();
+    plain.first_line = None;
+    let root = plain.root.clone();
+    let p = build(&plain, |b| {
+        b.push_block_with_lines(NodeId(5), &root, None)
+            .push_text(dom(1), "aa aa aa aa aa aa")
+            .push_block_in_inline(NodeId(6));
+    });
+    let options = LineOptions {
+        text_wrap_style: TextWrapStyle::Pretty,
+        text_indent: TextIndent {
+            length: 20.0,
+            ..TextIndent::default()
+        },
+        ..LineOptions::default()
+    };
+    let plan = p.plan_breaks(
+        &mut LayoutContext::new(),
+        &options,
+        90.0,
+        &AtomicSizes::EMPTY,
+    );
+    let mut constraint = LineConstraint::new(90.0);
+    constraint.break_plan = Some(&plan);
+    let lines = layout(&p, &options, &constraint).0;
+    let texts: Vec<_> = lines.iter().map(|l| &p.text()[l.text_range()]).collect();
+    // Greedy breaks give two, three and one words; the plan evens them out
+    // with the first line indented.
+    assert_eq!(texts, ["aa aa ", "aa aa ", "aa aa"]);
+    assert_eq!(indent_in(&lines[0], 90.0), 20.0);
 }

@@ -488,15 +488,7 @@ impl Paragraph {
             ) {
                 // A leading box whose lines are the paragraph's holds the
                 // first line, which then starts after the box's start.
-                let holds_first_line = i == total_unit
-                    && total_flags & BreakToken::FIRST_LINE != 0
-                    && matches!(
-                        u.kind,
-                        UnitKind::BlockInInline {
-                            holds_lines: true,
-                            ..
-                        }
-                    );
+                let holds_first_line = i == 0 && data.first_line_start() == 1;
                 let suffix = super::decoration::width(data, i, false, &mut sat);
                 let natural_min = word
                     .add(

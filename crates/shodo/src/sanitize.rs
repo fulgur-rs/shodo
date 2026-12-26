@@ -332,11 +332,10 @@ fn resolved_lengths(
     lengths
 }
 
-/// Sanitize recorded edges, then resolve percentage edges against `basis`.
-/// Returns whether any open inline box keeps a nonzero percentage.
 /// Sanitize the edges of `items` and resolve their percentages against
 /// `basis`. `first_line` holds the first-line px edges of some inline boxes,
 /// by item index: they resolve with the percentages of the same box.
+/// Returns whether any open inline box keeps a nonzero percentage.
 pub(crate) fn items(
     items: &mut [RawItem],
     first_line: &mut crate::hashing::FastMap<u32, InlineEdges>,

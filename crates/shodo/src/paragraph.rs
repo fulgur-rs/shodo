@@ -254,6 +254,19 @@ pub(crate) struct BlockStrut {
 }
 
 impl ParagraphData {
+    /// The unit the paragraph's first formatted line starts at: after the
+    /// start of a leading block whose lines are the paragraph's, or at the
+    /// paragraph's start.
+    pub(crate) fn first_line_start(&self) -> usize {
+        usize::from(matches!(
+            self.units.first().map(|u| &u.kind),
+            Some(crate::analysis::units::UnitKind::BlockInInline {
+                holds_lines: true,
+                ..
+            })
+        ))
+    }
+
     /// The strut edges of the root inline box for a line that starts at
     /// `unit`: those of the last block-level box before it that set its own
     /// strut, or the paragraph's root strut.

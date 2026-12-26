@@ -351,9 +351,9 @@ impl Paragraph {
         }
         if let UnitKind::BlockInInline { node, holds_lines } = data.units[start].kind {
             cx.completed = None;
-            // A box whose lines are the paragraph's, met before any line,
-            // holds the first formatted line: the line after its start is it.
-            let first = if holds_lines {
+            // A leading box whose lines are the paragraph's holds the first
+            // formatted line: the line after its start is it.
+            let first = if holds_lines && start == 0 {
                 token.flags & BreakToken::FIRST_LINE
             } else {
                 0
@@ -384,7 +384,8 @@ impl Paragraph {
             constraint.break_plan.and_then(|p| {
                 if plan::matches(p, self, &options, &constraint, atomics) {
                     let index = p.ends.partition_point(|end| *end <= token.unit);
-                    let valid_start = token.unit == 0
+                    let valid_start = token.unit as usize == data.first_line_start()
+                        || token.unit == 0
                         || index > 0 && p.ends[index - 1] == token.unit
                         || start > 0
                             && matches!(data.units[start - 1].kind, UnitKind::BlockInInline { .. })
