@@ -166,30 +166,40 @@ fn line_start(para: &Paragraph, line: &crate::Line) -> usize {
     if std::sync::Arc::ptr_eq(&para.data, &line.data) {
         line.units.start as usize
     } else {
-        0
+        para.data.first_line_start()
     }
 }
 
+/// The flags of a line starting at `begin`, as line layout gives them.
 fn line_start_flags(para: &Paragraph, begin: usize) -> u8 {
-    if begin == 0 {
+    let first = if begin == para.data.first_line_start() {
         BreakToken::FIRST_LINE
-    } else if para.data.units.get(begin - 1).is_some_and(|previous| {
-        matches!(
-            &previous.kind,
-            &UnitKind::ForcedBreak | &UnitKind::BlockInInline { .. }
-        )
-    }) {
-        BreakToken::AFTER_FORCED
     } else {
         0
+    };
+    let after_forced = begin > 0
+        && para.data.units.get(begin - 1).is_some_and(|previous| {
+            matches!(
+                &previous.kind,
+                &UnitKind::ForcedBreak | &UnitKind::BlockInInline { .. }
+            )
+        });
+    if after_forced {
+        first | BreakToken::AFTER_FORCED
+    } else {
+        first
     }
 }
 
 fn span_data(para: &Paragraph, begin: usize, end: usize) -> Option<(&ParagraphData, usize, usize)> {
-    if begin == 0
+    if begin == para.data.first_line_start()
         && let Some(first) = &para.data.first_line
     {
-        Some((&first.data, 0, first.alternate_cursor(end as u32)?))
+        Some((
+            &first.data,
+            first.alternate_cursor(begin as u32)?,
+            first.alternate_cursor(end as u32)?,
+        ))
     } else {
         Some((&para.data, begin, end))
     }

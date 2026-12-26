@@ -486,6 +486,9 @@ impl Paragraph {
                 u.kind,
                 UnitKind::ForcedBreak | UnitKind::BlockInInline { .. }
             ) {
+                // A leading box whose lines are the paragraph's holds the
+                // first line, which then starts after the box's start.
+                let holds_first_line = i == 0 && data.first_line_start() == 1;
                 let suffix = super::decoration::width(data, i, false, &mut sat);
                 let natural_min = word
                     .add(
@@ -534,11 +537,15 @@ impl Paragraph {
                     false,
                     &mut sat,
                 ));
-                word_flags = BreakToken::AFTER_FORCED;
+                word_flags = if holds_first_line {
+                    BreakToken::FIRST_LINE | BreakToken::AFTER_FORCED
+                } else {
+                    BreakToken::AFTER_FORCED
+                };
                 total_flags = word_flags;
-                indent = super::text_indent(&options, BreakToken::AFTER_FORCED, &mut sat);
+                indent = super::text_indent(&options, word_flags, &mut sat);
                 let next = i + 1;
-                i = if alternate {
+                i = if alternate && !holds_first_line {
                     if let Some(normal) = first.unwrap().normal_cursors[next] {
                         alternate = false;
                         data = &self.data;

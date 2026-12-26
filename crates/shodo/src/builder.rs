@@ -55,6 +55,8 @@ pub(crate) enum RawItem {
         node: NodeId,
         style: u32,
         strut: Option<u32>,
+        /// The box's own lines follow as lines of the paragraph.
+        holds_lines: bool,
     },
     ForcedBreak {
         node: NodeId,
@@ -135,6 +137,9 @@ pub struct ParagraphBuilder {
     /// Explicit alternatives, keyed by the normal/alternate pair's index.
     /// Sparse storage adds no alternate style allocations to legacy inputs.
     pub(crate) first_line_styles: FastMap<u32, InlineStyle>,
+    /// First-line px edges of inline boxes, keyed by the index of their open
+    /// item in `items`. Sparse: boxes absent here keep their edges there.
+    pub(crate) first_line_edges: FastMap<u32, InlineEdges>,
     style_index: crate::hashing::FastMap<u64, Vec<u32>>,
     /// Data and keys already retained by this builder, excluding ruby inputs.
     pub(crate) style_bytes: u64,
@@ -179,6 +184,7 @@ impl ParagraphBuilder {
             items: Vec::new(),
             styles: Vec::new(),
             first_line_styles: FastMap::default(),
+            first_line_edges: FastMap::default(),
             style_index: crate::hashing::FastMap::default(),
             style_bytes: 0,
             last_interned: 0,
@@ -412,6 +418,73 @@ impl ParagraphBuilder {
         })
     }
 
+    /// Give the inline box opened by the immediately preceding
+    /// [`Self::open_inline`] or [`Self::open_inline_with_first_line`] call
+    /// other px margins, borders and padding on the paragraph's first line:
+    /// `edges` there, and the [`InlineEdges`] of the open call on every other
+    /// line.
+    ///
+    /// A box's first-line style can resolve its lengths differently, such as
+    /// an `em` padding under a `::first-line` that changes the font size
+    /// (CSS Pseudo-Elements 4 §2.1.2). Percentages and resolvers set with
+    /// [`Self::set_inline_edge_percents`] and
+    /// [`Self::set_inline_edge_resolver`] add to `edges` on the first line as
+    /// they add to the open call's edges on the other lines.
+    ///
+    /// The first line is the first formatted line of the paragraph, laid out
+    /// with its first-line styles: the box's fragments on that line, and the
+    /// first-line part of [`Paragraph::intrinsic_sizes`], take these edges.
+    /// Setting them activates first-line layout like an explicit first-line
+    /// style. The edges count as one item against [`Limits::max_items`].
+    /// A call that does not directly follow an inline open is ignored
+    /// with an [`WarningKind::UnbalancedInline`] warning. Boxes inside ruby
+    /// bases and annotations keep their open call's edges on every line.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use shodo::limits::Limits;
+    /// use shodo::node::{InlineEdges, NodeId, TextSource};
+    /// use shodo::style::{InlineStyle, ParagraphStyle};
+    /// use shodo::ParagraphBuilder;
+    ///
+    /// let style = ParagraphStyle::default();
+    /// let first = InlineStyle { font_size: 32.0, ..style.root.clone() };
+    /// let mut builder = ParagraphBuilder::new(&style, &Limits::default());
+    /// // padding-inline-start: 1em, with a 16px font and 32px on the first line
+    /// let mut edges = InlineEdges::default();
+    /// edges.padding.inline_start = 16.0;
+    /// let mut first_edges = edges;
+    /// first_edges.padding.inline_start = 32.0;
+    /// builder
+    ///     .open_inline_with_first_line(NodeId(1), &style.root, &first, edges)
+    ///     .set_first_line_edges(first_edges)
+    ///     .push_text(TextSource::Generated { node: NodeId(1) }, "text")
+    ///     .close_inline();
+    /// ```
+    ///
+    /// [`Paragraph::intrinsic_sizes`]: crate::Paragraph::intrinsic_sizes
+    pub fn set_first_line_edges(&mut self, edges: InlineEdges) -> &mut Self {
+        if self.error.is_some() {
+            return self;
+        }
+        match self.items.last() {
+            Some(RawItem::Open { .. }) => {
+                let index = (self.items.len() - 1) as u32;
+                if let Some(stored) = self.first_line_edges.get_mut(&index) {
+                    *stored = edges;
+                } else if self.reserve_items(1) {
+                    self.first_line_edges.insert(index, edges);
+                }
+            }
+            _ => self.warnings.push(
+                WarningKind::UnbalancedInline,
+                "set_first_line_edges without a preceding open_inline ignored",
+            ),
+        }
+        self
+    }
+
     fn update_basis_edges(
         &mut self,
         what: &'static str,
@@ -537,6 +610,7 @@ impl ParagraphBuilder {
                 node,
                 style,
                 strut: None,
+                holds_lines: false,
             });
         }
         self
@@ -553,14 +627,50 @@ impl ParagraphBuilder {
         node: NodeId,
         strut: &InlineStyle,
     ) -> &mut Self {
+        self.push_block_with_strut(node, strut, None, false)
+    }
+
+    /// The start of a block-level box inside inline content whose own lines
+    /// follow as lines of this paragraph, up to the next block-level box,
+    /// which ends it. The lines take their strut from `strut`, as with
+    /// [`Self::push_block_in_inline_with_strut`].
+    ///
+    /// When the box is the first thing pushed to the paragraph, the first
+    /// formatted line of the paragraph is the box's first line (CSS
+    /// Pseudo-Elements 4 §2.1.1): the line after the box's start keeps
+    /// first-line layout, with the paragraph's first-line styles and edges,
+    /// its `text-indent` and its hanging punctuation, in line layout and in
+    /// [`Paragraph::intrinsic_sizes`]. `first_line` is then the strut's style
+    /// on that line; `None` takes the value-based fallback of
+    /// [`Self::open_inline`]. Elsewhere the box ends a line like any
+    /// block-in-inline.
+    ///
+    /// [`Paragraph::intrinsic_sizes`]: crate::Paragraph::intrinsic_sizes
+    pub fn push_block_with_lines(
+        &mut self,
+        node: NodeId,
+        strut: &InlineStyle,
+        first_line: Option<&InlineStyle>,
+    ) -> &mut Self {
+        self.push_block_with_strut(node, strut, first_line, true)
+    }
+
+    fn push_block_with_strut(
+        &mut self,
+        node: NodeId,
+        strut: &InlineStyle,
+        first_line: Option<&InlineStyle>,
+        holds_lines: bool,
+    ) -> &mut Self {
         if self.reserve_item()
-            && let Some(strut) = self.intern(strut)
+            && let Some(strut) = self.intern_styles(strut, first_line)
         {
             let style = self.current_style();
             self.items.push(RawItem::BlockInInline {
                 node,
                 style,
                 strut: Some(strut),
+                holds_lines,
             });
         }
         self
@@ -653,8 +763,15 @@ impl ParagraphBuilder {
     }
 
     pub(crate) fn reserve_item(&mut self) -> bool {
+        self.reserve_items(1)
+    }
+
+    /// Check that `more` items fit beside the recorded ones. A box's
+    /// first-line edges count as one item.
+    fn reserve_items(&mut self, more: u64) -> bool {
         let count = (self.items.len() as u64)
-            .saturating_add(1)
+            .saturating_add(self.first_line_edges.len() as u64)
+            .saturating_add(more)
             .saturating_add(self.ruby_cost.items);
         self.check(self.limits.max_items, LimitKind::Items, count)
     }

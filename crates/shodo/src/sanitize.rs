@@ -332,11 +332,18 @@ fn resolved_lengths(
     lengths
 }
 
-/// Sanitize recorded edges, then resolve percentage edges against `basis`.
+/// Sanitize the edges of `items` and resolve their percentages against
+/// `basis`. `first_line` holds the first-line px edges of some inline boxes,
+/// by item index: they resolve with the percentages of the same box.
 /// Returns whether any open inline box keeps a nonzero percentage.
-pub(crate) fn items(items: &mut [RawItem], basis: f32, warnings: &mut WarningSink) -> bool {
+pub(crate) fn items(
+    items: &mut [RawItem],
+    first_line: &mut crate::hashing::FastMap<u32, InlineEdges>,
+    basis: f32,
+    warnings: &mut WarningSink,
+) -> bool {
     let mut has_percents = false;
-    for item in items {
+    for (index, item) in items.iter_mut().enumerate() {
         match item {
             RawItem::Open {
                 edges: e, percents, ..
@@ -347,6 +354,9 @@ pub(crate) fn items(items: &mut [RawItem], basis: f32, warnings: &mut WarningSin
                         *percents = None;
                     }
                 }
+                let first = u32::try_from(index)
+                    .ok()
+                    .and_then(|index| first_line.get_mut(&index));
                 match percents.as_deref() {
                     Some(p) => {
                         has_percents = true;
@@ -355,8 +365,16 @@ pub(crate) fn items(items: &mut [RawItem], basis: f32, warnings: &mut WarningSin
                             .as_ref()
                             .map(|r| resolved_lengths(r.resolve(basis), warnings));
                         resolve_edge_percents(e, &p.percents, extra, basis, warnings);
+                        if let Some(first) = first {
+                            resolve_edge_percents(first, &p.percents, extra, basis, warnings);
+                        }
                     }
-                    None => edges(e, warnings),
+                    None => {
+                        edges(e, warnings);
+                        if let Some(first) = first {
+                            edges(first, warnings);
+                        }
+                    }
                 }
             }
             RawItem::Atomic { edges: e, .. } => edges(e, warnings),

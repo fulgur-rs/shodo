@@ -135,6 +135,7 @@ impl Paragraph {
             mut items,
             mut styles,
             mut first_line_styles,
+            mut first_line_edges,
             mut warnings,
             offset_mapping,
             line_break_override,
@@ -152,14 +153,17 @@ impl Paragraph {
         if let Some(root) = styles.first() {
             style.root = root.clone();
         }
-        let has_percent_edges = sanitize::items(&mut items, edge_basis, &mut warnings);
+        let has_percent_edges =
+            sanitize::items(&mut items, &mut first_line_edges, edge_basis, &mut warnings);
         // Percentages that sanitize to zero need no template.
         let edge_template = edge_template.filter(|_| {
             has_percent_edges || crate::ruby::prepare::annotations_have_percent_edges(&rubies)
         });
         let id = NEXT_PARAGRAPH_ID.fetch_add(1, Ordering::Relaxed);
-        let has_first_line =
-            style.first_line.is_some() || !first_line_styles.is_empty() || ruby_first_line;
+        let has_first_line = style.first_line.is_some()
+            || !first_line_styles.is_empty()
+            || !first_line_edges.is_empty()
+            || ruby_first_line;
         ledger.check_style_sets(has_first_line)?;
         ledger.check(
             LimitKind::Styles,
@@ -213,6 +217,7 @@ impl Paragraph {
         let input = crate::analysis::whitespace::ProcessInput {
             raw_text: &text,
             raw: &items,
+            first_line_edges: None,
             styles: &styles,
             with_mapping: offset_mapping,
             limits: &limits,
@@ -291,7 +296,9 @@ impl Paragraph {
             let flags = shared_flags
                 .as_deref()
                 .expect("alternate pass prepares shared whitespace flags");
+            // Other first-line edges change the analysis of the boxes.
             alternate_reuses_analysis = paint_reuse::enabled()
+                && first_line_edges.is_empty()
                 && line_break_override.is_none()
                 && normal_warnings.unchanged(&warnings)
                 && paint_reuse::styles_match(&normal.styles, &alternate_styles)
@@ -318,6 +325,7 @@ impl Paragraph {
                     crate::analysis::whitespace::ProcessInput {
                         raw_text: &text,
                         raw: &items,
+                        first_line_edges: Some(&first_line_edges),
                         styles: &normal.styles,
                         with_mapping: offset_mapping,
                         limits: &limits,
@@ -1103,7 +1111,7 @@ fn block_struts(
     let mut struts = Vec::new();
     let mut current = None;
     for (index, item) in items.iter().enumerate() {
-        let crate::analysis::ItemKind::BlockInInline { strut } = item.kind else {
+        let crate::analysis::ItemKind::BlockInInline { strut, .. } = item.kind else {
             continue;
         };
         if strut == current {
