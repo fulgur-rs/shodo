@@ -1003,8 +1003,13 @@ fn other_space_separators_hang_at_the_end_of_a_line_and_stay() {
             // removed like a collapsible space would be, except the ogham
             // space mark, which is visible.
             assert_eq!(l.inline_size(), 20.0, "{sep:?} {collapse:?}");
-            let kept = if sep == '\u{1680}' { 2 } else { 3 };
+            let (kept, hang) = if sep == '\u{1680}' {
+                (2, 0.0)
+            } else {
+                (3, 10.0)
+            };
             assert_eq!(glyphs(&l).len(), kept, "{sep:?} {collapse:?}");
+            assert_eq!(l.hang_end(), hang, "{sep:?} {collapse:?}");
         }
         // Under `pre` it neither hangs nor wraps, and under `break-spaces`
         // it takes up space.
@@ -1125,9 +1130,10 @@ fn preserved_spaces_before_an_unconditionally_hanging_space_hang_unconditionally
 
 #[test]
 fn max_content_hangs_preserved_spaces_before_an_unconditionally_hanging_space() {
-    for tail in ["", "\u{3000}"] {
+    for (tail, letter_spacing) in [("", 0.0), ("\u{3000}", 0.0), ("", 2.0), ("\u{3000}", 2.0)] {
         let mut s = style();
         s.root.white_space_collapse = WhiteSpaceCollapse::Collapse;
+        s.root.letter_spacing = letter_spacing;
         let root = s.root.clone();
         let p = build(&s, |b| {
             let mut pre_wrap = root.clone();
@@ -1145,6 +1151,10 @@ fn max_content_hangs_preserved_spaces_before_an_unconditionally_hanging_space() 
             &LineOptions::default(),
             &AtomicIntrinsics::EMPTY,
         );
-        assert_eq!(sizes.max_content, line.inline_size(), "{tail:?}");
+        assert_eq!(
+            sizes.max_content,
+            line.inline_size(),
+            "{tail:?} {letter_spacing}"
+        );
     }
 }

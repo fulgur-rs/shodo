@@ -64,11 +64,24 @@ pub(super) fn other_space(data: &ParagraphData, i: usize) -> bool {
 /// First unit of `hang_start..end` from which collapsible spaces are removed
 /// at the end of the line: those before the last other space separator of
 /// the line are not at its end, so they hang with it (CSS Text 3 §4.1.3).
-pub(super) fn trim_start(data: &ParagraphData, hang_start: usize, end: usize) -> usize {
+pub(crate) fn trim_start(data: &ParagraphData, hang_start: usize, end: usize) -> usize {
     (hang_start..end)
         .rev()
         .find(|&i| other_space(data, i))
         .map_or(hang_start, |i| i + 1)
+}
+
+/// A collapsible U+1680 OGHAM SPACE MARK that ends the line (at or after
+/// its `trim_start`) is removed, glyph included, since unlike a space it is
+/// visible (CSS Text 3 §4.1.3).
+pub(crate) fn removed_ogham(data: &ParagraphData, i: usize, trim_start: usize) -> bool {
+    let unit = &data.units[i];
+    i >= trim_start
+        && super::quirk::trims(data, i)
+        && data
+            .text
+            .get(unit.text.start as usize..unit.text.end as usize)
+            == Some("\u{1680}")
 }
 
 pub(super) fn preserved(data: &ParagraphData, i: usize) -> bool {
@@ -265,7 +278,15 @@ pub(super) fn finalize(
     sat: &mut Saturation,
 ) {
     let (_, total) = trailing(data, start, scan.end, &scan.widths, sat);
-    scan.hanging_end = total;
+    // A removed ogham space mark leaves no advance to hang, though it still
+    // keeps the line's trailing run.
+    let cut = trim_start(data, scan.hang_start.max(start), scan.end);
+    let removed = (cut..scan.end)
+        .filter(|&i| removed_ogham(data, i, cut))
+        .fold(LayoutUnit::ZERO, |sum, i| {
+            sum.add(scan.widths[i - start], sat)
+        });
+    scan.hanging_end = total.sub(removed, sat);
     if matches!(scan.reason, BreakReason::Regular | BreakReason::Emergency) {
         return;
     }
@@ -290,8 +311,9 @@ pub(super) fn finalize(
         .max(LayoutUnit::ZERO)
         .min(conditional);
     scan.content = scan.content.add(retained, sat);
-    scan.hanging_end = total.sub(retained, sat);
-    if scan.hanging_end == LayoutUnit::ZERO {
+    let hanging = total.sub(retained, sat);
+    scan.hanging_end = hanging.sub(removed, sat);
+    if hanging == LayoutUnit::ZERO {
         scan.hang_start = scan.end;
     }
 }
