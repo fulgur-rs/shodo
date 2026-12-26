@@ -16,13 +16,18 @@ pub(super) fn hangable(data: &ParagraphData, i: usize) -> bool {
     if data.combine_at_text(data.units[i].text.start).is_some() {
         return false;
     }
-    if !matches!(
-        data.units[i].kind,
-        UnitKind::Cluster { space: true, .. } | UnitKind::Tab
-    ) {
+    let unit = &data.units[i];
+    let eligible = match unit.kind {
+        UnitKind::Cluster { space: true, .. } | UnitKind::Tab => true,
+        UnitKind::Cluster { space: false, .. } => {
+            other_space_separators(&data.text[unit.text.start as usize..unit.text.end as usize])
+        }
+        _ => false,
+    };
+    if !eligible {
         return false;
     }
-    let s = &data.styles[data.items[data.units[i].item as usize].style as usize];
+    let s = &data.styles[data.items[unit.item as usize].style as usize];
     match s.white_space_collapse {
         WhiteSpaceCollapse::Collapse
         | WhiteSpaceCollapse::PreserveBreaks
@@ -30,6 +35,40 @@ pub(super) fn hangable(data: &ParagraphData, i: usize) -> bool {
         WhiteSpaceCollapse::Preserve => s.text_wrap_mode != TextWrapMode::NoWrap,
         WhiteSpaceCollapse::BreakSpaces => false,
     }
+}
+
+/// Whether a cluster is made of other space separators: the general category
+/// Zs characters except U+0020 SPACE and U+00A0 NO-BREAK SPACE (CSS Text 3
+/// §4.1.3), which hang at the end of a line like spaces. Unlike collapsible
+/// spaces they stay there, except a collapsible U+1680 (`quirk::trims`).
+fn other_space_separators(text: &str) -> bool {
+    // Every such character is outside ASCII and Latin-1.
+    text.as_bytes().first().is_some_and(|b| *b >= 0xe1)
+        && text.chars().all(|c| {
+            matches!(
+                c,
+                '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+            )
+        })
+}
+
+/// Whether unit `i` is a cluster of other space separators that is kept at
+/// the end of a line (a collapsible U+1680 is removed there instead).
+pub(super) fn other_space(data: &ParagraphData, i: usize) -> bool {
+    let unit = &data.units[i];
+    matches!(unit.kind, UnitKind::Cluster { space: false, .. })
+        && other_space_separators(&data.text[unit.text.start as usize..unit.text.end as usize])
+        && !super::quirk::trims(data, i)
+}
+
+/// First unit of `hang_start..end` from which collapsible spaces are removed
+/// at the end of the line: those before the last other space separator of
+/// the line are not at its end, so they hang with it (CSS Text 3 §4.1.3).
+pub(super) fn trim_start(data: &ParagraphData, hang_start: usize, end: usize) -> usize {
+    (hang_start..end)
+        .rev()
+        .find(|&i| other_space(data, i))
+        .map_or(hang_start, |i| i + 1)
 }
 
 pub(super) fn preserved(data: &ParagraphData, i: usize) -> bool {
@@ -230,7 +269,17 @@ pub(super) fn finalize(
     if matches!(scan.reason, BreakReason::Regular | BreakReason::Emergency) {
         return;
     }
-    let conditional = (scan.hang_start..scan.end)
+    // Only the preserved spaces that the forced break directly follows hang
+    // conditionally; those before an other space separator that hangs
+    // unconditionally (such as an ideographic space under
+    // `white-space: normal`) are not followed by the forced break and hang
+    // unconditionally too (CSS Text 3 §4.1.3). Collapsible spaces between
+    // them and the break are removed, so they do not count.
+    let conditional_start = (scan.hang_start..scan.end)
+        .rev()
+        .find(|i| other_space(data, *i) && hangable(data, *i) && !preserved(data, *i))
+        .map_or(scan.hang_start, |i| i + 1);
+    let conditional = (conditional_start..scan.end)
         .filter(|i| hangable(data, *i) && preserved(data, *i))
         .fold(LayoutUnit::ZERO, |sum, i| {
             sum.add(scan.widths[i - start], sat)

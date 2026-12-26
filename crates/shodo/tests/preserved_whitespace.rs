@@ -966,3 +966,183 @@ fn paragraph_measurements_return_zero_without_accepted_lines() {
         );
     }
 }
+
+const OTHER_SPACE_SEPARATORS: [char; 15] = [
+    '\u{1680}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}', '\u{2006}',
+    '\u{2007}', '\u{2008}', '\u{2009}', '\u{200a}', '\u{202f}', '\u{205f}', '\u{3000}',
+];
+
+fn line_with(
+    collapse: WhiteSpaceCollapse,
+    wrap: TextWrapMode,
+    width: f32,
+    input: impl FnOnce(&mut shodo::ParagraphBuilder, &shodo::style::InlineStyle),
+) -> shodo::Line {
+    let mut s = style();
+    s.root.white_space_collapse = collapse;
+    s.root.text_wrap_mode = wrap;
+    let root = s.root.clone();
+    let p = build(&s, |b| input(b, &root));
+    first_line(&p, width, &LineOptions::default(), &AtomicSizes::EMPTY)
+}
+
+#[test]
+fn other_space_separators_hang_at_the_end_of_a_line_and_stay() {
+    for sep in OTHER_SPACE_SEPARATORS {
+        let text = format!("ab{sep}");
+        for collapse in [
+            WhiteSpaceCollapse::Collapse,
+            WhiteSpaceCollapse::PreserveBreaks,
+        ] {
+            let l = line_with(collapse, TextWrapMode::Wrap, 1e6, |b, _| {
+                b.push_text(TextSource::Generated { node: NodeId(1) }, &text)
+                    .push_forced_break(NodeId(2))
+                    .push_text(TextSource::Generated { node: NodeId(3) }, "cd");
+            });
+            // The separator hangs instead of being measured, but is not
+            // removed like a collapsible space would be.
+            assert_eq!(l.inline_size(), 20.0, "{sep:?} {collapse:?}");
+            assert_eq!(glyphs(&l).len(), 3, "{sep:?} {collapse:?}");
+        }
+        // Under `pre` it neither hangs nor wraps, and under `break-spaces`
+        // it takes up space.
+        for (collapse, wrap) in [
+            (WhiteSpaceCollapse::Preserve, TextWrapMode::NoWrap),
+            (WhiteSpaceCollapse::BreakSpaces, TextWrapMode::Wrap),
+        ] {
+            let l = line_with(collapse, wrap, 1e6, |b, _| {
+                b.push_text(TextSource::Generated { node: NodeId(1) }, &text)
+                    .push_forced_break(NodeId(2))
+                    .push_text(TextSource::Generated { node: NodeId(3) }, "cd");
+            });
+            assert_eq!(l.inline_size(), 30.0, "{sep:?} {collapse:?}");
+        }
+    }
+    // No-break space is not one of them.
+    let l = line_with(
+        WhiteSpaceCollapse::Collapse,
+        TextWrapMode::Wrap,
+        1e6,
+        |b, _| {
+            b.push_text(TextSource::Generated { node: NodeId(1) }, "ab\u{a0}")
+                .push_forced_break(NodeId(2))
+                .push_text(TextSource::Generated { node: NodeId(3) }, "cd");
+        },
+    );
+    assert_eq!(l.inline_size(), 30.0);
+}
+
+#[test]
+fn a_collapsible_space_before_an_other_space_separator_keeps_its_box() {
+    let box_size = |text: &str| {
+        let l = line_with(
+            WhiteSpaceCollapse::Collapse,
+            TextWrapMode::Wrap,
+            1e6,
+            |b, root| {
+                b.push_text(TextSource::Generated { node: NodeId(1) }, "ab")
+                    .open_inline(NodeId(2), root, InlineEdges::default())
+                    .push_text(TextSource::Generated { node: NodeId(3) }, text)
+                    .close_inline()
+                    .push_forced_break(NodeId(4))
+                    .push_text(TextSource::Generated { node: NodeId(5) }, "cd");
+            },
+        );
+        assert_eq!(l.inline_size(), 20.0, "{text:?}");
+        l.fragments()
+            .find_map(|f| match f {
+                Fragment::InlineBox(b) => Some(b.rect.inline_size),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // The space between ideographic spaces is not at the end of the line,
+    // so it hangs with them instead of being removed.
+    assert_eq!(box_size("\u{3000} \u{3000}"), 30.0);
+    // A space that ends the line is still removed from the box, and so is
+    // a collapsible ogham space mark; other separators stay.
+    assert_eq!(box_size("\u{3000} "), 10.0);
+    assert_eq!(box_size("\u{3000}"), 10.0);
+    assert_eq!(box_size("\u{1680}"), 0.0);
+}
+
+#[test]
+fn a_space_that_ends_a_line_before_a_separator_on_the_next_line_is_removed() {
+    // The break after the space comes before the separator, which then
+    // starts the next line, so the space ends its line.
+    let l = line_with(
+        WhiteSpaceCollapse::Collapse,
+        TextWrapMode::Wrap,
+        35.0,
+        |b, root| {
+            b.open_inline(NodeId(1), root, InlineEdges::default())
+                .push_text(TextSource::Generated { node: NodeId(2) }, "ab ")
+                .close_inline()
+                .push_text(TextSource::Generated { node: NodeId(3) }, "\u{202f}cdef");
+        },
+    );
+    assert_eq!(l.text_range(), 0..3);
+    let box_size = l
+        .fragments()
+        .find_map(|f| match f {
+            Fragment::InlineBox(b) => Some(b.rect.inline_size),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(box_size, 20.0);
+}
+
+#[test]
+fn preserved_spaces_before_an_unconditionally_hanging_space_hang_unconditionally() {
+    let size = |tail: &str| {
+        line_with(
+            WhiteSpaceCollapse::Collapse,
+            TextWrapMode::Wrap,
+            100.0,
+            |b, root| {
+                let mut pre_wrap = root.clone();
+                pre_wrap.white_space_collapse = WhiteSpaceCollapse::Preserve;
+                b.open_inline(NodeId(1), &pre_wrap, InlineEdges::default())
+                    .push_text(TextSource::Generated { node: NodeId(2) }, "x  ")
+                    .close_inline()
+                    .push_text(TextSource::Generated { node: NodeId(3) }, tail)
+                    .push_forced_break(NodeId(4))
+                    .push_text(TextSource::Generated { node: NodeId(5) }, "y");
+            },
+        )
+        .inline_size()
+    };
+    // Followed by the forced break, they hang only where they overflow; a
+    // collapsible space between them and the break is removed.
+    assert_eq!(size(""), 30.0);
+    assert_eq!(size(" "), 30.0);
+    // Followed by an ideographic space, they are not followed by the forced
+    // break and hang unconditionally.
+    assert_eq!(size("\u{3000}"), 10.0);
+}
+
+#[test]
+fn max_content_hangs_preserved_spaces_before_an_unconditionally_hanging_space() {
+    for tail in ["", "\u{3000}"] {
+        let mut s = style();
+        s.root.white_space_collapse = WhiteSpaceCollapse::Collapse;
+        let root = s.root.clone();
+        let p = build(&s, |b| {
+            let mut pre_wrap = root.clone();
+            pre_wrap.white_space_collapse = WhiteSpaceCollapse::Preserve;
+            b.open_inline(NodeId(1), &pre_wrap, InlineEdges::default())
+                .push_text(TextSource::Generated { node: NodeId(2) }, "x  ")
+                .close_inline()
+                .push_text(TextSource::Generated { node: NodeId(3) }, tail)
+                .push_forced_break(NodeId(4))
+                .push_text(TextSource::Generated { node: NodeId(5) }, "y");
+        });
+        let line = first_line(&p, 1e6, &LineOptions::default(), &AtomicSizes::EMPTY);
+        let sizes = p.intrinsic_sizes(
+            &mut LayoutContext::new(),
+            &LineOptions::default(),
+            &AtomicIntrinsics::EMPTY,
+        );
+        assert_eq!(sizes.max_content, line.inline_size(), "{tail:?}");
+    }
+}

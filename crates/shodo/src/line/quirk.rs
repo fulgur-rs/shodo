@@ -6,15 +6,21 @@ use crate::paragraph::ParagraphData;
 use crate::style::{VerticalAlign, WhiteSpaceCollapse};
 use std::ops::Range;
 
-/// A collapsible space or tab that is removed when it ends a line. Whether
+/// A collapsible space or tab, or an U+1680 OGHAM SPACE MARK of the same
+/// style, that is removed when it ends a line (CSS Text 3 §4.1.3). Whether
 /// it actually ends the line is decided by `whitespace::trailing_start`.
 pub(crate) fn trims(data: &ParagraphData, i: usize) -> bool {
     let unit = &data.units[i];
     unit.combine.is_none()
-        && matches!(
-            unit.kind,
-            UnitKind::Cluster { space: true, .. } | UnitKind::Tab
-        )
+        && match unit.kind {
+            UnitKind::Cluster { space: true, .. } | UnitKind::Tab => true,
+            UnitKind::Cluster { space: false, .. } => {
+                data.text
+                    .get(unit.text.start as usize..unit.text.end as usize)
+                    == Some("\u{1680}")
+            }
+            _ => false,
+        }
         && matches!(
             data.styles[data.items[unit.item as usize].style as usize].white_space_collapse,
             WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::PreserveBreaks

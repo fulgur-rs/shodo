@@ -461,6 +461,10 @@ impl Paragraph {
         cx.ruby_memo
             .retain_intrinsic_row(data, &ruby_max_atomics, total_unit);
         let mut trailing = LayoutUnit::ZERO;
+        // Preserved trailing whitespace counted in max-content since the last
+        // content; it hangs unconditionally once an other space separator
+        // that hangs unconditionally follows it (`whitespace::finalize`).
+        let mut conditional = LayoutUnit::ZERO;
         let mut word_trailing = LayoutUnit::ZERO;
         let mut left = LayoutUnit::ZERO;
         let mut right = LayoutUnit::ZERO;
@@ -561,6 +565,7 @@ impl Paragraph {
                 cx.ruby_memo
                     .retain_intrinsic_row(data, &ruby_max_atomics, total_unit);
                 trailing = LayoutUnit::ZERO;
+                conditional = LayoutUnit::ZERO;
                 word_trailing = LayoutUnit::ZERO;
                 left = LayoutUnit::ZERO;
                 right = LayoutUnit::ZERO;
@@ -679,13 +684,19 @@ impl Paragraph {
                         // Conditional trailing whitespace contributes to max-content,
                         // including its tracking, even though min-content excludes it.
                         kept_total_spacing = total_spacing.summary(Some(data)).width(&mut sat);
+                        conditional = conditional.add(hi, &mut sat);
                     } else {
                         trailing = trailing.add(hi, &mut sat);
+                        if super::whitespace::other_space(data, i) {
+                            trailing = trailing.add(conditional, &mut sat);
+                            conditional = LayoutUnit::ZERO;
+                        }
                     }
                 }
                 _ if super::whitespace::transparent(data, i) => {}
                 _ => {
                     trailing = LayoutUnit::ZERO;
+                    conditional = LayoutUnit::ZERO;
                     word_trailing = LayoutUnit::ZERO;
                     kept_word_spacing = word_spacing.summary(Some(data)).width(&mut sat);
                     kept_total_spacing = total_spacing.summary(Some(data)).width(&mut sat);
@@ -772,6 +783,7 @@ impl Paragraph {
                     word = super::text_indent(&options, 0, &mut sat)
                         .add(super::decoration::width(data, i, true, &mut sat), &mut sat);
                     trailing = LayoutUnit::ZERO;
+                    conditional = LayoutUnit::ZERO;
                     word_trailing = LayoutUnit::ZERO;
                     word_spacing = Default::default();
                     kept_word_spacing = LayoutUnit::ZERO;
