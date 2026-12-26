@@ -248,12 +248,10 @@ impl Paragraph {
                 data: std::sync::Arc::clone(&first.data),
             };
             // The first line starts at the paragraph's start, or after the
-            // start of a leading box whose lines are the paragraph's.
-            let Some(start) = first.alternate_cursor(token.unit) else {
-                return F::from_full(LineResult::InvalidToken);
-            };
-            let mut alternate_token = token;
-            alternate_token.unit = start as u32;
+            // start of a leading box whose lines are the paragraph's. Both
+            // sets begin with the same units up to there, so the token's unit
+            // is valid in the alternate set as it is.
+            let alternate_token = token;
             let planned_end = constraint.break_plan.and_then(|p| {
                 if plan::matches(p, self, &options, &constraint, atomics) {
                     let normal_end = *p.ends.first()?;

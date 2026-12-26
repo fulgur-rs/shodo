@@ -273,3 +273,25 @@ fn first_line_edges_count_as_an_item() {
     assert_eq!(attempt(false), None);
     assert_eq!(attempt(true), Some(shodo::limits::LimitKind::Items));
 }
+
+#[test]
+fn first_line_edges_past_the_item_limit_fail_the_build() {
+    let style = style();
+    let limits = Limits {
+        max_items: Some(1),
+        ..Limits::default()
+    };
+    let mut b = ParagraphBuilder::new(&style, &limits);
+    b.open_inline(NodeId(1), &style.root, em_edges(10.0));
+    b.set_first_line_edges(em_edges(20.0));
+    assert_eq!(
+        b.error().map(|error| error.kind),
+        Some(shodo::limits::LimitKind::Items)
+    );
+    // Later calls leave the failed build as it is.
+    b.set_first_line_edges(em_edges(30.0));
+    assert_eq!(
+        b.error().map(|error| error.kind),
+        Some(shodo::limits::LimitKind::Items)
+    );
+}
