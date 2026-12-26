@@ -706,3 +706,19 @@ fn block_ellipsis_drops_a_line_of_only_hanging_spaces() {
     assert!(dots_start.abs() < 0.01, "{runs:?}");
     assert!(runs.iter().all(|r| r.3), "{runs:?}");
 }
+
+#[test]
+fn block_ellipsis_text_starts_at_a_dropped_tab() {
+    let mut style = style();
+    style.root.white_space_collapse = WhiteSpaceCollapse::BreakSpaces;
+    let p = text(&style, "abc\t");
+    let mut l = line(&p, &AtomicSizes::EMPTY);
+    let abc = line(&text(&style, "abc"), &AtomicSizes::EMPTY).inline_size();
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), abc + ellipsis_width(&style))
+        .expect("truncates");
+    let runs = runs(&l);
+    let (range, dots_start, _, is_ellipsis) = runs.last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert_eq!(range, 3..3, "{runs:?}");
+    assert!((dots_start - abc).abs() < 0.01, "{runs:?}");
+}

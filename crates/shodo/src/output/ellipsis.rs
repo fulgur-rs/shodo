@@ -192,9 +192,7 @@ impl Line {
                 Some(run) if run.reversed => range.end - 1,
                 _ => range.start,
             };
-            if !removable(walk_start) {
-                kept[walk_start] = true;
-            }
+            kept[walk_start] = !removable(walk_start);
         }
         let mut end = (0..pieces.len())
             .filter(|&i| kept[i])
@@ -229,9 +227,18 @@ impl Line {
                 .filter(|&i| !kept[i])
                 .map(|i| pieces[i].text.clone()),
         );
+        // Tabs are not pieces, so a dropped tab is not in `hidden_text`; the
+        // ellipsis still starts at the first hidden offset.
+        let dropped_tab = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.start >= end)
+            .map(|tab| self.data.units[tab.unit as usize].text.start)
+            .min();
         // With nothing hidden the ellipsis sits at the end of the content,
         // before a forced break that ends the line.
-        let ellipsis_text = hidden_text.start().unwrap_or_else(|| {
+        let first_hidden = hidden_text.start().into_iter().chain(dropped_tab).min();
+        let ellipsis_text = first_hidden.unwrap_or_else(|| {
             self.forced_break()
                 .map_or(self.text_range.end, |forced| forced.text_range.start as u32)
         });
