@@ -1,5 +1,7 @@
 //! Paragraphs: immutable results of `ParagraphBuilder::build`.
 
+mod binding;
+pub(crate) use binding::Binding;
 mod build;
 #[cfg(test)]
 mod edge_percent_tests;
@@ -392,6 +394,7 @@ impl ParagraphData {
 /// processed-text dataset from [`Self::text`].
 #[derive(Clone)]
 pub struct Paragraph {
+    pub(crate) binding: Option<Arc<Binding>>,
     pub(crate) data: Arc<ParagraphData>,
 }
 
@@ -409,7 +412,7 @@ pub struct ParagraphAnalysis {
 impl fmt::Debug for Paragraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Paragraph")
-            .field("id", &self.data.id)
+            .field("id", &self.id())
             .field("text", &self.data.text)
             .finish()
     }
@@ -417,7 +420,7 @@ impl fmt::Debug for Paragraph {
 
 impl Paragraph {
     pub fn id(&self) -> u64 {
-        self.data.id
+        self.binding.as_ref().map_or(self.data.id, |b| b.id)
     }
 
     /// Start line layout at the beginning of this paragraph.
@@ -426,7 +429,7 @@ impl Paragraph {
     /// width, use a fresh start token.
     pub fn start_token(&self) -> BreakToken {
         BreakToken {
-            para: self.data.id,
+            para: self.id(),
             unit: 0,
             flags: BreakToken::FIRST_LINE,
         }
@@ -455,7 +458,10 @@ impl Paragraph {
     }
 
     pub fn offset_mapping(&self) -> Option<&OffsetMapping> {
-        self.data.mapping.as_ref()
+        match &self.binding {
+            Some(b) => b.mapping.as_ref(),
+            None => self.data.mapping.as_ref(),
+        }
     }
 
     /// The processed text (after white-space collapsing).

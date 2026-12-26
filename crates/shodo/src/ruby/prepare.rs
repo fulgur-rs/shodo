@@ -324,6 +324,7 @@ pub(crate) fn prepare_alternate(
             let mut lane = lane.clone();
             if let Some(first) = &lane.paragraph.data.first_line {
                 lane.paragraph = Paragraph {
+                    binding: None,
                     data: std::sync::Arc::clone(&first.data),
                 };
             }

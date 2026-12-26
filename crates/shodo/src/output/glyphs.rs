@@ -102,7 +102,9 @@ impl<'a> GlyphRunView<'a> {
         if self.is_ellipsis() {
             return None;
         }
-        self.data().items[self.item as usize].node
+        self.data().items[self.item as usize]
+            .node
+            .map(|n| self.line.local_owner(n))
     }
 
     /// Caller source of this run's first processed scalar. A DOM source's

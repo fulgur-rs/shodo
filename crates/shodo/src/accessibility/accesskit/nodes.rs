@@ -255,7 +255,7 @@ impl<'a, F: FnMut() -> types::NodeId> NodeBuilder<'a, F> {
         {
             Some(TextOrigin::Dom { node, offset }) => Anchor::Dom(node, offset),
             Some(TextOrigin::Generated { node }) => Anchor::Generated(node, start),
-            None => Anchor::Anonymous(a.line().data.id, start),
+            None => Anchor::Anonymous(a.line().break_token().para, start),
         };
         let id = self.id(
             anchor,
@@ -349,7 +349,7 @@ fn anchor(
     if let Some(node) = run.node {
         Anchor::Generated(node, offset)
     } else {
-        Anchor::Anonymous(layout.accepted[line.index].data.id, offset)
+        Anchor::Anonymous(layout.accepted[line.index].break_token().para, offset)
     }
 }
 

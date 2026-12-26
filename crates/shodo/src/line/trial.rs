@@ -212,7 +212,7 @@ fn summarize(input: SummaryInput<'_>) -> Option<TrialSummary> {
     let _ = LayoutUnit::from_f32_round(above, &mut sat);
     sat.is_clean().then_some(TrialSummary {
         token: BreakToken {
-            para: data.id,
+            para: token.para,
             unit: scan.end as u32,
             flags: if scan.reason == crate::output::BreakReason::Forced {
                 BreakToken::AFTER_FORCED

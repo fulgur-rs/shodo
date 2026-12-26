@@ -277,7 +277,7 @@ impl Line {
                     }
                 };
                 result.push(PaintSpan {
-                    node: item.node,
+                    node: item.node.map(|n| self.local_owner(n)),
                     text_range: from as usize..to as usize,
                     style: &style.paint,
                     rect,
