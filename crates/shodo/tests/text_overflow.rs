@@ -668,3 +668,41 @@ fn block_ellipsis_follows_a_tab_that_does_not_hang() {
         "{dots_start} {content}"
     );
 }
+
+#[test]
+fn block_ellipsis_skips_hanging_spaces_inside_a_box() {
+    let style = style();
+    let p = build(&style, |b| {
+        b.open_inline(NodeId(2), &style.root, InlineEdges::default())
+            .push_text(TextSource::Generated { node: NodeId(3) }, "abc def")
+            .close_inline();
+    });
+    // Room for "abc " but not "abc def": the box ends after the hanging space.
+    let width = line(&text(&style, "abc d"), &AtomicSizes::EMPTY).inline_size();
+    let mut l = common::first_line(&p, width, &LineOptions::default(), &AtomicSizes::EMPTY);
+    assert!(l.trailing_whitespace() > 0.0);
+    let content = l.inline_size();
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), width + ellipsis_width(&style))
+        .expect("truncates");
+    let (_, dots_start, _, is_ellipsis) = runs(&l).last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert!(
+        (dots_start - content).abs() < 0.01,
+        "{dots_start} {content}"
+    );
+}
+
+#[test]
+fn block_ellipsis_drops_a_line_of_only_hanging_spaces() {
+    let style = style();
+    let p = text(&style, "   abc");
+    let mut l = common::first_line(&p, 1.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+    assert_eq!(l.inline_size(), 0.0);
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), 1.0 + ellipsis_width(&style))
+        .expect("truncates");
+    let runs = runs(&l);
+    let (_, dots_start, _, is_ellipsis) = runs.last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert!(dots_start.abs() < 0.01, "{runs:?}");
+    assert!(runs.iter().all(|r| r.3), "{runs:?}");
+}

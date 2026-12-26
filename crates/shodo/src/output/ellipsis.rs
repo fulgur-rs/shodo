@@ -180,8 +180,11 @@ impl Line {
         }
         // Negative spacing can put a run's first kept cluster after one that
         // fails; still keep the first piece of the visually first record.
+        // Hanging spaces a block ellipsis drops are never brought back.
         if !kept.iter().any(|k| *k)
-            && let Some(first) = (0..pieces.len()).min_by_key(|&i| pieces[i].start)
+            && let Some(first) = (0..pieces.len())
+                .filter(|&i| !removable(i))
+                .min_by_key(|&i| pieces[i].start)
             && let Some(record) = by_record.iter().position(|r| r.contains(&first))
         {
             let range = by_record[record].clone();
@@ -189,7 +192,9 @@ impl Line {
                 Some(run) if run.reversed => range.end - 1,
                 _ => range.start,
             };
-            kept[walk_start] = true;
+            if !removable(walk_start) {
+                kept[walk_start] = true;
+            }
         }
         let mut end = (0..pieces.len())
             .filter(|&i| kept[i])
@@ -198,7 +203,12 @@ impl Line {
             .unwrap_or(self.origin);
         for record in &self.fragments {
             if matches!(record.kind, RecordKind::InlineBox { .. }) {
-                let box_end = record.inline_start.add(record.inline_size, &mut sat);
+                let mut box_end = record.inline_start.add(record.inline_size, &mut sat);
+                if always {
+                    // A box keeps the hanging spaces inside it as geometry,
+                    // but the ellipsis follows the content before them.
+                    box_end = box_end.min(content_end);
+                }
                 if record.inline_start < hidden_from && box_end <= cut {
                     end = end.max(box_end);
                 }
