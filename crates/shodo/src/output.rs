@@ -77,6 +77,7 @@ pub struct ForcedBreak<'a> {
 /// outlive the `Paragraph` handle and be sent between threads.
 #[derive(Clone)]
 pub struct Line {
+    pub(crate) binding: Option<Arc<crate::paragraph::Binding>>,
     #[cfg(test)]
     pub(crate) _clone_probe: clone_probe::CloneProbe,
     pub(crate) ruby: Vec<ruby::RubyAnnotationRecord>,

@@ -549,6 +549,7 @@ impl Paragraph {
         data.edge_template = edge_template;
         data.release_spare_capacity();
         Ok(Paragraph {
+            binding: None,
             data: Arc::new(data),
         })
     }

@@ -232,7 +232,7 @@ impl Paragraph {
         {
             cx.completed = None;
         }
-        if token.para != data.id || token.unit as usize > data.units.len() {
+        if token.para != self.id() || token.unit as usize > data.units.len() {
             return F::from_full(LineResult::InvalidToken);
         }
         if token.flags & BreakToken::FIRST_LINE != 0
@@ -244,6 +244,7 @@ impl Paragraph {
             let options = crate::sanitize::line_options(options, &mut cx.warnings, &mut sat);
             cx.warnings.record_saturation(&sat);
             let alternate = Paragraph {
+                binding: None,
                 data: std::sync::Arc::clone(&first.data),
             };
             let mut alternate_token = token;
@@ -389,7 +390,8 @@ impl Paragraph {
                 }
             })
         });
-        let eligible = planned_end_override.is_none()
+        let eligible = self.binding.is_none()
+            && planned_end_override.is_none()
             && summary_scope
             && constraint.break_plan.is_none()
             && constraint.max_graphemes.is_none()

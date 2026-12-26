@@ -1857,6 +1857,7 @@ fn walk_fixtures() -> Vec<(String, Paragraph)> {
     out.push(("first-line normal".to_string(), first_line.clone()));
     assert!(first_line.data.first_line.is_some());
     let alternate = Paragraph {
+        binding: None,
         data: std::sync::Arc::clone(&first_line.data.first_line.as_ref().unwrap().data),
     };
     out.push(("first-line alternate".to_string(), alternate));

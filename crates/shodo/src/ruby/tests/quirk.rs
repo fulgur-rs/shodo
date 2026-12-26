@@ -968,6 +968,7 @@ fn styled_break_root_strut_combinations_match_retained_ranges() {
                         assert!(assert_quirk_parity(&p, &atomics) >= 2);
                         if let Some(first) = &p.data.first_line {
                             let alternate = Paragraph {
+                                binding: None,
                                 data: std::sync::Arc::clone(&first.data),
                             };
                             assert!(assert_quirk_parity(&alternate, &atomics) >= 2);
@@ -1055,6 +1056,7 @@ fn styled_break_with_same_side_emphasis_ruby_matches_retained_ranges() {
                     assert!(assert_quirk_parity(&p, &AtomicSizes::EMPTY) >= 5);
                     if let Some(first) = &p.data.first_line {
                         let alternate = Paragraph {
+                            binding: None,
                             data: std::sync::Arc::clone(&first.data),
                         };
                         assert!(assert_quirk_parity(&alternate, &AtomicSizes::EMPTY) >= 5);

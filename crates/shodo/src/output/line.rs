@@ -373,8 +373,9 @@ impl Line {
             annotation_geometry: super::annotations::Geometry::default(),
             ruby_caret_gaps,
             data: Arc::clone(&para.data),
+            binding: para.binding.clone(),
             break_token: BreakToken {
-                para: data.id,
+                para: para.id(),
                 unit: scan.end as u32,
                 flags,
             },
@@ -624,7 +625,10 @@ impl Line {
 
     /// Mapping for this line's processed text set, when enabled at build.
     pub fn offset_mapping(&self) -> Option<&crate::mapping::OffsetMapping> {
-        self.data.mapping.as_ref()
+        match &self.binding {
+            Some(b) => b.mapping.as_ref(),
+            None => self.data.mapping.as_ref(),
+        }
     }
 
     /// DOM text owners and their UTF-8 byte ranges within each source node.
@@ -813,7 +817,7 @@ impl Line {
                 let above = e.padding.block_start + e.border.block_start;
                 let below = e.padding.block_end + e.border.block_end;
                 Fragment::InlineBox(InlineBoxFragment {
-                    node: info.node,
+                    node: self.local_owner(info.node),
                     rect: rect(
                         content_top - above,
                         content_height + above + below,
