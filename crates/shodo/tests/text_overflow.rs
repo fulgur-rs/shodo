@@ -484,3 +484,79 @@ fn tabs_end_at_the_ellipsis() {
         );
     }
 }
+
+#[test]
+fn block_ellipsis_follows_a_fitting_line() {
+    let style = style();
+    let dots = ellipsis_width(&style);
+    let p = text(&style, "abc");
+    let mut l = line(&p, &AtomicSizes::EMPTY);
+    let full = l.inline_size();
+    let cut = l
+        .truncate_with_block_ellipsis(&mut LayoutContext::new(), full + dots + 10.0)
+        .expect("a fitting line still ends in the ellipsis");
+    let runs = runs(&l);
+    assert_eq!(runs[0].0, 0..3);
+    assert!(!runs[0].3);
+    let (dots_text, dots_start, dots_size, is_ellipsis) = runs.last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert_eq!(dots_text, 3..3);
+    assert!((dots_start - full).abs() < 0.01);
+    assert!((dots_size - dots).abs() < 0.01);
+    assert_eq!((cut.inline_start, cut.inline_size), (dots_start, dots_size));
+    assert_eq!(l.inline_size(), dots_start + dots_size);
+    // A line is truncated once.
+    assert_eq!(
+        l.truncate_with_block_ellipsis(&mut LayoutContext::new(), 1e6),
+        None
+    );
+}
+
+#[test]
+fn block_ellipsis_hides_content_it_would_overlap() {
+    let style = style();
+    let dots = ellipsis_width(&style);
+    let p = text(&style, "abcdefghij");
+    let mut l = line(&p, &AtomicSizes::EMPTY);
+    let full = l.inline_size();
+    // The content fits, but not with the ellipsis after it.
+    let available = full + dots / 2.0;
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), available)
+        .expect("truncates");
+    let runs = runs(&l);
+    let (kept, start, size, _) = runs[0].clone();
+    assert!(kept.end < 10, "{runs:?}");
+    assert!(start + size <= available - dots + 0.01);
+    let (_, dots_start, dots_size, is_ellipsis) = runs.last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert!(dots_start + dots_size <= available + 0.01);
+    assert_eq!(
+        line(&p, &AtomicSizes::EMPTY)
+            .truncate_with_block_ellipsis(&mut LayoutContext::new(), f32::INFINITY),
+        None
+    );
+}
+
+#[test]
+fn block_ellipsis_drops_hanging_trailing_spaces() {
+    let mut style = style();
+    style.root.white_space_collapse = WhiteSpaceCollapse::Collapse;
+    let p = text(&style, "abc def ghi");
+    // Break after "abc " so the line ends in a hanging space.
+    let p_width = line(&text(&style, "abc"), &AtomicSizes::EMPTY).inline_size();
+    let mut l = common::first_line(
+        &p,
+        p_width + 1.0,
+        &LineOptions::default(),
+        &AtomicSizes::EMPTY,
+    );
+    assert!(l.trailing_whitespace() > 0.0);
+    let content = l.inline_size();
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), 1e6)
+        .expect("truncates");
+    let runs = runs(&l);
+    let (_, dots_start, _, is_ellipsis) = runs.last().unwrap().clone();
+    assert!(is_ellipsis);
+    assert!((dots_start - content).abs() < 0.01, "{runs:?}");
+    assert!(runs.iter().all(|r| r.3 || r.0.end <= 3), "{runs:?}");
+}

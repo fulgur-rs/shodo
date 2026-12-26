@@ -68,12 +68,42 @@ impl Line {
         cx: &mut LayoutContext,
         available: f32,
     ) -> Option<Truncation> {
+        self.truncate(cx, available, false)
+    }
+
+    /// Ends the line in a block-overflow ellipsis (CSS Overflow 4 §4.2
+    /// `block-ellipsis: auto`, as `line-clamp` uses it on the last line
+    /// before the clamp point), whether or not the line overflows.
+    ///
+    /// Like [`Self::truncate_with_ellipsis`], except that a line that fits
+    /// still gets the ellipsis: it follows the content directly, after
+    /// hanging trailing spaces are dropped, when content and ellipsis fit in
+    /// `available`, and otherwise content is hidden from the inline-end side
+    /// until the ellipsis fits. Returns `None` and leaves the line unchanged
+    /// when it is empty, when `available` is not finite, when it was already
+    /// truncated, or when the ellipsis cannot be shaped within the
+    /// paragraph's limits.
+    pub fn truncate_with_block_ellipsis(
+        &mut self,
+        cx: &mut LayoutContext,
+        available: f32,
+    ) -> Option<Truncation> {
+        self.truncate(cx, available, true)
+    }
+
+    fn truncate(
+        &mut self,
+        cx: &mut LayoutContext,
+        available: f32,
+        always: bool,
+    ) -> Option<Truncation> {
         if self.ellipsis.is_some() || self.empty || !available.is_finite() {
             return None;
         }
         let mut sat = Saturation::default();
         let limit = LayoutUnit::from_f32_round(available, &mut sat);
-        if self.origin.add(self.inline_size, &mut sat) <= limit {
+        let content_end = self.origin.add(self.inline_size, &mut sat);
+        if !always && content_end <= limit {
             return None;
         }
         let (store, runs) = shape_ellipsis(self, cx, &mut sat)?;
@@ -99,6 +129,11 @@ impl Line {
             .map(effective_start)
             .min()
             .unwrap_or(LayoutUnit::MAX);
+        if always {
+            // Hanging trailing spaces lie past the content end; a block
+            // ellipsis follows the content, not the spaces.
+            hidden_from = hidden_from.min(content_end);
+        }
         let first = pieces.iter().map(|p| p.start).min();
         if let Some(first) = first
             && hidden_from <= first
