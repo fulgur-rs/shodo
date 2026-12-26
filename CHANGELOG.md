@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.63](https://github.com/fulgur-rs/shodo/compare/v0.0.62...v0.0.63) - 2026-12-26
+
+### Added
+
+- *(output)* add Line::truncate_with_block_ellipsis for line-clamp
+
+### Fixed
+
+- *(output)* start the ellipsis text at a dropped tab
+- *(output)* keep hanging spaces out of a block ellipsis position
+- *(output)* keep a fitting tab that does not hang before a block ellipsis
+- *(line)* keep quirk struts, bidi order, tracking and metrics in step with hanging separators
+- *(line)* remove the glyph of a trailing collapsible ogham space mark
+- *(line)* hang other space separators at the end of a line
+- *(output)* skip out-of-flow anchors and keep end atoms when dropping hanging spaces
+- *(output)* keep hanging punctuation and end-of-content atoms under a block ellipsis
+
+### Other
+
+- Merge pull request #462 from fulgur-rs/claude/block-ellipsis
+- Merge pull request #464 from fulgur-rs/claude/other-space-hang
+
 ## [0.0.62](https://github.com/fulgur-rs/shodo/compare/v0.0.61...v0.0.62) - 2026-12-26
 
 ### Added
