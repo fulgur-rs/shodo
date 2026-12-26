@@ -83,6 +83,12 @@ impl Line {
     /// when it is empty, when `available` is not finite, when it was already
     /// truncated, or when the ellipsis cannot be shaped within the
     /// paragraph's limits.
+    ///
+    /// The ellipsis is appended after the line was aligned, so the caller
+    /// lays out the line with the ellipsis's room taken off its inline end
+    /// (as the last line before a clamp point is broken in Blink): then an
+    /// end-aligned, centered or justified line keeps its content and the
+    /// ellipsis fills the room left for it.
     pub fn truncate_with_block_ellipsis(
         &mut self,
         cx: &mut LayoutContext,
@@ -129,11 +135,6 @@ impl Line {
             .map(effective_start)
             .min()
             .unwrap_or(LayoutUnit::MAX);
-        if always {
-            // Hanging trailing spaces lie past the content end; a block
-            // ellipsis follows the content, not the spaces.
-            hidden_from = hidden_from.min(content_end);
-        }
         let first = pieces.iter().map(|p| p.start).min();
         if let Some(first) = first
             && hidden_from <= first
@@ -147,6 +148,16 @@ impl Line {
                 .unwrap_or(LayoutUnit::MAX);
         }
         let mut kept: Vec<bool> = pieces.iter().map(|p| p.start < hidden_from).collect();
+        if always && let Some(spaces) = self.trailing_space_text_start() {
+            // A block ellipsis follows the content, not the trailing spaces
+            // that hang past it. Hanging punctuation and zero-width content
+            // at the content end stay.
+            for (keep, piece) in kept.iter_mut().zip(&pieces) {
+                if piece.start >= content_end && piece.text.start >= spaces {
+                    *keep = false;
+                }
+            }
+        }
         // Within a glyph run, keep a logical prefix (a suffix when the run
         // displays reversed) even when negative spacing makes cluster
         // positions overlap, so narrowing never moves a kept glyph.
@@ -195,7 +206,12 @@ impl Line {
                 .filter(|&i| !kept[i])
                 .map(|i| pieces[i].text.clone()),
         );
-        let ellipsis_text = hidden_text.start().unwrap_or(self.text_range.end);
+        // With nothing hidden the ellipsis sits at the end of the content,
+        // before a forced break that ends the line.
+        let ellipsis_text = hidden_text.start().unwrap_or_else(|| {
+            self.forced_break()
+                .map_or(self.text_range.end, |forced| forced.text_range.start as u32)
+        });
 
         // Rebuild the records in visual order.
         let mut map = vec![None; self.fragments.len()];
@@ -329,7 +345,13 @@ impl Line {
         self.block_shifts = shifts;
         self.emphasis_offsets = emphasis_offsets;
         self.ellipsis = Some(first_index as u32..last_index as u32);
-        self.inline_size = position.sub(self.origin, &mut sat);
+        let inline_size = position.sub(self.origin, &mut sat);
+        if always {
+            // A line that fit loses the room the ellipsis now takes.
+            let grown = inline_size.sub(self.inline_size, &mut sat);
+            self.remaining = self.remaining.sub(grown, &mut sat).max(LayoutUnit::ZERO);
+        }
+        self.inline_size = inline_size;
         self.trailing_whitespace = LayoutUnit::ZERO;
         self.hanging_end = LayoutUnit::ZERO;
         cx.warnings.record_saturation(&sat);
@@ -338,6 +360,27 @@ impl Line {
             inline_start: end.to_f32(),
             inline_size: position.sub(end, &mut sat).to_f32(),
         })
+    }
+
+    /// Text offset where the run of space clusters and tabs that ends the
+    /// line's content starts, ignoring a forced break, closing box edges and
+    /// bidi controls after it; `None` when the content does not end in one.
+    fn trailing_space_text_start(&self) -> Option<u32> {
+        use crate::analysis::units::UnitKind;
+        let mut start = None;
+        for unit in self.data.units[self.units.start as usize..self.units.end as usize]
+            .iter()
+            .rev()
+        {
+            match unit.kind {
+                UnitKind::ForcedBreak | UnitKind::Close { .. } | UnitKind::BidiControl => {}
+                UnitKind::Cluster { space: true, .. } | UnitKind::Tab => {
+                    start = Some(unit.text.start);
+                }
+                _ => break,
+            }
+        }
+        start
     }
 
     /// Pieces in record order, the piece range of each record, and each

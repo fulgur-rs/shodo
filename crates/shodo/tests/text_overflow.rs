@@ -560,3 +560,39 @@ fn block_ellipsis_drops_hanging_trailing_spaces() {
     assert!((dots_start - content).abs() < 0.01, "{runs:?}");
     assert!(runs.iter().all(|r| r.3 || r.0.end <= 3), "{runs:?}");
 }
+
+#[test]
+fn block_ellipsis_sits_before_a_forced_break_and_keeps_zero_width_atomics() {
+    let style = style();
+    let mut atomics = AtomicSizes::new();
+    atomics.insert(NodeId(5), AtomicSize::default());
+    let p = build(&style, |b| {
+        b.push_text(TextSource::Generated { node: NodeId(3) }, "abc")
+            .push_atomic(NodeId(5), &style.root, InlineEdges::default())
+            .push_forced_break(NodeId(6))
+            .push_text(TextSource::Generated { node: NodeId(4) }, "def");
+    });
+    let mut l = line(&p, &atomics);
+    let atomics_before = l
+        .fragments()
+        .filter(|f| matches!(f, Fragment::Atomic(_)))
+        .count();
+    assert_eq!(atomics_before, 1);
+    let remaining = l.remaining_inline_size();
+    let before = l.inline_size();
+    l.truncate_with_block_ellipsis(&mut LayoutContext::new(), 1e6)
+        .expect("truncates");
+    let (dots_text, _, dots_size, is_ellipsis) = runs(&l).last().unwrap().clone();
+    assert!(is_ellipsis);
+    // "abc" and the three UTF-8 bytes of the atomic's U+FFFC; the forced
+    // break follows at byte 6.
+    assert_eq!(dots_text, 6..6);
+    assert_eq!(
+        l.fragments()
+            .filter(|f| matches!(f, Fragment::Atomic(_)))
+            .count(),
+        1
+    );
+    assert!((l.inline_size() - (before + dots_size)).abs() < 0.01);
+    assert!((l.remaining_inline_size() - (remaining - dots_size).max(0.0)).abs() < 0.01);
+}
