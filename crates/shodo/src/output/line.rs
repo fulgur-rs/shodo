@@ -427,18 +427,91 @@ impl Line {
         }
         let leading = LayoutUnit::from_f32_round(leading, sat);
         self.block_start_leading = leading;
-        self.baseline = self.baseline.add(leading, sat);
-        self.block_size = self.block_size.add(leading, sat);
-        self.annotation_geometry.start = self.annotation_geometry.start.add(leading, sat);
-        self.annotation_geometry.end = self.annotation_geometry.end.add(leading, sat);
+        self.shift_content(leading, sat);
+    }
+
+    /// Move the content `by` toward block-end, growing the advance as much.
+    fn shift_content(&mut self, by: LayoutUnit, sat: &mut Saturation) {
+        self.baseline = self.baseline.add(by, sat);
+        self.block_size = self.block_size.add(by, sat);
+        self.annotation_geometry.start = self.annotation_geometry.start.add(by, sat);
+        self.annotation_geometry.end = self.annotation_geometry.end.add(by, sat);
+        let content = &mut self.annotation_geometry.content;
+        *content = (content.0.add(by, sat), content.1.add(by, sat));
         for ruby in &mut self.ruby {
             let offset = LayoutUnit::from_f32_round(ruby.transform.block_offset, sat);
-            ruby.transform.block_offset = offset.add(leading, sat).to_f32();
+            ruby.transform.block_offset = offset.add(by, sat).to_f32();
         }
         for combined in &mut self.combinations {
             let offset = LayoutUnit::from_f32_round(combined.square.block_start, sat);
-            combined.square.block_start = offset.add(leading, sat).to_f32();
+            combined.square.block_start = offset.add(by, sat).to_f32();
         }
+    }
+
+    /// Trim the block-start side of a first line and the block-end side of
+    /// the line ending the paragraph to the root style's `text-box-edge`
+    /// (CSS Inline 3 §4.1). The content moves with the block-start edge.
+    pub(crate) fn apply_text_box_trim(
+        &mut self,
+        trim: crate::style::TextBoxTrim,
+        first: bool,
+        sat: &mut Saturation,
+    ) {
+        use crate::style::TextBoxTrim;
+        if self.empty {
+            return;
+        }
+        let start = first && matches!(trim, TextBoxTrim::TrimStart | TextBoxTrim::TrimBoth);
+        // The last formatted line can end at a trailing forced break, or
+        // before inline boxes that only open and close.
+        let end = matches!(trim, TextBoxTrim::TrimEnd | TextBoxTrim::TrimBoth)
+            && !self.data.has_content_from(self.break_token.unit as usize);
+        if !start && !end {
+            return;
+        }
+        let (over, under) = self.data.root_text_box_edges(self.units.start as usize);
+        // Distances from the baseline to the block-start and block-end edges.
+        let (before, after) = if self.data.style.writing_mode.line_over_is_block_end() {
+            (under, over)
+        } else {
+            (over, under)
+        };
+        if start {
+            let excess = self
+                .baseline
+                .sub(LayoutUnit::from_f32_round(before, sat), sat);
+            self.shift_content(LayoutUnit::ZERO.sub(excess, sat), sat);
+        }
+        if end {
+            self.trim_block_end(after, sat);
+        }
+        // The trimmed leading is no longer space that annotations can reuse.
+        self.measure_annotation_space(sat);
+    }
+
+    fn trim_block_end(&mut self, after: f32, sat: &mut Saturation) {
+        self.block_size = self
+            .baseline
+            .add(LayoutUnit::from_f32_round(after, sat), sat);
+    }
+
+    /// Trim the block-end side of this line to the root style's
+    /// `text-box-edge`, as `text-box-trim` trims a paragraph's last line,
+    /// for a line that ends the lines shown, as the last line `line-clamp`
+    /// keeps does (CSS Inline 3 §4.1). An empty line keeps its size.
+    pub fn trim_text_box_end(&mut self) {
+        if self.empty {
+            return;
+        }
+        let (over, under) = self.data.root_text_box_edges(self.units.start as usize);
+        let after = if self.data.style.writing_mode.line_over_is_block_end() {
+            over
+        } else {
+            under
+        };
+        let mut sat = Saturation::default();
+        self.trim_block_end(after, &mut sat);
+        self.measure_annotation_space(&mut sat);
     }
 
     pub(crate) fn measure_metrics(

@@ -316,3 +316,45 @@ fn trial_driver_preserves_first_line_float_and_block_progress() {
         }
     }
 }
+
+#[test]
+fn trimmed_lines_take_their_trimmed_height_in_trials() {
+    let mut style = ParagraphStyle::default();
+    style.root.font_families = vec![crate::style::FontFamily::Named("Summary".into())];
+    style.root.line_height = crate::style::LineHeight::Px(30.0);
+    let limits = Limits::default();
+    let (p, _fonts) = synthetic_paragraph(&style, &limits, "aa bb cc");
+    for trim in [
+        crate::style::TextBoxTrim::None,
+        crate::style::TextBoxTrim::TrimStart,
+        crate::style::TextBoxTrim::TrimEnd,
+        crate::style::TextBoxTrim::TrimBoth,
+    ] {
+        let options = LineOptions {
+            text_box_trim: trim,
+            ..Default::default()
+        };
+        let width = 20.0;
+        let expected: Vec<_> = p
+            .break_all(
+                &mut LayoutContext::new(),
+                &options,
+                width,
+                &AtomicSizes::EMPTY,
+            )
+            .into_iter()
+            .map(|l| (l.break_token(), l.block_size().to_bits()))
+            .collect();
+        let actual: Vec<_> = p
+            .fixed_width_trials(
+                &mut LayoutContext::new(),
+                &options,
+                width,
+                &AtomicSizes::EMPTY,
+            )
+            .map(|l| (l.token, l.block_size.to_bits()))
+            .collect();
+        assert!(expected.len() > 2, "{trim:?}");
+        assert_eq!(actual, expected, "{trim:?}");
+    }
+}

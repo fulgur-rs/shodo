@@ -1433,7 +1433,7 @@ fn vertical_align_displaces_base_and_reading_together_with_actual_line_advances(
 }
 
 #[test]
-fn hidden_readings_keep_size_and_trim_preserves_visible_annotation_clearance() {
+fn hidden_readings_keep_size_and_trim_takes_the_annotation_clearance() {
     use shodo::style::{LineOptions, TextBoxTrim};
     let fonts = load_fonts(&Limits::default()).unwrap();
     // The base line alone is its normal upright line height, 1.448em of
@@ -1496,7 +1496,16 @@ fn hidden_readings_keep_size_and_trim_preserves_visible_annotation_clearance() {
                 panic!("visibility/trim ruby")
             };
             assert_eq!(line.inline_size(), width, "{visibility:?}/{trim:?}");
-            assert_eq!(line.block_size(), height, "{visibility:?}/{trim:?}");
+            // Trimming to the root text edge takes the over annotation's
+            // clearance on the block-start side (WPT text-box-trim-ruby-*).
+            let expected = match trim {
+                TextBoxTrim::None => height,
+                TextBoxTrim::TrimStart => 34.765625,
+                TextBoxTrim::TrimEnd if count == 0 => 34.75,
+                TextBoxTrim::TrimEnd => 41.375,
+                TextBoxTrim::TrimBoth => 34.75,
+            };
+            assert_eq!(line.block_size(), expected, "{visibility:?}/{trim:?}");
             assert_eq!(line.ruby_annotations().count(), count);
             if count != 0 {
                 assert_eq!(

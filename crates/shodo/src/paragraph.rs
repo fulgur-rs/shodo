@@ -275,6 +275,69 @@ impl ParagraphData {
             .map_or(self.root_line_extents, |s| s.line)
     }
 
+    /// Distances from the root baseline to the line-over and line-under
+    /// edges that `text-box-edge` names, for a line that starts at `unit`.
+    /// Each metric is taken as its offset from the ascent or descent of the
+    /// root style's primary font, so in vertical text it keeps its place
+    /// relative to the text edges around the central baseline; there the
+    /// ideographic em box is centered on the baseline.
+    pub(crate) fn root_text_box_edges(&self, unit: usize) -> (f32, f32) {
+        use crate::style::TextEdge;
+        let root = &self.style_metrics[0];
+        let font = root.metrics;
+        let (ascent, descent) = self.root_font_extents_at(unit);
+        let central = self
+            .style
+            .writing_mode
+            .is_upright(self.styles[0].text_orientation);
+        let edge = self.styles[0].text_box_edge;
+        let over = match edge.over {
+            TextEdge::Ideographic if central => root.size / 2.0,
+            TextEdge::Ideographic => ascent - (font.ascent - root.em_ascent),
+            TextEdge::Cap => ascent - (font.ascent - font.cap_height),
+            TextEdge::Ex => ascent - (font.ascent - font.x_height),
+            TextEdge::Text | TextEdge::Alphabetic => ascent,
+        };
+        let under = match edge.under {
+            TextEdge::Ideographic if central => root.size / 2.0,
+            TextEdge::Ideographic => descent - (font.descent - (root.size - root.em_ascent)),
+            TextEdge::Alphabetic => descent - font.descent,
+            TextEdge::Text | TextEdge::Cap | TextEdge::Ex => descent,
+        };
+        (over, under)
+    }
+
+    /// Whether a unit from `unit` on puts content in a line: text, an
+    /// atomic inline, a tab, a forced break, a block-level box, or an inline
+    /// box edge with padding, border or margin, which keeps a line from
+    /// being empty. The scan stops at the first one.
+    pub(crate) fn has_content_from(&self, unit: usize) -> bool {
+        use crate::analysis::units::UnitKind;
+        self.units.get(unit..).is_some_and(|units| {
+            units.iter().any(|unit| match unit.kind {
+                UnitKind::Open { box_index } => {
+                    let e = self.boxes[box_index as usize].edges;
+                    e.inline_start_total() != 0.0 || self.has_block_edges(box_index)
+                }
+                UnitKind::Close { box_index } => {
+                    let e = self.boxes[box_index as usize].edges;
+                    e.inline_end_total() != 0.0 || self.has_block_edges(box_index)
+                }
+                UnitKind::Float { .. } | UnitKind::Absolute { .. } | UnitKind::BidiControl => false,
+                _ => true,
+            })
+        })
+    }
+
+    /// Whether the inline box `box_index` has block-axis padding or border.
+    fn has_block_edges(&self, box_index: u32) -> bool {
+        let e = self.boxes[box_index as usize].edges;
+        e.border.block_start != 0.0
+            || e.border.block_end != 0.0
+            || e.padding.block_start != 0.0
+            || e.padding.block_end != 0.0
+    }
+
     /// The root font edges without leading, like [`Self::root_font_extents`],
     /// for a line that starts at `unit`.
     pub(crate) fn root_font_extents_at(&self, unit: usize) -> (f32, f32) {

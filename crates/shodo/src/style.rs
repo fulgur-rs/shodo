@@ -432,15 +432,32 @@ pub struct TextEmphasis {
     pub position: TextEmphasisPosition,
 }
 
+/// A font metric that `text-box-trim` trims one side of a line to (CSS
+/// Inline 3 §4.2). Measured from the root inline box's dominant baseline in
+/// its primary font.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TextBoxEdge {
+pub enum TextEdge {
+    /// The ascent or descent of the font, without leading.
     #[default]
-    Auto,
     Text,
+    /// The edge of the ideographic em box: ascent and descent scaled so they
+    /// add up to the font size.
     Ideographic,
+    /// The alphabetic baseline. An under edge only.
     Alphabetic,
+    /// The cap height. An over edge only.
     Cap,
+    /// The x-height. An over edge only.
     Ex,
+}
+
+/// `text-box-edge`: the metrics the line-over and line-under sides are
+/// trimmed to. `auto` is `text text`. Around a central baseline, in vertical
+/// text, each metric keeps its offset from the ascent or descent edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextBoxEdge {
+    pub over: TextEdge,
+    pub under: TextEdge,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -721,6 +738,12 @@ pub enum TextWrapStyle {
     Stable,
 }
 
+/// `text-box-trim` of the paragraph's lines (CSS Inline 3 §4.1): the
+/// block-start side of its first line and the block-end side of the line that
+/// ends it are trimmed to the root inline style's [`TextBoxEdge`]. The
+/// content moves with the trimmed edge and can overflow the line box. Empty
+/// lines are not trimmed. The caller decides which paragraphs hold the first
+/// and last formatted lines of a trimming block container.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextBoxTrim {
     #[default]
