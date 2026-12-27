@@ -308,22 +308,34 @@ impl ParagraphData {
     }
 
     /// Whether a unit from `unit` on puts content in a line: text, an
-    /// atomic inline, a tab, a forced break or a block-level box. The scan
-    /// stops at the first one.
+    /// atomic inline, a tab, a forced break, a block-level box, or an inline
+    /// box edge with padding, border or margin, which keeps a line from
+    /// being empty. The scan stops at the first one.
     pub(crate) fn has_content_from(&self, unit: usize) -> bool {
         use crate::analysis::units::UnitKind;
         self.units.get(unit..).is_some_and(|units| {
-            units.iter().any(|unit| {
-                !matches!(
-                    unit.kind,
-                    UnitKind::Open { .. }
-                        | UnitKind::Close { .. }
-                        | UnitKind::Float { .. }
-                        | UnitKind::Absolute { .. }
-                        | UnitKind::BidiControl
-                )
+            units.iter().any(|unit| match unit.kind {
+                UnitKind::Open { box_index } => {
+                    let e = self.boxes[box_index as usize].edges;
+                    e.inline_start_total() != 0.0 || self.has_block_edges(box_index)
+                }
+                UnitKind::Close { box_index } => {
+                    let e = self.boxes[box_index as usize].edges;
+                    e.inline_end_total() != 0.0 || self.has_block_edges(box_index)
+                }
+                UnitKind::Float { .. } | UnitKind::Absolute { .. } | UnitKind::BidiControl => false,
+                _ => true,
             })
         })
+    }
+
+    /// Whether the inline box `box_index` has block-axis padding or border.
+    fn has_block_edges(&self, box_index: u32) -> bool {
+        let e = self.boxes[box_index as usize].edges;
+        e.border.block_start != 0.0
+            || e.border.block_end != 0.0
+            || e.padding.block_start != 0.0
+            || e.padding.block_end != 0.0
     }
 
     /// The root font edges without leading, like [`Self::root_font_extents`],

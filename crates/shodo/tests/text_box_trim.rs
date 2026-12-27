@@ -266,3 +266,20 @@ fn upright_text_centers_the_ideographic_em_box() {
     let line = lines(&p, 1000.0, TextBoxTrim::TrimBoth).remove(0);
     assert_eq!(line.block_size(), 10.0);
 }
+
+#[test]
+fn a_decorated_empty_inline_box_after_a_break_makes_the_last_line() {
+    let mut root = style();
+    root.root.line_height = LineHeight::Px(30.0);
+    let inner = root.root.clone();
+    let mut edges = InlineEdges::default();
+    edges.padding.inline_start = 2.0;
+    let p = build(&root, |b| {
+        b.push_text(TextSource::Generated { node: NodeId(1) }, "ab");
+        b.push_forced_break(NodeId(2));
+        b.open_inline(NodeId(3), &inner, edges).close_inline();
+    });
+    let lines = lines(&p, 1000.0, TextBoxTrim::TrimEnd);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(geometry(&lines)[0], (30.0, 18.0));
+}
