@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use shodo::geometry::{BaselineKind, WritingMode};
-use shodo::node::{InlineEdges, NodeId, TextSource};
+use shodo::node::{InlineEdges, NodeId, OutOfFlowKind, TextSource};
 use shodo::style::{
     LineHeight, LineOptions, ParagraphStyle, TextBoxEdge, TextBoxTrim, TextEdge, TextOrientation,
 };
@@ -326,4 +326,17 @@ fn trimming_does_not_offer_the_callers_leading_as_reusable_space() {
     assert_eq!(space_over(&line), 0.0);
     line.trim_text_box_end();
     assert_eq!(space_over(&line), 0.0);
+}
+
+#[test]
+fn out_of_flow_boxes_after_the_last_line_leave_it_last() {
+    let mut root = style();
+    root.root.line_height = LineHeight::Px(30.0);
+    let p = build(&root, |b| {
+        b.push_text(TextSource::Generated { node: NodeId(1) }, "ab");
+        b.push_forced_break(NodeId(2));
+        b.push_out_of_flow(NodeId(3), OutOfFlowKind::Absolute);
+    });
+    let lines = lines(&p, 1000.0, TextBoxTrim::TrimEnd);
+    assert_eq!(geometry(&lines)[0], (20.0, 18.0));
 }
