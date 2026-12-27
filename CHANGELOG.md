@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.64](https://github.com/fulgur-rs/shodo/compare/v0.0.63...v0.0.64) - 2026-12-27
+
+### Added
+
+- *(line)* trim the first and last lines with text-box-trim
+
+### Fixed
+
+- *(line)* keep the caller's leading out of reusable annotation space
+- *(line)* drop trimmed leading from the reusable annotation space
+- *(line)* count decorated empty inline boxes as line content
+- *(line)* trim before the caller's leading and center upright em boxes
+
+### Other
+
+- *(line)* cover text-box-trim in line trials and after out-of-flow boxes
+
 ## [0.0.63](https://github.com/fulgur-rs/shodo/compare/v0.0.62...v0.0.63) - 2026-12-26
 
 ### Added
