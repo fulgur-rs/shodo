@@ -277,6 +277,53 @@ impl ParagraphData {
 
     /// The root font edges without leading, like [`Self::root_font_extents`],
     /// for a line that starts at `unit`.
+    /// Distances from the root baseline to the line-over and line-under
+    /// edges that `text-box-edge` names, in the root style's primary font.
+    /// Each metric is taken as its offset from the font's ascent or descent,
+    /// so in vertical text it keeps its place relative to the text edges
+    /// around the central baseline.
+    pub(crate) fn root_text_box_edges(&self) -> (f32, f32) {
+        use crate::style::TextEdge;
+        let root = &self.style_metrics[0];
+        let font = root.metrics;
+        let (ascent, descent) = self.root_font_extents;
+        let edge = self.styles[0].text_box_edge;
+        let over = match edge.over {
+            TextEdge::Ideographic => root.em_ascent,
+            TextEdge::Cap => font.cap_height,
+            TextEdge::Ex => font.x_height,
+            TextEdge::Text | TextEdge::Alphabetic => font.ascent,
+        };
+        let under = match edge.under {
+            TextEdge::Ideographic => root.size - root.em_ascent,
+            TextEdge::Alphabetic => 0.0,
+            TextEdge::Text | TextEdge::Cap | TextEdge::Ex => font.descent,
+        };
+        (
+            ascent - (font.ascent - over),
+            descent - (font.descent - under),
+        )
+    }
+
+    /// Whether a unit from `unit` on puts content in a line: text, an
+    /// atomic inline, a tab, a forced break or a block-level box. The scan
+    /// stops at the first one.
+    pub(crate) fn has_content_from(&self, unit: usize) -> bool {
+        use crate::analysis::units::UnitKind;
+        self.units.get(unit..).is_some_and(|units| {
+            units.iter().any(|unit| {
+                !matches!(
+                    unit.kind,
+                    UnitKind::Open { .. }
+                        | UnitKind::Close { .. }
+                        | UnitKind::Float { .. }
+                        | UnitKind::Absolute { .. }
+                        | UnitKind::BidiControl
+                )
+            })
+        })
+    }
+
     pub(crate) fn root_font_extents_at(&self, unit: usize) -> (f32, f32) {
         self.block_strut_at(unit)
             .map_or(self.root_font_extents, |s| s.font)

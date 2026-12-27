@@ -529,6 +529,7 @@ impl Paragraph {
             && constraint.max_block_size.is_none()
             && constraint.external_metrics.is_none()
             && constraint.block_start_leading == 0.0
+            && options.text_box_trim == crate::style::TextBoxTrim::None
             && positions.is_none()
             && glyph_spacing.is_none()
             && displaced.is_empty()
@@ -580,6 +581,11 @@ impl Paragraph {
             &mut sat,
         );
         line.apply_block_start_leading(constraint.block_start_leading, &mut sat);
+        line.apply_text_box_trim(
+            options.text_box_trim,
+            token.flags & BreakToken::FIRST_LINE != 0,
+            &mut sat,
+        );
         cx.warnings.record_saturation(&sat);
         if constraint
             .max_block_size
