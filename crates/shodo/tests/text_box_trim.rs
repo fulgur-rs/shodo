@@ -283,3 +283,23 @@ fn a_decorated_empty_inline_box_after_a_break_makes_the_last_line() {
     assert_eq!(lines.len(), 2);
     assert_eq!(geometry(&lines)[0], (30.0, 18.0));
 }
+
+#[test]
+fn trimmed_leading_is_no_longer_reusable_space() {
+    let p = tall(TextBoxEdge::default(), WritingMode::HorizontalTb, "ab");
+    let space = |line: &Line| {
+        let metrics = line.annotation_metrics();
+        (metrics.space_over, metrics.space_under)
+    };
+    for (trim, expected) in [
+        (TextBoxTrim::None, (10.0, 10.0)),
+        (TextBoxTrim::TrimStart, (0.0, 10.0)),
+        (TextBoxTrim::TrimEnd, (10.0, 0.0)),
+        (TextBoxTrim::TrimBoth, (0.0, 0.0)),
+    ] {
+        assert_eq!(space(&lines(&p, 1000.0, trim)[0]), expected, "{trim:?}");
+    }
+    let mut line = lines_of(&p);
+    line.trim_text_box_end();
+    assert_eq!(space(&line), (10.0, 0.0));
+}

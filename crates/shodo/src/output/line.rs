@@ -436,6 +436,8 @@ impl Line {
         self.block_size = self.block_size.add(by, sat);
         self.annotation_geometry.start = self.annotation_geometry.start.add(by, sat);
         self.annotation_geometry.end = self.annotation_geometry.end.add(by, sat);
+        let content = &mut self.annotation_geometry.content;
+        *content = (content.0.add(by, sat), content.1.add(by, sat));
         for ruby in &mut self.ruby {
             let offset = LayoutUnit::from_f32_round(ruby.transform.block_offset, sat);
             ruby.transform.block_offset = offset.add(by, sat).to_f32();
@@ -483,6 +485,8 @@ impl Line {
         if end {
             self.trim_block_end(after, sat);
         }
+        // The trimmed leading is no longer space that annotations can reuse.
+        self.measure_annotation_space(sat);
     }
 
     fn trim_block_end(&mut self, after: f32, sat: &mut Saturation) {
@@ -505,7 +509,9 @@ impl Line {
         } else {
             under
         };
-        self.trim_block_end(after, &mut Saturation::default());
+        let mut sat = Saturation::default();
+        self.trim_block_end(after, &mut sat);
+        self.measure_annotation_space(&mut sat);
     }
 
     pub(crate) fn measure_metrics(

@@ -40,6 +40,9 @@ pub(crate) struct Geometry {
     pub(crate) end: LayoutUnit,
     overflow: [LayoutUnit; 2],
     space: [LayoutUnit; 2],
+    /// The block-start and block-end edges of the content and annotations,
+    /// which bound the reusable space.
+    pub(crate) content: (LayoutUnit, LayoutUnit),
 }
 
 impl Line {
@@ -269,6 +272,18 @@ impl Line {
                 edge.sub(g.end, sat).max(LayoutUnit::ZERO)
             }),
         ];
+        let mode = self.data.style.writing_mode;
+        let (over, under) = mode.over_under_to_block((overflow[0], overflow[1]));
+        g.overflow = [over, under];
+        g.content = content;
+        self.measure_annotation_space(sat);
+    }
+
+    /// Measure the reusable space between the content and the edges of the
+    /// line box, which trimming the line moves.
+    pub(crate) fn measure_annotation_space(&mut self, sat: &mut Saturation) {
+        let g = &mut self.annotation_geometry;
+        let content = g.content;
         let start = g.start.max(LayoutUnit::ZERO);
         let end = g.end.min(self.block_size);
         let available = end.sub(start, sat).max(LayoutUnit::ZERO);
@@ -280,10 +295,11 @@ impl Line {
                 .min(available),
             end.sub(content.1, sat).max(LayoutUnit::ZERO).min(available),
         ];
-        let mode = self.data.style.writing_mode;
-        let (over, under) = mode.over_under_to_block((overflow[0], overflow[1]));
-        g.overflow = [over, under];
-        let (over, under) = mode.over_under_to_block((space[0], space[1]));
+        let (over, under) = self
+            .data
+            .style
+            .writing_mode
+            .over_under_to_block((space[0], space[1]));
         g.space = [over, under];
     }
 }
