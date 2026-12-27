@@ -529,7 +529,7 @@ impl Paragraph {
             && constraint.max_block_size.is_none()
             && constraint.external_metrics.is_none()
             && constraint.block_start_leading == 0.0
-            && options.text_box_trim == crate::style::TextBoxTrim::None
+            && !trims_line(options.text_box_trim, token, data, scan.end)
             && positions.is_none()
             && glyph_spacing.is_none()
             && displaced.is_empty()
@@ -580,12 +580,13 @@ impl Paragraph {
             constraint.external_metrics,
             &mut sat,
         );
-        line.apply_block_start_leading(constraint.block_start_leading, &mut sat);
+        // Trim the line's own space before the caller's extra leading.
         line.apply_text_box_trim(
             options.text_box_trim,
             token.flags & BreakToken::FIRST_LINE != 0,
             &mut sat,
         );
+        line.apply_block_start_leading(constraint.block_start_leading, &mut sat);
         cx.warnings.record_saturation(&sat);
         if constraint
             .max_block_size
@@ -639,6 +640,24 @@ impl Paragraph {
             LineResult::Line(line) => line,
             _ => unreachable!("prepared annotation ranges contain no block boundaries"),
         }
+    }
+}
+
+/// Whether `text-box-trim` can trim the line from `token` to `end`: the
+/// paragraph's first line, or one with no content after it.
+fn trims_line(
+    trim: crate::style::TextBoxTrim,
+    token: BreakToken,
+    data: &crate::paragraph::ParagraphData,
+    end: usize,
+) -> bool {
+    use crate::style::TextBoxTrim;
+    let first = token.flags & BreakToken::FIRST_LINE != 0;
+    match trim {
+        TextBoxTrim::None => false,
+        TextBoxTrim::TrimStart => first,
+        TextBoxTrim::TrimEnd => !data.has_content_from(end),
+        TextBoxTrim::TrimBoth => first || !data.has_content_from(end),
     }
 }
 

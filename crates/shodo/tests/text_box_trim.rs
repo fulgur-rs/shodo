@@ -228,3 +228,41 @@ fn a_line_that_ends_the_lines_shown_trims_its_block_end() {
 fn lines_of(p: &Paragraph) -> Line {
     lines(p, 1000.0, TextBoxTrim::None).remove(0)
 }
+
+#[test]
+fn the_callers_leading_survives_the_trim() {
+    let p = tall(TextBoxEdge::default(), WritingMode::HorizontalTb, "ab");
+    let options = LineOptions {
+        text_box_trim: TextBoxTrim::TrimStart,
+        ..Default::default()
+    };
+    let mut constraint = LineConstraint::new(1000.0);
+    constraint.block_start_leading = 12.0;
+    let LineResult::Line(line) = p.next_line(
+        &mut LayoutContext::new(),
+        p.start_token(),
+        &options,
+        &constraint,
+        &AtomicSizes::EMPTY,
+    ) else {
+        panic!("expected a line")
+    };
+    assert_eq!(geometry(&[line]), [(32.0, 20.0)]);
+}
+
+#[test]
+fn upright_text_centers_the_ideographic_em_box() {
+    let mut root = style();
+    root.writing_mode = WritingMode::VerticalRl;
+    root.root.text_orientation = TextOrientation::Upright;
+    root.root.line_height = LineHeight::Px(30.0);
+    root.root.text_box_edge = TextBoxEdge {
+        over: TextEdge::Ideographic,
+        under: TextEdge::Ideographic,
+    };
+    let p = build(&root, |b| {
+        b.push_text(TextSource::Generated { node: NodeId(1) }, "ab");
+    });
+    let line = lines(&p, 1000.0, TextBoxTrim::TrimBoth).remove(0);
+    assert_eq!(line.block_size(), 10.0);
+}

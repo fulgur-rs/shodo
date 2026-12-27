@@ -467,7 +467,7 @@ impl Line {
         if !start && !end {
             return;
         }
-        let (over, under) = self.data.root_text_box_edges();
+        let (over, under) = self.data.root_text_box_edges(self.units.start as usize);
         // Distances from the baseline to the block-start and block-end edges.
         let (before, after) = if self.data.style.writing_mode.line_over_is_block_end() {
             (under, over)
@@ -499,7 +499,7 @@ impl Line {
         if self.empty {
             return;
         }
-        let (over, under) = self.data.root_text_box_edges();
+        let (over, under) = self.data.root_text_box_edges(self.units.start as usize);
         let after = if self.data.style.writing_mode.line_over_is_block_end() {
             over
         } else {

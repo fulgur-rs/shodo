@@ -275,34 +275,36 @@ impl ParagraphData {
             .map_or(self.root_line_extents, |s| s.line)
     }
 
-    /// The root font edges without leading, like [`Self::root_font_extents`],
-    /// for a line that starts at `unit`.
     /// Distances from the root baseline to the line-over and line-under
-    /// edges that `text-box-edge` names, in the root style's primary font.
-    /// Each metric is taken as its offset from the font's ascent or descent,
-    /// so in vertical text it keeps its place relative to the text edges
-    /// around the central baseline.
-    pub(crate) fn root_text_box_edges(&self) -> (f32, f32) {
+    /// edges that `text-box-edge` names, for a line that starts at `unit`.
+    /// Each metric is taken as its offset from the ascent or descent of the
+    /// root style's primary font, so in vertical text it keeps its place
+    /// relative to the text edges around the central baseline; there the
+    /// ideographic em box is centered on the baseline.
+    pub(crate) fn root_text_box_edges(&self, unit: usize) -> (f32, f32) {
         use crate::style::TextEdge;
         let root = &self.style_metrics[0];
         let font = root.metrics;
-        let (ascent, descent) = self.root_font_extents;
+        let (ascent, descent) = self.root_font_extents_at(unit);
+        let central = self
+            .style
+            .writing_mode
+            .is_upright(self.styles[0].text_orientation);
         let edge = self.styles[0].text_box_edge;
         let over = match edge.over {
-            TextEdge::Ideographic => root.em_ascent,
-            TextEdge::Cap => font.cap_height,
-            TextEdge::Ex => font.x_height,
-            TextEdge::Text | TextEdge::Alphabetic => font.ascent,
+            TextEdge::Ideographic if central => root.size / 2.0,
+            TextEdge::Ideographic => ascent - (font.ascent - root.em_ascent),
+            TextEdge::Cap => ascent - (font.ascent - font.cap_height),
+            TextEdge::Ex => ascent - (font.ascent - font.x_height),
+            TextEdge::Text | TextEdge::Alphabetic => ascent,
         };
         let under = match edge.under {
-            TextEdge::Ideographic => root.size - root.em_ascent,
-            TextEdge::Alphabetic => 0.0,
-            TextEdge::Text | TextEdge::Cap | TextEdge::Ex => font.descent,
+            TextEdge::Ideographic if central => root.size / 2.0,
+            TextEdge::Ideographic => descent - (font.descent - (root.size - root.em_ascent)),
+            TextEdge::Alphabetic => descent - font.descent,
+            TextEdge::Text | TextEdge::Cap | TextEdge::Ex => descent,
         };
-        (
-            ascent - (font.ascent - over),
-            descent - (font.descent - under),
-        )
+        (over, under)
     }
 
     /// Whether a unit from `unit` on puts content in a line: text, an
@@ -324,6 +326,8 @@ impl ParagraphData {
         })
     }
 
+    /// The root font edges without leading, like [`Self::root_font_extents`],
+    /// for a line that starts at `unit`.
     pub(crate) fn root_font_extents_at(&self, unit: usize) -> (f32, f32) {
         self.block_strut_at(unit)
             .map_or(self.root_font_extents, |s| s.font)
