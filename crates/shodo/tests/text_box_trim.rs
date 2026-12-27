@@ -303,3 +303,27 @@ fn trimmed_leading_is_no_longer_reusable_space() {
     line.trim_text_box_end();
     assert_eq!(space(&line), (10.0, 0.0));
 }
+
+#[test]
+fn trimming_does_not_offer_the_callers_leading_as_reusable_space() {
+    let p = tall(TextBoxEdge::default(), WritingMode::HorizontalTb, "ab");
+    let options = LineOptions {
+        text_box_trim: TextBoxTrim::TrimBoth,
+        ..Default::default()
+    };
+    let mut constraint = LineConstraint::new(1000.0);
+    constraint.block_start_leading = 12.0;
+    let LineResult::Line(mut line) = p.next_line(
+        &mut LayoutContext::new(),
+        p.start_token(),
+        &options,
+        &constraint,
+        &AtomicSizes::EMPTY,
+    ) else {
+        panic!("expected a line")
+    };
+    let space_over = |line: &Line| line.annotation_metrics().space_over;
+    assert_eq!(space_over(&line), 0.0);
+    line.trim_text_box_end();
+    assert_eq!(space_over(&line), 0.0);
+}

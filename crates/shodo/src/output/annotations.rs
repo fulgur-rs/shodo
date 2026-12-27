@@ -284,7 +284,9 @@ impl Line {
     pub(crate) fn measure_annotation_space(&mut self, sat: &mut Saturation) {
         let g = &mut self.annotation_geometry;
         let content = g.content;
-        let start = g.start.max(LayoutUnit::ZERO);
+        // The block-start leading a caller added stays reserved, even where
+        // trimming moved the line's own start edge into it.
+        let start = g.start.max(LayoutUnit::ZERO).max(self.block_start_leading);
         let end = g.end.min(self.block_size);
         let available = end.sub(start, sat).max(LayoutUnit::ZERO);
         let space = [
