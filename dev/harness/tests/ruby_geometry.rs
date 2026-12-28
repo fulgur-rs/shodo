@@ -1904,22 +1904,12 @@ fn emphasis_stacks_outside_same_side_ruby_without_doubling_line_height() {
                 })
                 .unwrap();
             let mark = run.emphasis_mark().unwrap();
-            let mut plain = ParagraphBuilder::new(&root, &Limits::default());
-            plain.push_text(TextSource::Generated { node: NodeId(10) }, "日");
-            let plain = layout(plain, &AtomicSizes::EMPTY);
-            let run_plain = plain
-                .fragments()
-                .find_map(|f| match f {
-                    Fragment::GlyphRun(r) => Some(r),
-                    _ => None,
-                })
-                .unwrap();
+            // Without ruby on the mark's side, the mark rests on the base
+            // text's own edge: the fixture's 22.84px primary ascent trimmed
+            // one whole pixel toward the 24px base's 21.12px em ascent, or
+            // half the em on vertical lines.
             let primary_edge = if mode == WritingMode::HorizontalTb {
-                if mark.line_over {
-                    run_plain.metrics().ascent
-                } else {
-                    run_plain.metrics().descent
-                }
+                21.84
             } else {
                 12.0
             };

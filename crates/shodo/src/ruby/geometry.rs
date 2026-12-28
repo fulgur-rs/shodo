@@ -305,7 +305,9 @@ pub(crate) fn record_emphasis(
     }
 }
 
-/// Primary font edges used by emphasis painting, in logical block coordinates.
+/// Edges emphasis marks rest on, in logical block coordinates: the style's
+/// primary font edges trimmed toward the em box of the face that set the
+/// run, as [`crate::GlyphRunView::emphasis_mark`] places them.
 pub(crate) fn record_primary_extents(
     data: &ParagraphData,
     record: &FragmentRecord,
@@ -322,14 +324,22 @@ pub(crate) fn record_primary_extents(
         GlyphSource::Overlay { run: Some(i), .. } => &runs[*i as usize],
         _ => &data.runs[*run as usize],
     };
-    let metrics = data.style_metrics[data.items[*item as usize].style as usize];
+    let style = data.items[*item as usize].style;
+    let metrics = data.style_metrics[style as usize];
     let half = metrics.size / 2.0;
     let (a, d) = match run.orientation {
         crate::shape::orientation::RunOrientation::Combined => (half, half),
         // Upright text rests on the em box, as marks do (see
         // `crate::line::metrics::em_content_extents`).
         crate::shape::orientation::RunOrientation::Upright => (half, half),
-        _ => metrics.ascent_descent(false),
+        _ => crate::line::metrics::em_content_extents(
+            data,
+            style,
+            run.font,
+            metrics.size,
+            false,
+            metrics.ascent_descent(false),
+        ),
     };
     Some(fixed_extents(data, a, d, sat))
 }
@@ -348,9 +358,8 @@ pub(crate) fn record_em_extents(
     em_extents(data, record, runs, sat)
 }
 
-/// Glyph edges after Blink's `ComputeEmHeight`: the used face's normalized
-/// em edges rounded up to whole pixels and capped at the style's
-/// primary-font edges.
+/// Glyph edges after Blink's `ComputeEmHeight`; see
+/// [`crate::line::font_metrics::em_box_edges`].
 fn em_extents(
     data: &ParagraphData,
     record: &FragmentRecord,
@@ -367,17 +376,9 @@ fn em_extents(
         GlyphSource::Overlay { run: Some(i), .. } => &runs[*i as usize],
         _ => &data.runs[*run as usize],
     };
-    let metrics = data.style_metrics[data.items[*item as usize].style as usize];
-    let primary = metrics.ascent_descent(false);
-    let size = run.font_size;
-    let em = if run.font == metrics.font && size == metrics.size {
-        metrics.em_ascent
-    } else {
-        crate::line::font_metrics::em_ascent(&data.fonts, run.font, size)
-            .unwrap_or(metrics.em_ascent)
-    };
-    let a = em.ceil().min(primary.0);
-    let d = (size - em).ceil().min(primary.1);
+    let metrics = &data.style_metrics[data.items[*item as usize].style as usize];
+    let (a, d) =
+        crate::line::font_metrics::em_box_edges(&data.fonts, metrics, run.font, run.font_size);
     Some(fixed_extents(data, a, d, sat))
 }
 

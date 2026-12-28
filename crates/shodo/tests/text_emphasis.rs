@@ -266,8 +266,9 @@ fn emphasized_atomics_grow_the_line_over_their_margin_box() {
     assert_eq!(line(&marked), (22.0, 20.0));
 }
 
-#[test]
-fn fallback_runs_trim_toward_their_own_em_box() {
+/// Fonts with a Latin face and a CJK face, and a 40px root style that sets
+/// CJK text in the CJK face as a fallback of the Latin primary font.
+fn latin_with_cjk_fallback() -> (shodo::font::FontCollection, ParagraphStyle) {
     use shodo::font::{FontCollection, FontFaceDescriptor, FontOptions};
     use shodo::limits::Limits;
     use shodo::style::FontFamily;
@@ -305,6 +306,50 @@ fn fallback_runs_trim_toward_their_own_em_box() {
         FontFamily::Named("Latin".into()),
         FontFamily::Named("CJK".into()),
     ];
+    (fonts, root)
+}
+
+/// The marks and em box edges of the first glyph run of `text` in `root`.
+fn first_run_marks(
+    fonts: &shodo::font::FontCollection,
+    root: &ParagraphStyle,
+    text: &str,
+) -> (shodo::EmphasisMark, (f32, f32)) {
+    let mut b = shodo::ParagraphBuilder::new(root, &shodo::limits::Limits::default());
+    b.push_text(TextSource::Generated { node: NodeId(1) }, text);
+    let p = b.build(&mut shodo::LayoutContext::new(), fonts).unwrap();
+    let l = first_line(&p, 1000.0, &LineOptions::default(), &AtomicSizes::EMPTY);
+    l.fragments()
+        .find_map(|f| match f {
+            shodo::Fragment::GlyphRun(run) => Some((run.emphasis_mark()?, run.em_box_edges())),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn fallback_runs_place_marks_on_their_trimmed_edges() {
+    let (fonts, mut root) = latin_with_cjk_fallback();
+    // The CJK run's em box: its 35.2px normalized em ascent and 4.8px em
+    // descent round up to whole pixels, inside the Latin primary edges.
+    root.root.text_emphasis = emphasis(TextEmphasisPosition::OverRight);
+    let (mark, edges) = first_run_marks(&fonts, &root, "日本");
+    assert_eq!(edges, (36.0, 5.0));
+    // Over marks rest on the Latin primary ascent (42.76px) trimmed 7 whole
+    // pixels toward the CJK em ascent, the edge the line reserves them past.
+    let expected = 40.0 * 1.069 - 7.0;
+    assert!((mark.offset - expected).abs() < 0.02, "{}", mark.offset);
+    root.root.text_emphasis = emphasis(TextEmphasisPosition::UnderRight);
+    // Under marks: the 9.72px Latin descent trims 4 whole pixels toward the
+    // CJK em descent, rather than the untrimmed primary descent.
+    let (mark, _) = first_run_marks(&fonts, &root, "日本");
+    assert!((mark.offset - (9.72 - 4.0)).abs() < 0.02, "{}", mark.offset);
+}
+
+#[test]
+fn fallback_runs_trim_toward_their_own_em_box() {
+    use shodo::limits::Limits;
+    let (fonts, mut root) = latin_with_cjk_fallback();
     root.root.text_emphasis = emphasis(TextEmphasisPosition::OverRight);
     let mut b = shodo::ParagraphBuilder::new(&root, &Limits::default());
     b.push_text(TextSource::Generated { node: NodeId(1) }, "日本");
