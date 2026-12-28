@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.65](https://github.com/fulgur-rs/shodo/compare/v0.0.64...v0.0.65) - 2026-12-28
+
+### Fixed
+
+- *(emphasis)* rest marks on the em edges the line reserves them past
+
 ## [0.0.64](https://github.com/fulgur-rs/shodo/compare/v0.0.63...v0.0.64) - 2026-12-27
 
 ### Added
