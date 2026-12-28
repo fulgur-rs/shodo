@@ -16,11 +16,11 @@ accesskit = ["shodo/accesskit", "dep:accesskit_consumer"]
 [dependencies]
 accesskit_consumer = { version = "=0.38.0", optional = true }
 shodo = { path = "../../crates/shodo", default-features = false }
-shodo-fixtures = { path = "../fixtures" }
 skrifa.workspace = true
 tiny-skia = "=0.12.0"
 
 [dev-dependencies]
+shodo-fixtures = { path = "../fixtures" }
 fontique.workspace = true
 harfrust.workspace = true
 serde.workspace = true

@@ -175,7 +175,7 @@ def execute(argv,log,*,cwd=ROOT,env=None):
 
 def ensure_lock(root,log,env=None):
     if not (Path(root)/"Cargo.lock").is_file():
-        execute(["cargo","+stable","generate-lockfile"],log,cwd=root,env=env)
+        execute(["cargo","generate-lockfile"],log,cwd=root,env=env)
 
 def executable_from_cargo(output,name,kind,*,profiles=None):
     found=[]
@@ -239,7 +239,7 @@ def collect(stage,args):
     initial_build=build_configuration(ROOT,env)
     actual_profiles={}
     def command(argv,name):return execute(argv,logs/(name+".log"),env=env)
-    cargo=["cargo","+stable"]
+    cargo=["cargo"]
     ensure_lock(ROOT,logs/"resolve-lock.log",env)
     default=command(cargo+["build","--locked","--release","-p","shodo-bench","--bin","shodo-probe","--message-format=json"],"build-cold")
     cold_profiles={}
@@ -284,7 +284,7 @@ def collect(stage,args):
     cpu=[]
     if Path("/proc/cpuinfo").is_file():
         cpu=sorted({line.split(":",1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")})
-    conditions=dict(source_fingerprint_version=SOURCE_FINGERPRINT_VERSION,rustc=command(["rustc","+stable","-Vv"],"rustc").strip(),cargo=command(cargo+["-V"],"cargo").strip(),cpu=dict(models=cpu,machine=platform.machine(),logical_cpus=os.cpu_count(),affinity=sorted(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else None),os=platform.platform(),features=["complex-scripts"],profile=dict(name="release",opt_level=3,debug=0,incremental=False,effective=actual_profiles),build_configuration=initial_build,flags={k:env.get(k,"") for k in ("RUSTFLAGS","CARGO_ENCODED_RUSTFLAGS","RUSTDOCFLAGS","RUSTC","RUSTC_WRAPPER","RUSTC_WORKSPACE_WRAPPER","CARGO_PROFILE_RELEASE_LTO","CARGO_PROFILE_RELEASE_CODEGEN_UNITS","CARGO_PROFILE_RELEASE_PANIC","CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS","CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS")},font_hashes={p.name:file_hash(p) for p in sorted((ROOT/"dev/fixtures/assets/fonts").iterdir()) if p.is_file()},input_hash=hashlib.sha256(json.dumps(selected,sort_keys=True,separators=(",",":")).encode()).hexdigest(),harness_hash=initial_hashes["harness_hash"],lock_hash=file_hash(stage/"Cargo.lock"),measurement_config=dict(quick=args.quick,cold_samples=args.cold_samples))
+    conditions=dict(source_fingerprint_version=SOURCE_FINGERPRINT_VERSION,rustc=command(["rustc","-Vv"],"rustc").strip(),cargo=command(cargo+["-V"],"cargo").strip(),cpu=dict(models=cpu,machine=platform.machine(),logical_cpus=os.cpu_count(),affinity=sorted(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else None),os=platform.platform(),features=["complex-scripts"],profile=dict(name="release",opt_level=3,debug=0,incremental=False,effective=actual_profiles),build_configuration=initial_build,flags={k:env.get(k,"") for k in ("RUSTFLAGS","CARGO_ENCODED_RUSTFLAGS","RUSTDOCFLAGS","RUSTC","RUSTC_WRAPPER","RUSTC_WORKSPACE_WRAPPER","CARGO_PROFILE_RELEASE_LTO","CARGO_PROFILE_RELEASE_CODEGEN_UNITS","CARGO_PROFILE_RELEASE_PANIC","CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS","CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS")},font_hashes={p.name:file_hash(p) for p in sorted((ROOT/"dev/fixtures/assets/fonts").iterdir()) if p.is_file()},input_hash=hashlib.sha256(json.dumps(selected,sort_keys=True,separators=(",",":")).encode()).hexdigest(),harness_hash=initial_hashes["harness_hash"],lock_hash=file_hash(stage/"Cargo.lock"),measurement_config=dict(quick=args.quick,cold_samples=args.cold_samples))
     metadata=dict(revision=command(["git","rev-parse","HEAD"],"revision").strip(),dirty_status=command(["git","status","--porcelain"],"status").splitlines(),source_hash=initial_hashes["source_hash"],conditions=conditions,process_wall_scope="Parent subprocess invocation, startup, probe work, JSON output and log write; inner cold phases reported separately.")
     report=dict(schema=1,metadata=metadata,selected=selected,rows=rows)
     validate_report(report)

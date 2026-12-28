@@ -8,18 +8,15 @@ workflows:
         - 'actions/setup-python@v5.6.0'
         - 'actions/upload-artifact@v4.6.2'
         - 'codecov/codecov-action@v7.1.1'
-        - 'dtolnay/rust-toolchain@master'
         - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.87.28'
     '.github/workflows/performance.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/setup-python@v5.6.0'
         - 'actions/upload-artifact@v4.6.2'
-        - 'dtolnay/rust-toolchain@master'
     '.github/workflows/release-plz.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/create-github-app-token@v3.3.0'
-        - 'dtolnay/rust-toolchain@master'
         - 'release-plz/git-config@v0.1.2'
         - 'taiki-e/install-action@v2.87.28'
     '.github/workflows/verify-lockfile.yml':
@@ -57,11 +54,6 @@ dependencies:
         repo_id: 200299178
         uses:
             - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
-    'dtolnay/rust-toolchain@master':
-        ref: 'master'
-        commit: 'sha1-683b588c487a69d01f6c6ddf40f036ff682cc2c8'
-        owner_id: 1940490
-        repo_id: 260749683
     'release-plz/git-config@v0.1.2':
         ref: 'v0.1.2'
         commit: 'sha1-59144859caf016f8b817a2ac9b051578729173c4'
