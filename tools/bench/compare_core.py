@@ -39,7 +39,7 @@ def main():
         env.update(CARGO_BUILD_JOBS="1", CARGO_PROFILE_RELEASE_OPT_LEVEL="3",
                    CARGO_PROFILE_RELEASE_DEBUG="0", CARGO_PROFILE_RELEASE_INCREMENTAL="false",
                    CARGO_INCREMENTAL="0")
-        compiler = runner.execute(["rustup", "which", "--toolchain", "stable", "rustc"],
+        compiler = runner.execute(["rustup", "which", "rustc"],
                                   stage / "compiler-path.log", env=env).strip()
         # Explicit values override Cargo config as well as environment defaults.
         env.update(RUSTC=compiler, RUSTC_WRAPPER="", RUSTC_WORKSPACE_WRAPPER="")
@@ -51,7 +51,7 @@ def main():
         runner.ensure_lock(runner.ROOT, stage / "resolve.log", env)
         lock_hash = runner.file_hash(runner.ROOT / "Cargo.lock")
         profiles = {}
-        output = runner.execute(["cargo", "+stable", "build", "--locked", "--release",
+        output = runner.execute(["cargo", "build", "--locked", "--release",
                                  "-p", "shodo-raikiri", "--example", "core_compare",
                                  "--features", "shodo/complex-scripts", "--message-format=json"],
                                 stage / "build.log", env=env)
@@ -71,7 +71,7 @@ def main():
             source_fingerprint_version=runner.SOURCE_FINGERPRINT_VERSION,
             features=["shodo/complex-scripts"],
             rustc=runner.execute([compiler, "-Vv"], stage / "rustc.log", env=env).strip(),
-            cargo=runner.execute(["cargo", "+stable", "-V"], stage / "cargo.log").strip(),
+            cargo=runner.execute(["cargo", "-V"], stage / "cargo.log").strip(),
             os=platform.platform(), **system_metadata(),
             profiles=profiles, build_configuration=configuration,
             versions=dict(shodo=tomllib.loads((runner.ROOT / "crates/shodo/Cargo.toml").read_text())["package"]["version"],

@@ -51,7 +51,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_both_jobs_use_the_same_reviewed_action_set(self):
         expected = {
-            'actions/checkout', 'dtolnay/rust-toolchain',
+            'actions/checkout',
             'actions/create-github-app-token', 'taiki-e/install-action',
             'release-plz/git-config',
         }
@@ -73,7 +73,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(actions['taiki-e/install-action']['with'], {
                     'tool': 'cargo-semver-checks@0.51.0', 'checksum': 'true', 'fallback': 'none',
                 })
-                self.assertEqual(actions['dtolnay/rust-toolchain']['with']['toolchain'], 'stable')
+                self.assertIn({'run': 'rustup toolchain install'}, job['steps'])
                 setup = [s for s in job['steps'] if s.get('run') == 'bash tools/release/install-release-plz.sh']
                 self.assertEqual(len(setup), 1)
                 token_index = next(i for i, s in enumerate(job['steps']) if s.get('id') == 'app-token')

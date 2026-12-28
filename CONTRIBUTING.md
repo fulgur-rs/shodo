@@ -21,14 +21,14 @@ they explain the expected behavior.
 
 ## Development setup
 
-Install Rust 1.89.0 or later with rustfmt and Clippy. On Linux, default-feature
-builds need Fontconfig development files and pkg-config. Workspace development
-uses the same Rust toolchain as the library.
+Use the development toolchain pinned in `rust-toolchain.toml` and `mise.toml`.
+The library still supports Rust 1.89.0. On Linux, default-feature builds need
+Fontconfig development files and pkg-config.
 
 ```sh
 git clone https://github.com/fulgur-rs/shodo.git
 cd shodo
-rustup component add rustfmt clippy
+rustup show active-toolchain
 cargo test --workspace
 ```
 
@@ -138,9 +138,7 @@ gh actions-lock --verify --no-interactive
 Use `gh actions-lock --relock --no-interactive` to intentionally update locked
 refs to their current upstream commits, then review the lockfile diff and run
 verification again. The tool can rewrite explicit SHA references to their release
-tags while retaining the same commit in the lockfile. For Rust toolchains, lock
-the action's `master` branch and set `with.toolchain` explicitly; generated
-toolchain branches can lose old commits when regenerated. For an offline coverage
+tags while retaining the same commit in the lockfile. For an offline coverage
 check, use `gh actions-lock --verify-local`; CI uses `--verify` to also check
 upstream provenance. Do not automatically accept moved or unreachable pins.
 
