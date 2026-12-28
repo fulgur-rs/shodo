@@ -384,6 +384,25 @@ fn em_ascent_ratio(face: &FontRef<'_>) -> Option<f32> {
     }
 }
 
+/// Horizontal glyph edges of a run set in `font` at `size` under a style
+/// with primary metrics `metrics`, after Blink's `ComputeEmHeight`: the used
+/// face's normalized em edges rounded up to whole pixels and capped at the
+/// style's primary-font edges.
+pub(crate) fn em_box_edges(
+    fonts: &FontCollection,
+    metrics: &StyleMetrics,
+    font: FontId,
+    size: f32,
+) -> (f32, f32) {
+    let primary = metrics.ascent_descent(false);
+    let em = if font == metrics.font && size == metrics.size {
+        metrics.em_ascent
+    } else {
+        em_ascent(fonts, font, size).unwrap_or(metrics.em_ascent)
+    };
+    (em.ceil().min(primary.0), (size - em).ceil().min(primary.1))
+}
+
 /// Em box ascent of `font` at `size`, for runs set in a fallback face.
 pub(crate) fn em_ascent(fonts: &FontCollection, font: FontId, size: f32) -> Option<f32> {
     let data = fonts.font_data(font)?;

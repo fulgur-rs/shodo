@@ -279,6 +279,22 @@ impl<'a> GlyphRunView<'a> {
             .unwrap_or_else(|| self.data().fonts.metrics(self.font(), self.font_size()))
     }
 
+    /// Ascent and descent of this run's em box as horizontal text, the edges
+    /// ruby annotations stack against on a horizontal-tb line: the em box
+    /// of the face that set the run, in whole pixels, capped at the style's
+    /// primary-font ascent and descent (Blink's `ComputeEmHeight`). A
+    /// renderer rests an emphasis mark's own em box on its base text's edge
+    /// with these. Vertical lines stack annotations on other edges.
+    pub fn em_box_edges(&self) -> (f32, f32) {
+        let data = self.data();
+        crate::line::font_metrics::em_box_edges(
+            &data.fonts,
+            &data.style_metrics[self.style_index() as usize],
+            self.font(),
+            self.font_size(),
+        )
+    }
+
     /// Upright line metrics for this run's font instance: its horizontal
     /// ascent plus descent split around the central baseline.
     /// Glyph-specific vertical advances and origins are reflected in `glyphs`.
@@ -354,15 +370,23 @@ impl<'a> GlyphRunView<'a> {
         };
         let line_over =
             crate::line::metrics::emphasis_over(emphasis.position, self.data().style.writing_mode);
-        // Blink paints from the style's primary font, not a fallback run font.
+        // Marks rest on the edges the line reserves them past: the style's
+        // primary-font edges trimmed toward the em box of the face that set
+        // the run, as ruby annotations stack against them.
         let metrics = self.data().style_metrics[self.style_index() as usize];
         let half = metrics.size / 2.0;
         let (ascent, descent) = match self.orientation() {
             crate::GlyphOrientation::Combined => (half, half),
-            // Marks rest on the em box, as the line reserves them (see
-            // `em_content_extents`), whatever the upright font height.
+            // Upright edges are the em box, whatever the upright font height.
             crate::GlyphOrientation::Upright => (half, half),
-            _ => metrics.ascent_descent(false),
+            _ => crate::line::metrics::em_content_extents(
+                self.data(),
+                self.style_index(),
+                self.font(),
+                metrics.size,
+                false,
+                metrics.ascent_descent(false),
+            ),
         };
         Some(crate::EmphasisMark {
             character,

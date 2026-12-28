@@ -309,9 +309,11 @@ pub struct EmphasisMark {
     /// Whether the marks sit on the line-over side rather than line-under.
     pub line_over: bool,
     /// The style's primary font ascent (line-over marks) or descent
-    /// (line-under marks); half the em for upright text without vertical
-    /// metrics and for combined text, plus the same-side annotation extent
-    /// covering this run’s base text (including nested ruby).
+    /// (line-under marks), trimmed in whole pixels toward the em box of the
+    /// face that set the run as the line reserves the marks past it; half
+    /// the em for upright text without vertical metrics and for combined
+    /// text, plus the same-side annotation extent covering this run’s base
+    /// text (including nested ruby).
     pub offset: f32,
 }
 
