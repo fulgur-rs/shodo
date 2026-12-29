@@ -995,7 +995,11 @@ fn finalize_data(
     let mut selectable_clusters = Vec::new();
     let mut shaping_barriers = Vec::new();
     let mut previous_cluster = None;
-    for (i, u) in data.units.iter().enumerate() {
+    for i in 0..data.units.len() {
+        // Reshaping can split clusters. Classify the resulting slices once
+        // before preparing the width index and scanning candidate lines.
+        data.units[i].trailing_space = crate::line::classify_trailing_space(data, i);
+        let u = &data.units[i];
         match &u.kind {
             crate::analysis::units::UnitKind::Cluster { glyphs, .. } => {
                 selectable_clusters.push(i as u32);

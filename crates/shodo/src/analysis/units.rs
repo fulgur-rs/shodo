@@ -67,8 +67,16 @@ pub(crate) struct SharedCluster {
     pub(crate) slices: Vec<usize>,
 }
 
+/// Line-end properties of the final source slice, independent of line width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TrailingSpace {
+    pub(crate) hangable: bool,
+    pub(crate) transparent: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Unit {
+    pub(crate) trailing_space: TrailingSpace,
     /// Index of the external composition unit owning this source part.
     pub(crate) combine: Option<u32>,
     /// Selectable source slices share one unbroken shaping-cluster owner.
@@ -162,6 +170,7 @@ pub(crate) fn build_units(
         let node = item.node.unwrap_or(NodeId(0));
         let mut push = |kind: UnitKind, break_after: BreakClass, parent_box: Option<u32>| {
             units.push(Unit {
+                trailing_space: TrailingSpace::default(),
                 combine: None,
                 shared_cluster: None,
                 slice_advance: crate::geometry::LayoutUnit::ZERO,
@@ -189,6 +198,7 @@ pub(crate) fn build_units(
                     if run.glyphs.is_empty() {
                         let opportunity = breaks.at(run.text.end);
                         units.push(Unit {
+                            trailing_space: TrailingSpace::default(),
                             combine: None,
                             shared_cluster: None,
                             slice_advance: crate::geometry::LayoutUnit::ZERO,
@@ -270,6 +280,7 @@ pub(crate) fn build_units(
                             }
                             let space = c == ' ';
                             units.push(Unit {
+                                trailing_space: TrailingSpace::default(),
                                 combine: None,
                                 shared_cluster: None,
                                 slice_advance: crate::geometry::LayoutUnit::ZERO,
@@ -327,6 +338,7 @@ pub(crate) fn build_units(
             ItemKind::Atomic { .. } => {
                 let opportunity = breaks.at(item.text.end);
                 units.push(Unit {
+                    trailing_space: TrailingSpace::default(),
                     combine: None,
                     shared_cluster: None,
                     slice_advance: crate::geometry::LayoutUnit::ZERO,
