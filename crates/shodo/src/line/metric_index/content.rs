@@ -26,6 +26,15 @@ pub(super) struct ContentBounds {
     marked: [f64; 2],
 }
 impl ContentBounds {
+    fn from_edges([top, bottom]: [f64; 2]) -> Self {
+        Self {
+            top,
+            bottom,
+            marks: [f64::INFINITY, f64::NEG_INFINITY],
+            em: [f64::INFINITY, f64::NEG_INFINITY],
+            marked: [f64::INFINITY, f64::NEG_INFINITY],
+        }
+    }
     fn join(a: Option<Self>, b: Option<Self>) -> Option<Self> {
         match (a, b) {
             (Some(a), Some(b)) => Some(Self {
@@ -101,21 +110,18 @@ impl ContentSummary {
         }
     }
 }
-pub(super) fn content_bounds(
+pub(super) fn profile_edges(
     data: &ParagraphData,
     profile: RecordProfile,
     a: LayoutUnit,
     d: LayoutUnit,
-) -> ContentBounds {
+) -> [f64; 2] {
     let sign = -f64::from(data.style.writing_mode.line_over_sign());
     let center = sign * f64::from(profile.shift);
-    ContentBounds {
-        top: center - f64::from(a.to_f32()),
-        bottom: center + f64::from(d.to_f32()),
-        marks: [f64::INFINITY, f64::NEG_INFINITY],
-        em: [f64::INFINITY, f64::NEG_INFINITY],
-        marked: [f64::INFINITY, f64::NEG_INFINITY],
-    }
+    [
+        center - f64::from(a.to_f32()),
+        center + f64::from(d.to_f32()),
+    ]
 }
 
 pub(super) fn record_content_bounds(
@@ -126,14 +132,13 @@ pub(super) fn record_content_bounds(
     sat: &mut Saturation,
 ) -> Option<ContentBounds> {
     let (a, d) = crate::ruby::geometry::record_extents(data, record, runs, sat)?;
-    let mut bounds = content_bounds(data, profile, a, d);
+    let mut bounds = ContentBounds::from_edges(profile_edges(data, profile, a, d));
     if let Some((a, d)) = crate::ruby::geometry::record_stack_extents(data, record, runs, sat) {
-        let em = content_bounds(data, profile, a, d);
-        bounds.em = [em.top, em.bottom];
+        bounds.em = profile_edges(data, profile, a, d);
         let (over, under) = crate::ruby::geometry::record_mark_extents(data, record, sat);
         bounds.marked = [
-            em.top - f64::from(over.to_f32()),
-            em.bottom + f64::from(under.to_f32()),
+            bounds.em[0] - f64::from(over.to_f32()),
+            bounds.em[1] + f64::from(under.to_f32()),
         ];
     }
     for (side, mark) in crate::ruby::geometry::record_emphasis(data, record, runs, sat)
@@ -670,7 +675,7 @@ pub(crate) fn content_shared(
         .iter()
         .map(|b| {
             if let Some(b) = b {
-                index.box_contents[*b as usize]
+                ContentBounds::from_edges(index.box_geometry[*b as usize].content)
                     .shift(index.box_delta(data, selection, *b))
                     .fixed(sat)
             } else {
@@ -687,7 +692,7 @@ pub(crate) fn content_shared(
         .zip(&contents)
         .map(|(b, content)| {
             if let Some(b) = b {
-                index.box_paints[*b as usize]
+                ContentBounds::from_edges(index.box_geometry[*b as usize].paint)
                     .shift(index.box_delta(data, selection, *b))
                     .fixed(sat)
             } else {
@@ -715,33 +720,30 @@ pub(crate) fn content_shared(
             }
             let mut area = leaf_areas[i];
             let boundary = boxes.get(i).copied().flatten();
-            let mut seen = crate::hashing::FastSet::default();
-            for unit in [range.start, range.end - 1] {
-                let mut owner = data.units[unit].parent_box;
+            let first = data.units[range.start].parent_box;
+            let last = data.units[range.end - 1].parent_box;
+            for (mut owner, seen) in [(first, None), (last, first)] {
+                // A column includes its own descendant inlines, but never an
+                // independent containing inline or its ancestors.
+                if let (Some(limit), Some(b)) = (boundary, owner)
+                    && !index.includes_box(limit, b)
+                {
+                    continue;
+                }
                 while let Some(b) = owner {
-                    if !seen.insert(b) {
+                    // Stop at the first box shared by the two endpoint paths.
+                    if seen.is_some_and(|other| index.includes_box(b, other)) {
                         break;
                     }
                     count!(cx.ruby_measure_visits += 1);
-                    // A column includes its own descendant inlines, but does not
-                    // inherit an independent containing inline's painted area.
-                    if let Some(limit) = boundary {
-                        let mut cursor = Some(b);
-                        while let Some(parent) = cursor {
-                            if parent == limit {
-                                break;
-                            }
-                            cursor = data.boxes[parent as usize].parent;
-                        }
-                        if cursor.is_none() {
-                            break;
-                        }
-                    }
+                    #[cfg(test)]
+                    super::PAINT_ANCESTORS.set(super::PAINT_ANCESTORS.get() + 1);
                     grouped_ancestor |= index.boxes[b as usize].group.is_some();
                     area = ContentBounds::join(
                         area,
                         Some(
-                            index.box_paints[b as usize].shift(index.box_delta(data, selection, b)),
+                            ContentBounds::from_edges(index.box_geometry[b as usize].paint)
+                                .shift(index.box_delta(data, selection, b)),
                         ),
                     );
                     if Some(b) == boundary {
