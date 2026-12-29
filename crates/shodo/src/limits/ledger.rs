@@ -20,9 +20,12 @@ struct Scope {
     // Direct charges are always recorded in spent.
     pending_chain: Cost,
     pending_local: Cost,
-    is_paragraph: bool,
+    /// Depth within this paragraph. Annotation paragraphs start again at 0.
+    local_depth: usize,
     parent: Option<ScopeId>,
-    transient_text: u64,
+    /// Output byte positions available during whitespace processing. A base
+    /// occupies one contiguous interval, including the bytes of its children.
+    text_window: std::ops::Range<u32>,
     snapshot: Option<usize>,
 }
 
@@ -206,17 +209,17 @@ impl LimitsLedger {
             max_shaping_run_bytes: limits.max_shaping_run_bytes.unwrap_or(u64::MAX),
             pending_chain: Cost::default(),
             pending_local: Cost::default(),
-            is_paragraph: false,
+            local_depth: parent.map_or(0, |p| self.scopes[p].local_depth + 1),
             spent: Cost::default(),
             parent,
-            transient_text: 0,
+            text_window: 0..u32::try_from(caps.get(LimitKind::TextBytes)).unwrap_or(u32::MAX),
             snapshot: None,
         });
         id
     }
 
     fn add_frame(&mut self, paragraph: ScopeId, inputs: &[RubyInput]) -> FrameId {
-        self.scopes[paragraph].is_paragraph = true;
+        self.scopes[paragraph].local_depth = 0;
         let mut bases = Vec::new();
         let mut local = Vec::new();
         for input in inputs {
@@ -364,7 +367,7 @@ impl LimitsLedger {
                 debug_assert!(parent < i);
                 let parent = &mut self.scopes[parent];
                 parent.pending_chain.absorb(chain);
-                if !parent.is_paragraph {
+                if parent.local_depth != 0 {
                     parent.pending_local.absorb(local);
                 }
             }
@@ -532,7 +535,7 @@ impl LimitsLedger {
             }
         }
     }
-    pub(crate) fn after_raw(&mut self, item: &RawItem) {
+    pub(crate) fn after_raw(&mut self, item: &RawItem, output_pos: u32) {
         if let RawItem::RubyBoundary {
             ruby,
             boundary: Boundary::BaseOpen(column),
@@ -549,7 +552,18 @@ impl LimitsLedger {
                 if parent >= scope {
                     self.flush();
                 }
-                self.scopes[scope].parent = Some(parent);
+                // A base has one parent across the raw and first-line passes.
+                // Its output offset, however, must be rebound on each pass.
+                let ancestor = &self.scopes[parent];
+                let depth = ancestor.local_depth + 1;
+                let run = ancestor.max_shaping_run_bytes;
+                let end = ancestor.text_window.end;
+                let base = &mut self.scopes[scope];
+                base.parent = Some(parent);
+                base.local_depth = depth;
+                base.max_shaping_run_bytes = base.max_shaping_run_bytes.min(run);
+                let cap = u32::try_from(base.caps.get(LimitKind::TextBytes)).unwrap_or(u32::MAX);
+                base.text_window = output_pos..end.min(output_pos.saturating_add(cap));
             }
         }
     }
@@ -564,10 +578,8 @@ impl LimitsLedger {
         frame.item_count = 0;
         frame.stack.clear();
         frame.current = frame.paragraph;
-        self.scopes[frame.paragraph].transient_text = 0;
         for base in &frame.local {
             let scope = &mut self.scopes[base.scope];
-            scope.transient_text = 0;
             for (kind, amount) in [
                 (LimitKind::Styles, base.styles),
                 (
@@ -626,31 +638,30 @@ impl LimitsLedger {
         }
         Ok(())
     }
-    pub(crate) fn transient_text(&mut self, bytes: u64) -> Result<(), LimitExceeded> {
-        let paragraph = self.frames[self.frame].paragraph;
-        let mut cursor = self.frames[self.frame].current;
+    /// The processor checks the u32 output limit first. The innermost
+    /// window includes every local cap, so accepted characters need one read.
+    pub(crate) fn check_transient_text(&self, end: u32) -> Result<(), LimitExceeded> {
+        let frame = &self.frames[self.frame];
+        let mut cursor = frame.current;
+        visit_scope();
+        if end <= self.scopes[cursor].text_window.end {
+            return Ok(());
+        }
+        // One scalar can cross several caps. Report the first failing owner
+        // with its original cap and local byte count, as in the eager walk.
         loop {
+            visit_scope();
             let scope = &self.scopes[cursor];
             Limits::check(
                 Some(scope.caps.get(LimitKind::TextBytes)),
                 LimitKind::TextBytes,
-                scope.transient_text.saturating_add(bytes),
+                u64::from(end - scope.text_window.start),
             )?;
-            if cursor == paragraph {
-                break;
+            if cursor == frame.paragraph {
+                return Ok(());
             }
             cursor = scope.parent.expect("local scope belongs to paragraph");
         }
-        let mut cursor = self.frames[self.frame].current;
-        loop {
-            let scope = &mut self.scopes[cursor];
-            scope.transient_text = scope.transient_text.saturating_add(bytes);
-            if cursor == paragraph {
-                break;
-            }
-            cursor = scope.parent.expect("local scope belongs to paragraph");
-        }
-        Ok(())
     }
     pub(crate) fn remaining_glyphs(&self, item: usize) -> (u64, u64) {
         // All glyph charges reach the root and all caps agree during
@@ -682,19 +693,8 @@ impl LimitsLedger {
     }
 
     pub(crate) fn shaping_run_bytes(&self, item: usize, parent: u64) -> u64 {
-        let mut budget = parent;
-        let mut cursor = Some(self.item_owner(item));
-        while let Some(i) = cursor {
-            let scope = &self.scopes[i];
-            budget = budget.min(scope.max_shaping_run_bytes);
-            // A run window is a local producer bound, unlike cumulative
-            // retained resources. Annotation paragraphs keep their own cap.
-            if i == self.frames[self.frame].paragraph {
-                break;
-            }
-            cursor = scope.parent;
-        }
-        budget
+        visit_scope();
+        parent.min(self.scopes[self.item_owner(item)].max_shaping_run_bytes)
     }
     pub(crate) fn begin_shaping_trials(&mut self) {
         self.flush();
@@ -992,17 +992,17 @@ impl LimitsLedger {
         self.local(owner, LimitKind::Items, 1)?;
         Ok(owner)
     }
-    fn common_owner(&self, mut a: ScopeId, b: ScopeId) -> ScopeId {
-        loop {
-            let mut cursor = Some(b);
-            while let Some(i) = cursor {
-                if i == a {
-                    return a;
-                }
-                cursor = self.scopes[i].parent;
+    fn common_owner(&self, mut a: ScopeId, mut b: ScopeId) -> ScopeId {
+        // Both owners belong to this frame. Only ascend the deeper chain
+        // until they meet, regardless of the order of the imported IDs.
+        while a != b {
+            visit_scope();
+            if self.scopes[a].local_depth < self.scopes[b].local_depth {
+                std::mem::swap(&mut a, &mut b);
             }
             a = self.scopes[a].parent.expect("owners share root");
         }
+        a
     }
 }
 
