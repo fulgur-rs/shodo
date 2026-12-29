@@ -92,12 +92,22 @@ impl GlyphWindow<'_, '_> {
         // in `scalars` (offset-ascending) instead of re-searching the
         // whole slice with `partition_point` on every cluster.
         let mut scalar_cursor = 0usize;
+        let mut next_cluster = first_cluster;
         while begin < shaped.len() {
-            let cluster = output_cluster(glyph_index(begin));
+            let cluster = next_cluster;
             let mut end = begin + 1;
-            while end < shaped.len() && output_cluster(glyph_index(end)) == cluster {
+            // The first distinct cluster closes this group and starts the
+            // next one. Carry its corrected offset across both append paths.
+            next_cluster = loop {
+                if end == shaped.len() {
+                    break window_end;
+                }
+                let offset = output_cluster(glyph_index(end));
+                if offset != cluster {
+                    break offset;
+                }
                 end += 1;
-            }
+            };
             while scalar_cursor < scalars.len() && scalars[scalar_cursor].offset <= cluster {
                 scalar_cursor += 1;
             }
@@ -109,11 +119,6 @@ impl GlyphWindow<'_, '_> {
              scalars is not offset-ascending"
             );
             let owner = scalars[scalar_index].item;
-            let next_cluster = if end < shaped.len() {
-                output_cluster(glyph_index(end))
-            } else {
-                window_end
-            };
             // Transparent anchors do not belong to the preceding cluster.
             // A cluster spanning an anchor still covers all its real scalars,
             // while a gap between clusters ends at the last actual scalar.
