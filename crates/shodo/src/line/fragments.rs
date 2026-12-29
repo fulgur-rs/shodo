@@ -613,6 +613,31 @@ fn push_cluster(
     list.len() - 1
 }
 
+/// Return the open prefix to retain and collect only newly entered boxes.
+/// Box indices increase from parent to child (assigned at OpenInline), so
+/// walking the two paths backwards meets at their deepest common ancestor.
+fn box_transition(
+    mut keep: usize,
+    open_at: impl Fn(usize) -> u32,
+    mut owner: Option<u32>,
+    mut parent: impl FnMut(u32) -> Option<u32>,
+    entering: &mut Vec<u32>,
+) -> usize {
+    entering.clear();
+    while let Some(b) = owner {
+        while keep > 0 && open_at(keep - 1) > b {
+            keep -= 1;
+        }
+        if keep > 0 && open_at(keep - 1) == b {
+            break;
+        }
+        entering.push(b);
+        owner = parent(b);
+    }
+    entering.reverse();
+    if owner.is_some() { keep } else { 0 }
+}
+
 fn build_bidi(
     data: &ParagraphData,
     units: Range<usize>,
@@ -934,22 +959,17 @@ fn build_bidi(
         let piece = &pieces[p];
         let top = open.last().map(|&g| groups[g].box_index);
         if piece.owner != top {
-            chain.clear();
-            let mut b = piece.owner;
-            while let Some(x) = b {
-                chain.push(x);
-                b = data.boxes[x as usize].parent;
-            }
-            chain.reverse();
-            let keep = open
-                .iter()
-                .zip(&chain)
-                .take_while(|&(&g, &b)| groups[g].box_index == b)
-                .count();
+            let keep = box_transition(
+                open.len(),
+                |i| groups[open[i]].box_index,
+                piece.owner,
+                |x| data.boxes[x as usize].parent,
+                &mut chain,
+            );
             for g in open.drain(keep..) {
                 groups[g].size = end - groups[g].start - (trimmed - groups[g].trimmed_before);
             }
-            for &b in &chain[keep..] {
+            for &b in &chain {
                 groups.push(Group {
                     box_index: b,
                     start: starts[p],
@@ -1123,28 +1143,23 @@ fn move_edges(
         if own == open.last().map(|&(b, _)| b) {
             events.push((0, 0));
         } else {
-            chain.clear();
-            let mut b = own;
-            while let Some(x) = b {
-                chain.push(x);
-                b = data.boxes[x as usize].parent;
-            }
-            chain.reverse();
-            let keep = open
-                .iter()
-                .zip(&chain)
-                .take_while(|&(&(o, _), &b)| o == b)
-                .count();
+            let keep = box_transition(
+                open.len(),
+                |i| open[i].0,
+                own,
+                |x| data.boxes[x as usize].parent,
+                &mut chain,
+            );
             let closes = open.len() - keep;
             open.truncate(keep);
-            for &b in &chain[keep..] {
+            for &b in &chain {
                 parts.push(Part {
                     first: None,
                     last: None,
                 });
                 open.push((b, parts.len() - 1));
             }
-            events.push((closes as u32, (chain.len() - keep) as u32));
+            events.push((closes as u32, chain.len() as u32));
         }
         if let Some((b, is_start)) = piece.edge
             && piece.width != LayoutUnit::ZERO
@@ -1215,5 +1230,54 @@ pub(crate) mod glyph_start_copy_probe {
     }
     pub(crate) fn count() -> usize {
         COUNT.with(Cell::get)
+    }
+}
+
+#[test]
+fn bounded_walk_between_deep_siblings() {
+    let mut entering = Vec::new();
+    for depth in [16, 256] {
+        let mut visits = 0;
+        let keep = box_transition(
+            depth + 1,
+            |i| i as u32,
+            Some(depth as u32 + 1),
+            |b| {
+                visits += 1;
+                b.min(depth as u32).checked_sub(1)
+            },
+            &mut entering,
+        );
+        assert_eq!(keep, depth);
+        assert_eq!(entering, [depth as u32 + 1]);
+        assert_eq!(visits, 1);
+    }
+}
+
+#[test]
+fn box_transitions_match_full_paths_in_both_directions() {
+    let parents = [None, Some(0), Some(1), Some(0), Some(3), None, Some(5)];
+    let path = |owner| {
+        let mut path: Vec<_> = std::iter::successors(owner, |&i| parents[i as usize]).collect();
+        path.reverse();
+        path
+    };
+    let owners = || std::iter::once(None).chain((0..parents.len() as u32).map(Some));
+    let mut entering = Vec::new();
+    for from in owners() {
+        let open = path(from);
+        for to in owners() {
+            let next = path(to);
+            let common = open.iter().zip(&next).take_while(|(a, b)| a == b).count();
+            let keep = box_transition(
+                open.len(),
+                |i| open[i],
+                to,
+                |i| parents[i as usize],
+                &mut entering,
+            );
+            assert_eq!(keep, common);
+            assert_eq!(entering, next[common..]);
+        }
     }
 }
