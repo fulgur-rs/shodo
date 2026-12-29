@@ -71,7 +71,7 @@ fn edge_template(b: &ParagraphBuilder) -> Option<Arc<ParagraphBuilder>> {
 
 impl ParagraphAnalysis {
     pub(crate) fn from_builder(b: ParagraphBuilder) -> Result<Self, LimitExceeded> {
-        let mut ledger = LimitsLedger::new(&b.limits);
+        let mut ledger = b.new_ledger();
         let state = Paragraph::analyze_with(b, &mut ledger, |state, _| Ok(state))?;
         Ok(Self { state, ledger })
     }
@@ -101,7 +101,7 @@ impl Paragraph {
             return Err(error);
         }
         let previous = ledger.frame();
-        ledger.paragraph(&b.limits, &[], parent);
+        ledger.paragraph(&b.limits, &b.rubies, parent);
         let result = Self::analyze_and_shape(b, cx, fonts, ledger);
         ledger.select_frame(previous);
         result
@@ -125,8 +125,7 @@ impl Paragraph {
         finish: impl FnOnce(BuildAnalysis, &mut LimitsLedger) -> Result<T, LimitExceeded>,
     ) -> Result<T, LimitExceeded> {
         let edge_template = edge_template(&b);
-        let ruby_first_line = b.has_ruby_first_line();
-        ledger.register_bases(&b.rubies);
+        let has_first_line = b.has_first_line_overrides() || b.has_ruby_first_line();
         let normal_frame = ledger.frame();
         let ParagraphBuilder {
             mut style,
@@ -160,10 +159,6 @@ impl Paragraph {
             has_percent_edges || crate::ruby::prepare::annotations_have_percent_edges(&rubies)
         });
         let id = NEXT_PARAGRAPH_ID.fetch_add(1, Ordering::Relaxed);
-        let has_first_line = style.first_line.is_some()
-            || !first_line_styles.is_empty()
-            || !first_line_edges.is_empty()
-            || ruby_first_line;
         ledger.check_style_sets(has_first_line)?;
         ledger.check(
             LimitKind::Styles,

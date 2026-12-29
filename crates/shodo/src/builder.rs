@@ -941,6 +941,20 @@ impl ParagraphBuilder {
         input
     }
 
+    pub(crate) fn has_first_line_overrides(&self) -> bool {
+        self.style.first_line.is_some()
+            || !self.first_line_styles.is_empty()
+            || !self.first_line_edges.is_empty()
+    }
+
+    pub(crate) fn new_ledger(&self) -> crate::limits::ledger::LimitsLedger {
+        crate::limits::ledger::LimitsLedger::with_bases(
+            &self.limits,
+            &self.rubies,
+            self.has_first_line_overrides(),
+        )
+    }
+
     pub(crate) fn has_ruby_first_line(&self) -> bool {
         crate::ruby::prepare::has_first_line(&self.rubies)
     }
@@ -1075,7 +1089,7 @@ impl ParagraphBuilder {
         // Building can replace shaping/edge caches used by a retained trial.
         cx.completed = None;
         self.finish_input()?;
-        let mut ledger = crate::limits::ledger::LimitsLedger::new(&self.limits);
+        let mut ledger = self.new_ledger();
         Paragraph::analyze_and_shape(self, cx, fonts, &mut ledger)
     }
 }

@@ -225,9 +225,20 @@ std::thread_local! {
 
 impl LimitsLedger {
     pub(crate) fn new(limits: &Limits) -> Self {
+        Self::with_bases(limits, &[], false)
+    }
+
+    pub(crate) fn with_bases(limits: &Limits, inputs: &[RubyInput], first_line: bool) -> Self {
+        // First-line styles share the root scope but need a second frame.
+        // Ruby paragraphs grow normally on first push for nested owners.
+        let (scopes, frames) = if inputs.is_empty() {
+            (1, 1 + usize::from(first_line))
+        } else {
+            (0, 0)
+        };
         let mut result = Self {
-            scopes: Vec::new(),
-            frames: Vec::new(),
+            scopes: Vec::with_capacity(scopes),
+            frames: Vec::with_capacity(frames),
             frame: 0,
             journal: Vec::new(),
             snapshots: Vec::new(),
@@ -236,7 +247,7 @@ impl LimitsLedger {
             capture_omissions: crate::hashing::FastMap::default(),
         };
         let root = result.add_scope(limits, None);
-        result.add_frame(root, &[]);
+        result.add_frame(root, inputs);
         result
     }
 
@@ -285,14 +296,6 @@ impl LimitsLedger {
             trial_peak: 0,
         });
         frame
-    }
-
-    pub(crate) fn register_bases(&mut self, inputs: &[RubyInput]) {
-        let paragraph = self.frames[self.frame].paragraph;
-        let new = self.add_frame(paragraph, inputs);
-        let frame = self.frames.pop().expect("new frame");
-        debug_assert_eq!(new, self.frames.len());
-        self.frames[self.frame] = frame;
     }
 
     pub(crate) fn paragraph(
