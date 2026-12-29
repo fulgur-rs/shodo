@@ -206,7 +206,7 @@ fn discarded_shift_conversions_preserve_overflow_nonfinite_counts_and_warning_or
                 // Exercise the numeric solver directly, including values
                 // normally sanitized by the public builder.
                 let data = std::sync::Arc::get_mut(&mut line.data).unwrap();
-                for style in &mut data.styles[1..] {
+                for style in &mut std::sync::Arc::make_mut(&mut data.styles)[1..] {
                     style.vertical_align = VerticalAlign::Length(value);
                 }
                 let sat = compare(&line);

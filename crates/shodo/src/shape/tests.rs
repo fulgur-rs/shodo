@@ -4026,7 +4026,7 @@ fn mixed_instance_reuse_preserves_distinct_conditions_and_warning_effects() {
     use crate::style::{FontFeature, FontMetricKind, FontSizeAdjust, FontVariation};
     let (p, fonts, _) = mixed_instance_paragraph(&"a水b".repeat(8));
     for condition in 0..18 {
-        let mut styles = p.data.styles.clone();
+        let mut styles = p.data.styles.to_vec();
         if condition == 14 {
             styles[0].font_variations = vec![FontVariation {
                 tag: *b"TEST",

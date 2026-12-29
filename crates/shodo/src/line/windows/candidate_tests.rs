@@ -240,7 +240,7 @@ fn borrowed_candidates_preserve_new_saturations_from_uncached_shapes() {
     let data = Arc::get_mut(&mut p.data).unwrap();
     // Reshape the existing normal-width source with a size that saturates the
     // generated advances, without changing its original edge flags or widths.
-    for style in &mut data.styles {
+    for style in Arc::make_mut(&mut data.styles) {
         style.font_size = 1e20;
     }
     let mut owned_cx = LayoutContext::new();
