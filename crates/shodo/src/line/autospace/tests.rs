@@ -222,6 +222,38 @@ fn cloned_edges_block_hanging_through_descendants_on_the_physical_side() {
 }
 
 #[test]
+fn sibling_boxes_need_no_ancestor_table() {
+    let limits = crate::limits::Limits::default();
+    let style = ParagraphStyle::default();
+    let mut builder = crate::ParagraphBuilder::new(&style, &limits);
+    for i in 0..3 {
+        builder
+            .open_inline(NodeId(2 * i), &style.root, InlineEdges::default())
+            .push_text(
+                TextSource::Generated {
+                    node: NodeId(2 * i + 1),
+                },
+                "水a",
+            )
+            .close_inline();
+    }
+    let p = builder
+        .build(
+            &mut crate::LayoutContext::new(),
+            &crate::test_support::fonts::collection(&limits),
+        )
+        .unwrap();
+    let tree = &p.data.spacing_tree;
+    assert_eq!(tree.jumps.capacity(), 0);
+    for a in 0..=3 {
+        assert!(tree.has_content(a));
+        for b in 0..=3 {
+            assert_eq!(tree.common(a, b), if a == b { a } else { 0 });
+        }
+    }
+}
+
+#[test]
 fn boxless_items_share_an_implicit_root_without_allocating_tree_storage() {
     let limits = crate::limits::Limits::default();
     let style = ParagraphStyle::default();
