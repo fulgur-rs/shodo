@@ -663,3 +663,41 @@ fn first_line_dataset_preserves_block_fields_and_uses_the_resolved_root() {
     assert_eq!(alternate.style.root, alternate.styles[0]);
     assert_eq!(*p.data.style, style);
 }
+
+#[test]
+fn long_first_line_ligatures_size_both_cluster_indexes_exactly() {
+    let (fonts, _) = fonts();
+    let mut first = font_style("Latin");
+    first.text_transform = crate::style::TextTransform::Uppercase;
+    let style = ParagraphStyle {
+        root: font_style("Latin"),
+        first_line: Some(first),
+        ..Default::default()
+    };
+    let mut builder = crate::ParagraphBuilder::new(&style, &Limits::default());
+    builder.push_text(
+        TextSource::Generated { node: NodeId(1) },
+        &"office ".repeat(75),
+    );
+    let p = builder
+        .build(&mut crate::LayoutContext::new(), &fonts)
+        .unwrap();
+    let data = &p.data;
+    assert!(data.separate_clusters.len() > 256);
+    assert!(data.selectable_clusters.len() > data.separate_clusters.len());
+    for index in [&data.selectable_clusters, &data.separate_clusters] {
+        assert_eq!(index.capacity(), index.len());
+    }
+    for (cluster, &index) in data.shaping_clusters().iter().enumerate() {
+        let crate::analysis::units::UnitKind::Cluster { glyphs, .. } =
+            &data.units[index as usize].kind
+        else {
+            panic!("expected a cluster");
+        };
+        assert!(
+            glyphs
+                .clone()
+                .all(|g| data.glyph_clusters[g as usize] == cluster as u32)
+        );
+    }
+}
