@@ -912,6 +912,13 @@ fn intrinsic_proportional_quotes_only_change_horizontal_pairing() {
     for quote_char in ['’', '”'] {
         let text = format!("日）{quote_char}（日");
         let paragraph = quote_paragraph(&text, WritingMode::HorizontalTb, true);
+        let ordinary = paragraph.data.punctuation[0];
+        assert_eq!(ordinary.class, P::Other);
+        assert_eq!(ordinary.advance.to_f32(), 20.0);
+        assert_eq!(
+            (ordinary.left, ordinary.right),
+            (LayoutUnit::ZERO, LayoutUnit::ZERO)
+        );
         let quote_offset = text.find(quote_char).unwrap() as u32;
         let before_offset = text.find('）').unwrap() as u32;
         let after_offset = text.find('（').unwrap() as u32;
@@ -923,6 +930,10 @@ fn intrinsic_proportional_quotes_only_change_horizontal_pairing() {
             .unwrap();
         assert_eq!(quote.class, P::Pe, "{quote_char}");
         assert_eq!(quote.advance.to_f32(), 10.0, "{quote_char}");
+        assert_eq!(
+            (quote.left, quote.right),
+            (LayoutUnit::ZERO, LayoutUnit::ZERO)
+        );
 
         let mut before = *paragraph
             .data

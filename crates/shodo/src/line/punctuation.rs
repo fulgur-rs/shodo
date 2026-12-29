@@ -406,6 +406,13 @@ pub(crate) fn build(
                 continue;
             };
             let p = &mut result[index];
+            // Only these classes need the source scalar for quote or dot tailoring.
+            if !matches!(
+                p.class,
+                PunctuationClass::Opening | PunctuationClass::Closing | PunctuationClass::Middle
+            ) {
+                continue;
+            }
             let source_char = data.text[offset as usize..].chars().next().unwrap_or('\0');
             let quote_advance = if data.style.writing_mode == WritingMode::HorizontalTb
                 && p.class == PunctuationClass::Closing
@@ -428,11 +435,6 @@ pub(crate) fn build(
                 && glyph < nominal - 1.0 / 64.0
             {
                 p.class = PunctuationClass::Pe;
-            }
-            if !matches!(
-                p.class,
-                PunctuationClass::Opening | PunctuationClass::Closing | PunctuationClass::Middle
-            ) {
                 continue;
             }
             let advance = data.glyphs.advance[begin..g]
