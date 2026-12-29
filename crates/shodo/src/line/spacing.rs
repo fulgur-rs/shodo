@@ -53,6 +53,21 @@ fn is_cursive_letter(ch: char, gc: GeneralCategory) -> bool {
         )
 }
 
+// Units and their source characters often share the same letter spacing.
+// Reuse only warning-free conversions within this build. Both signed zeros
+// map to zero, and NaN never hits.
+fn tracking_raw(spacing: f32, sat: &mut Saturation, last: &mut (f32, i32)) -> i32 {
+    if spacing == last.0 {
+        return last.1;
+    }
+    let before = *sat;
+    let raw = LayoutUnit::from_f32_round(spacing, sat).raw();
+    if *sat == before {
+        *last = (spacing, raw);
+    }
+    raw
+}
+
 pub(crate) fn build(
     data: &ParagraphData,
     sat: &mut Saturation,
@@ -81,13 +96,14 @@ pub(crate) fn build(
     let mut item_cursor = 0usize;
     let starts = data.breaks.typographic_starts();
     let mut cursor = 0;
+    let mut last_tracking = (0.0, 0);
     let mut result: Vec<_> = data
         .units
         .iter()
         .enumerate()
         .map(|(index, unit)| {
             let style = &data.styles[data.items[unit.item as usize].style as usize];
-            let tracking = LayoutUnit::from_f32_round(style.letter_spacing, sat).raw();
+            let tracking = tracking_raw(style.letter_spacing, sat, &mut last_tracking);
             let mut summary = Summary::default();
             let mut value = UnitSpacing {
                 tail: index,
@@ -163,7 +179,7 @@ pub(crate) fn build(
                         let style_index = data.items[source].style as usize;
                         let style = &data.styles[style_index];
                         let edge = Edge {
-                            tracking: LayoutUnit::from_f32_round(style.letter_spacing, sat).raw(),
+                            tracking: tracking_raw(style.letter_spacing, sat, &mut last_tracking),
                             kind: if cursive { Kind::Cursive } else { Kind::Text },
                             unit: index as u32,
                             box_node: data.spacing_tree.item_node(source),
