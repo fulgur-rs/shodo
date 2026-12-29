@@ -21,7 +21,7 @@ pub(super) use cursor::Cursor;
 
 use super::spacing_summary::raw;
 use crate::LayoutContext;
-use crate::analysis::units::UnitKind;
+use crate::analysis::units::{BreakClass, UnitKind};
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::paragraph::{AtomicSizes, ParagraphData};
 use spacing_index::SpacingIndex;
@@ -389,6 +389,16 @@ impl Costs {
 }
 
 impl Index {
+    pub(super) fn unbreakable(&self) -> Option<LayoutUnit> {
+        match self.spacing {
+            SpacingIndex::Neutral(_, width) => width,
+            _ => None,
+        }
+    }
+    pub(super) fn unbroken_summary(&self, data: &ParagraphData) -> super::spacing_summary::Summary {
+        self.spacing.summary(data, 0..data.units.len(), None)
+    }
+
     pub(super) fn obstructed(&self, end: usize) -> bool {
         self.obstructed.as_ref().is_some_and(|table| table[end])
     }
@@ -504,6 +514,8 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
     let mut hanging_units = Vec::new();
     let obstructed = obstruction_index(data);
     let mut hanging_stop = Vec::with_capacity(len);
+    let mut whole =
+        !data.needs_spacing && data.clone_widths.is_empty() && data.ruby.containers.is_empty();
     let mut fixed_stop = 0;
     let mut last_preserved = 0;
     advances.push(0_i64);
@@ -537,6 +549,18 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
             running.absorb(sat);
             saturated.push((i, running));
         }
+        // With no soft cuts, variable advances or edge reshaping, every
+        // candidate prefix is bounded by the full nonnegative advance.
+        whole = whole
+            && width >= LayoutUnit::ZERO
+            && unit.break_after == BreakClass::Prohibited
+            && !unit.unsafe_to_break
+            && unit.combine.is_none()
+            && unit.shared_cluster.is_none()
+            && matches!(
+                unit.kind,
+                UnitKind::Cluster { .. } | UnitKind::Open { .. } | UnitKind::Close { .. }
+            );
         advances.push(advances.last().unwrap() + i64::from(width.raw()));
         let hanging = super::whitespace::hangable(data, i);
         hanging_advances.push(
@@ -567,7 +591,16 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
         };
         hanging_stop.push(stop);
     }
-    let spacing = SpacingIndex::new(data);
+    let mut spacing = SpacingIndex::new(data);
+    if whole
+        && saturated.is_empty()
+        && hanging_units.is_empty()
+        && let SpacingIndex::Neutral(_, width) = &mut spacing
+    {
+        *width = i32::try_from(*advances.last().unwrap())
+            .ok()
+            .map(LayoutUnit::from_raw);
+    }
     Index {
         advances,
         spacing,
