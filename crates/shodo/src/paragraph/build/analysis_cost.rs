@@ -99,7 +99,8 @@ impl Cost {
             };
             ledger.admit_base_work(bytes)?;
             ledger.analysis_raw(bytes.saturating_add(crate::logical::WORD))?;
-            ledger.after_raw(item);
+            // No whitespace output has been produced during admission.
+            ledger.after_raw(item, 0);
         }
         Ok(())
     }

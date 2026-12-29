@@ -247,7 +247,7 @@ pub(crate) fn process_input_with_flags(
                 p.after_space = true;
             }
         }
-        p.ledger.after_raw(item);
+        p.ledger.after_raw(item, p.pos());
     }
     let source_spans = if p.out.is_empty() {
         Vec::new()
@@ -329,7 +329,7 @@ impl Processor<'_> {
     fn append(&mut self, c: char) -> Result<(), LimitExceeded> {
         let len = (self.out.len() as u64).saturating_add(c.len_utf8() as u64);
         Limits::check(Some(u64::from(u32::MAX)), LimitKind::TextBytes, len)?;
-        self.ledger.transient_text(c.len_utf8() as u64)?;
+        self.ledger.check_transient_text(len as u32)?;
         self.out.push(c);
         Ok(())
     }

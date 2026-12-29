@@ -701,3 +701,156 @@ fn deferred_prefix_is_outside_capture_and_rollback() {
         assert_eq!(ledger.used(owner, kind), 7);
     }
 }
+
+fn base_marker(ruby: u32, boundary: Boundary) -> RawItem {
+    RawItem::RubyBoundary {
+        ruby,
+        boundary,
+        node: None,
+        style: 0,
+    }
+}
+
+fn enter_base(ledger: &mut LimitsLedger, text: u64, run: u64, pos: u32) -> ScopeId {
+    let limits = Limits {
+        max_text_bytes: Some(text),
+        max_shaping_run_bytes: Some(run),
+        ..Limits::unlimited()
+    };
+    let paragraph = ledger.frames[ledger.frame].paragraph;
+    let child = ledger.add_scope(&limits, Some(paragraph));
+    let bases = &mut ledger.frames[ledger.frame].bases;
+    let ruby = bases.len() as u32;
+    bases.push(vec![Some(child)]);
+    ledger.after_raw(&base_marker(ruby, Boundary::BaseOpen(0)), pos);
+    child
+}
+
+fn nested_ledger() -> (LimitsLedger, ScopeId) {
+    let mut ledger = LimitsLedger::new(&Limits::unlimited());
+    let mut owner = 0;
+    for i in 0..64 {
+        owner = enter_base(&mut ledger, u64::MAX, if i == 19 { 17 } else { 32 }, 0);
+    }
+    ledger.record_item().unwrap();
+    (ledger, owner)
+}
+
+#[test]
+fn nested_text_acceptance_is_independent_of_depth() {
+    let (ledger, _) = nested_ledger();
+    take_scope_visits();
+    for i in 1..=1024 {
+        ledger.check_transient_text(i * 3).unwrap();
+    }
+    let visits = take_scope_visits();
+    assert!(visits <= 1024, "{visits} scope visits for 1024 scalars");
+}
+
+#[test]
+fn nested_run_windows_reuse_the_tightest_local_limit() {
+    let (ledger, _) = nested_ledger();
+    take_scope_visits();
+    for _ in 0..1024 {
+        assert_eq!(ledger.shaping_run_bytes(0, 128), 17);
+    }
+    let visits = take_scope_visits();
+    assert!(visits <= 1024, "{visits} scope visits for 1024 windows");
+    assert_eq!(ledger.shaping_run_bytes(0, 9), 9);
+}
+
+#[test]
+fn nested_index_owner_does_not_restart_the_other_chain() {
+    let (ledger, owner) = nested_ledger();
+    let mut ancestor = owner;
+    for _ in 0..32 {
+        ancestor = ledger.scopes[ancestor].parent.unwrap();
+    }
+    take_scope_visits();
+    assert_eq!(ledger.common_owner(owner, ancestor), ancestor);
+    let visits = take_scope_visits();
+    assert!(visits <= 64, "{visits} scope visits to climb 32 levels");
+}
+
+#[test]
+fn one_scalar_crossing_several_text_caps_reports_the_nearest_failure() {
+    for paragraph in [5, 6, 8, 9, u64::MAX] {
+        for outer in [3, 4, 6, 8, u64::MAX] {
+            for inner in [0, 1, 2, 3, 4, u64::MAX] {
+                for bytes in 1u32..=4 {
+                    let mut ledger = LimitsLedger::new(&Limits {
+                        max_text_bytes: Some(paragraph),
+                        ..Limits::unlimited()
+                    });
+                    ledger.check_transient_text(2).unwrap();
+                    enter_base(&mut ledger, outer, 10, 2);
+                    ledger.check_transient_text(5).unwrap();
+                    enter_base(&mut ledger, inner, 10, 5);
+                    let end = 5 + bytes;
+                    let expected = [(inner, 5), (outer, 2), (paragraph, 0)]
+                        .into_iter()
+                        .try_for_each(|(cap, start)| {
+                            Limits::check(Some(cap), LimitKind::TextBytes, u64::from(end - start))
+                        });
+                    assert_eq!(ledger.check_transient_text(end), expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn local_windows_follow_raw_ownership_and_reset_at_annotation_paragraphs() {
+    let mut ledger = LimitsLedger::new(&Limits {
+        max_shaping_run_bytes: Some(16),
+        ..Limits::unlimited()
+    });
+    // Bind the later ID first. Ancestry follows the import, not ID order.
+    let left = ledger.add_scope(&Limits::unlimited(), Some(0));
+    let outer = ledger.add_scope(
+        &Limits {
+            max_text_bytes: Some(12),
+            max_shaping_run_bytes: Some(8),
+            ..Limits::unlimited()
+        },
+        Some(0),
+    );
+    ledger.frames[0].bases = vec![vec![Some(left)], vec![Some(outer)]];
+    ledger.check_transient_text(2).unwrap();
+    ledger.after_raw(&base_marker(1, Boundary::BaseOpen(0)), 2);
+    ledger.after_raw(&base_marker(0, Boundary::BaseOpen(0)), 2);
+    ledger.check_transient_text(7).unwrap();
+    ledger.record_item().unwrap();
+    assert_eq!(ledger.shaping_run_bytes(0, 99), 8);
+    ledger.before_raw(&base_marker(0, Boundary::BaseClose(0)));
+    let right = enter_base(&mut ledger, 4, 3, 7);
+    ledger.record_item().unwrap();
+    assert_eq!(ledger.shaping_run_bytes(1, 99), 3);
+    assert_eq!(ledger.common_owner(left, right), outer);
+    assert_eq!(ledger.common_owner(right, left), outer);
+    ledger.check_transient_text(11).unwrap();
+    assert_eq!(
+        ledger.check_transient_text(12),
+        Err(LimitExceeded {
+            kind: LimitKind::TextBytes,
+            limit: 4,
+            actual: 5,
+        })
+    );
+    ledger.before_raw(&base_marker(2, Boundary::BaseClose(0)));
+    ledger.check_transient_text(14).unwrap();
+    assert_eq!(
+        ledger.check_transient_text(15),
+        Err(LimitExceeded {
+            kind: LimitKind::TextBytes,
+            limit: 12,
+            actual: 13,
+        })
+    );
+    ledger.paragraph(&Limits::unlimited(), &[], outer);
+    ledger.record_item().unwrap();
+    assert_eq!(ledger.shaping_run_bytes(0, 99), 99);
+    ledger.check_transient_text(u32::MAX - 2).unwrap();
+    enter_base(&mut ledger, u64::MAX, 12, u32::MAX - 2);
+    ledger.check_transient_text(u32::MAX).unwrap();
+}
