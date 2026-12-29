@@ -489,21 +489,36 @@ pub(crate) fn isolate_control(data: &ParagraphData, unit: &Unit) -> Option<bool>
     }
 }
 
-/// The box whose `unicode-bidi` generated an isolate control: the nearest
-/// box in the control's ancestor chain with the control's node. The controls
-/// reissued around a forced break sit inside the innermost open box, which
-/// may be a descendant of the isolating one.
-fn isolating_box(data: &ParagraphData, unit: &Unit) -> Option<u32> {
-    let node = data.items[unit.item as usize].node?;
-    let mut b = unit.parent_box;
-    while let Some(x) = b {
-        let info = &data.boxes[x as usize];
-        if info.node == node {
-            return Some(x);
+/// Reissued controls after a forced break share the innermost open box.
+/// Resolve their nodes against one ancestor chain, innermost match first.
+#[derive(Default)]
+struct IsolateScopes {
+    parent: Option<u32>,
+    by_node: crate::hashing::FastMap<NodeId, u32>,
+}
+
+impl IsolateScopes {
+    fn resolve(&mut self, data: &ParagraphData, index: usize) -> Option<u32> {
+        let unit = &data.units[index];
+        let node = data.items[unit.item as usize].node?;
+        let parent = unit.parent_box?;
+        #[cfg(test)]
+        ISOLATE_WORK.with(|n| n.set(n.get() + 1));
+        // Ordinary opens and closes need neither a walk nor an allocation.
+        if data.boxes[parent as usize].node == node {
+            return Some(parent);
         }
-        b = info.parent;
+        if self.parent != Some(parent) {
+            self.parent = Some(parent);
+            self.by_node.clear();
+            for b in super::decoration::ancestors(data, index) {
+                #[cfg(test)]
+                ISOLATE_WORK.with(|n| n.set(n.get() + 1));
+                self.by_node.entry(data.boxes[b as usize].node).or_insert(b);
+            }
+        }
+        self.by_node.get(&node).copied()
     }
-    None
 }
 
 fn inside(data: &ParagraphData, mut b: Option<u32>, target: u32) -> bool {
@@ -668,23 +683,32 @@ fn build_bidi(
         .iter()
         .find(|u| !matches!(u.kind, UnitKind::BidiControl))
         .map_or(data.units[units.start].level, |u| u.level);
-    for b in super::decoration::chain(data, units.start)
-        .into_iter()
-        .rev()
-        .filter(|b| super::decoration::cloned(data, *b))
-    {
-        pieces.push(Piece {
-            record: None,
-            width: LayoutUnit::from_f32_round(
-                data.boxes[b as usize].edges.inline_start_total(),
-                &mut Default::default(),
-            ),
-            level: start_level,
-            owner: Some(b),
-            edge: Some((b, true)),
-            tab: None,
-        });
-    }
+    // The chain is innermost first. Merge its start edges with reissued
+    // initiators from the outside in, so each edge is emitted just once.
+    let mut starts = super::decoration::chain(data, units.start);
+    let mut emit_starts = |pieces: &mut Vec<Piece>, before: Option<u32>| {
+        while let Some(&b) = starts.last()
+            && before.is_none_or(|scope| b < scope)
+        {
+            starts.pop();
+            #[cfg(test)]
+            ISOLATE_WORK.with(|n| n.set(n.get() + 1));
+            if super::decoration::cloned(data, b) {
+                pieces.push(Piece {
+                    record: None,
+                    width: LayoutUnit::from_f32_round(
+                        data.boxes[b as usize].edges.inline_start_total(),
+                        &mut Default::default(),
+                    ),
+                    level: start_level,
+                    owner: Some(b),
+                    edge: Some((b, true)),
+                    tab: None,
+                });
+            }
+        }
+    };
+    let mut scopes = IsolateScopes::default();
     let mut shared_record = None;
     let mut hanging_shared = None;
     let mut continuations = Vec::new();
@@ -721,54 +745,53 @@ fn build_bidi(
         // without them the isolate would be reversed together with the text
         // beside it. The controls of an isolating box sit outside that box's
         // edges, so the box stays one visual group.
-        if matches!(unit.kind, UnitKind::BidiControl)
-            && w == LayoutUnit::ZERO
-            && let Some(initiator) = isolate_control(data, unit)
-        {
-            // The separator belongs outside the isolating box, so it splits
-            // neither that box nor a box nested in it.
-            let scope = isolating_box(data, unit);
-            let sep = Piece {
+        if matches!(unit.kind, UnitKind::BidiControl) && w == LayoutUnit::ZERO {
+            let Some(initiator) = isolate_control(data, unit) else {
+                continue;
+            };
+            let mut sep = Piece {
                 record: None,
                 width: LayoutUnit::ZERO,
                 level,
-                owner: scope.map_or(unit.parent_box, |b| data.boxes[b as usize].parent),
+                owner: None,
                 edge: None,
                 tab: None,
             };
             if i >= bidi_start {
-                // UAX #9 L1 gives a line-end control the paragraph level;
-                // zero-width at that level, it goes to the line end, after
-                // every closing edge (cloned ones too, as when a forced break
-                // splits the box) it would otherwise sit between, and belongs
-                // to no box there.
-                line_end_seps.push(Piece { owner: None, ..sep });
-            } else if initiator {
-                // Before the start edges of the isolating box and its
-                // descendants just pushed: its own `Open`, or the cloned
-                // edges that start a line after a forced break.
-                // Before visual reordering, consecutive start edges belong
-                // to one open ancestor chain. Their indices increase inward,
-                // even if some ancestors have no cloned edge. The scope is
-                // also open, so compare indices instead of walking parents
-                // again for each edge.
-                let mut at = pieces.len();
-                if let Some(b) = scope {
-                    while at > 0 && matches!(pieces[at - 1].edge, Some((x, true)) if x >= b) {
-                        at -= 1;
-                    }
-                }
-                pieces.insert(at, sep);
-            } else if let Some(b) = scope
-                && i + 1 < units.end
-                && matches!(data.units[i + 1].kind, UnitKind::Close { box_index } if box_index == b)
-            {
-                pending_pdi = Some(sep);
-            } else {
-                pieces.push(sep);
+                // L1 sends these controls after every closing edge, including
+                // cloned edges. They belong to no box there.
+                line_end_seps.push(sep);
+                continue;
             }
+            let scope = scopes.resolve(data, i);
+            sep.owner = scope.map_or(unit.parent_box, |b| data.boxes[b as usize].parent);
+            if initiator {
+                // Open ancestor indices increase inward. Emit only edges
+                // outside this isolate, keeping its own edge for later.
+                emit_starts(&mut pieces, scope);
+                // An ordinary initiator follows its own Open directly.
+                if let Some(b) = scope
+                    && let Some(last) = pieces.last_mut()
+                    && last.edge == Some((b, true))
+                {
+                    #[cfg(test)]
+                    ISOLATE_WORK.with(|n| n.set(n.get() + 1));
+                    std::mem::swap(last, &mut sep);
+                }
+            } else {
+                emit_starts(&mut pieces, None);
+                if let Some(b) = scope
+                    && i + 1 < units.end
+                    && matches!(data.units[i + 1].kind, UnitKind::Close { box_index } if box_index == b)
+                {
+                    pending_pdi = Some(sep);
+                    continue;
+                }
+            }
+            pieces.push(sep);
             continue;
         }
+        emit_starts(&mut pieces, None);
         let record = |kind: RecordKind| FragmentRecord {
             kind,
             inline_start: LayoutUnit::ZERO,
@@ -906,6 +929,7 @@ fn build_bidi(
             pieces.push(sep);
         }
     }
+    emit_starts(&mut pieces, None);
     for b in super::decoration::chain(data, units.end)
         .into_iter()
         .filter(|b| super::decoration::cloned(data, *b))
@@ -1289,11 +1313,22 @@ fn box_transitions_match_full_paths_in_both_directions() {
 
 #[cfg(test)]
 std::thread_local! {
+    static ISOLATE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ANCESTOR_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[test]
 fn cloned_edges_after_forced_break_have_bounded_ancestor_work() {
+    check_cloned_edges(false);
+}
+
+#[test]
+fn nested_isolates_after_forced_break_have_bounded_work() {
+    check_cloned_edges(true);
+}
+
+#[cfg(test)]
+fn check_cloned_edges(nested: bool) {
     use crate::{
         LayoutContext, ParagraphBuilder,
         limits::Limits,
@@ -1307,7 +1342,7 @@ fn cloned_edges_after_forced_break_have_bounded_ancestor_work() {
         for i in 0..depth {
             let style = InlineStyle {
                 box_decoration_break: BoxDecorationBreak::Clone,
-                unicode_bidi: if i == 0 {
+                unicode_bidi: if nested || i == 0 {
                     UnicodeBidi::Isolate
                 } else {
                     UnicodeBidi::Normal
@@ -1326,19 +1361,29 @@ fn cloned_edges_after_forced_break_have_bounded_ancestor_work() {
         let mut cx = LayoutContext::new();
         let p = b.build(&mut cx, &fonts).unwrap();
         ANCESTOR_VISITS.with(|c| c.set(0));
+        ISOLATE_WORK.with(|c| c.set(0));
         let lines = p.break_all(&mut cx, &Default::default(), 1000.0, &AtomicSizes::EMPTY);
         assert_eq!(lines.len(), 2);
-        for line in lines {
-            assert_eq!(
-                line.fragments
-                    .iter()
-                    .filter(|r| matches!(r.kind, RecordKind::InlineBox { .. }))
-                    .count(),
-                depth
-            );
+        for (i, line) in lines.iter().enumerate() {
+            let mut seen = vec![false; depth];
+            let mut count = 0;
+            for fragment in &line.fragments {
+                if let RecordKind::InlineBox { box_index, .. } = fragment.kind {
+                    seen[box_index as usize] = true;
+                    count += 1;
+                }
+            }
+            assert!(seen.into_iter().all(|present| present));
+            // Nested isolates can split boxes on the first line. On the
+            // second line each cloned box still has one fragment.
+            if !nested || i == 1 {
+                assert_eq!(count, depth);
+            }
         }
         let visits = ANCESTOR_VISITS.with(|c| c.get());
-        eprintln!("depth={depth} ancestor visits={visits}");
+        let work = ISOLATE_WORK.with(|c| c.get());
+        eprintln!("depth={depth} ancestor visits={visits} isolate work={work}");
+        assert!(work <= 6 * depth);
         assert!(visits <= 2 * depth);
     }
 }
