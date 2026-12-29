@@ -1639,6 +1639,56 @@ fn hanging_tail_retains_preserved_space_before_outer_closing_edges() {
 }
 
 #[test]
+fn hyphen_end_queries_do_not_rescan_pulled_controls() {
+    use crate::analysis::units::{BreakClass, UnitKind};
+    use crate::style::UnicodeBidi;
+
+    let fonts = final_review_fonts();
+    let mut style = ParagraphStyle::default();
+    style.first_line = Some(style.root.clone());
+    let mut isolate = style.root.clone();
+    isolate.unicode_bidi = UnicodeBidi::Isolate;
+    for text in ["word", "word\u{ad}"] {
+        let mut b = ParagraphBuilder::new(&style, &Limits::default());
+        for id in 0..64 {
+            b.open_inline(NodeId(id), &isolate, InlineEdges::default());
+        }
+        b.push_text(TextSource::Generated { node: NodeId(65) }, text);
+        for _ in 0..64 {
+            b.close_inline();
+        }
+        b.push_text(TextSource::Generated { node: NodeId(66) }, "end");
+        let p = b.build(&mut LayoutContext::new(), &fonts).unwrap();
+        for data in [&*p.data, &*p.data.first_line.as_ref().unwrap().data] {
+            let n = data.units.len();
+            let expected: Vec<_> = (0..=n)
+                .map(|end| {
+                    if end == n || matches!(data.units[end].kind, UnitKind::BlockInInline { .. }) {
+                        return None;
+                    }
+                    super::break_unit(data, 0, end)
+                        .filter(|&i| data.units[i].break_after == BreakClass::Hyphen)
+                        .and_then(|_| super::cut_before_pulled(data, 0, end).map(|i| i + 1))
+                })
+                .collect();
+            assert_eq!(
+                expected.iter().any(Option::is_some),
+                text.ends_with('\u{ad}')
+            );
+            super::PULL_VISITS.set(0);
+            for (end, want) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    super::plan::hyphen_end(data, end),
+                    want,
+                    "{text:?} at {end}"
+                );
+            }
+            assert_eq!(super::PULL_VISITS.get(), 0, "{n} units for {text:?}");
+        }
+    }
+}
+
+#[test]
 fn hyphen_before_closing_controls_fits_at_its_materialized_width() {
     let fonts = final_review_fonts();
     fonts

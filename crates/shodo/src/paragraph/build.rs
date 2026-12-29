@@ -510,6 +510,7 @@ impl Paragraph {
         }
         ledger.select_frame(normal_frame);
         crate::ruby::prepare::prepare(&mut data, &rubies, cx, fonts, ledger, edge_basis)?;
+        crate::line::prepare_hyphen_ends(&mut data);
         if let Some(first) = &mut data.first_line {
             let alternate = Arc::get_mut(&mut first.data)
                 .expect("new first-line data has one owner before publication");
@@ -521,6 +522,7 @@ impl Paragraph {
                 ledger,
                 &first.normal_cursors,
             )?;
+            crate::line::prepare_hyphen_ends(alternate);
             ledger.select_frame(normal_frame);
         }
         let intrinsic_single_pass_safe = data.first_line.as_ref().is_some_and(|first| {

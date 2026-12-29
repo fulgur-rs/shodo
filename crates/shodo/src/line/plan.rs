@@ -34,10 +34,45 @@ pub(super) fn matches(
             })
 }
 
+/// A closing control with its own opportunity changes the break class,
+/// but only a unit that was not pulled forward changes the visible end.
+/// Carry both through a run once, including cuts inside that run.
+pub(crate) fn prepare_hyphen_ends(data: &mut ParagraphData) {
+    if !data
+        .units
+        .iter()
+        .any(|u| u.break_after == BreakClass::Hyphen)
+    {
+        return;
+    }
+    let mut visible = None;
+    let mut hyphen = false;
+    for (i, unit) in data.units.iter().enumerate() {
+        let pulled = super::pulls_after_break(data, i);
+        if !pulled {
+            visible = u32::try_from(i + 1)
+                .ok()
+                .and_then(std::num::NonZeroU32::new);
+        }
+        if !pulled || unit.break_after != BreakClass::Prohibited {
+            hyphen = unit.break_after == BreakClass::Hyphen;
+        }
+        if hyphen {
+            data.unit_spacing[i].hyphen_end = visible;
+        }
+    }
+}
+
 pub(super) fn hyphen_end(data: &ParagraphData, end: usize) -> Option<usize> {
     if end >= data.units.len() || matches!(data.units[end].kind, UnitKind::BlockInInline { .. }) {
         return None;
     }
+    if u32::try_from(end).is_ok() {
+        return data.unit_spacing[end.checked_sub(1)?]
+            .hyphen_end
+            .map(|cut| cut.get() as usize);
+    }
+    // A cursor beyond the stored index width must never be truncated.
     super::break_unit(data, 0, end)
         .filter(|i| data.units[*i].break_after == BreakClass::Hyphen)
         .and_then(|_| super::cut_before_pulled(data, 0, end).map(|i| i + 1))
