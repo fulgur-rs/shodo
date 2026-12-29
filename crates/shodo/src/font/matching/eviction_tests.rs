@@ -1,5 +1,60 @@
 use super::*;
 
+std::thread_local! {
+    static STAMP_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn record_stamp_read() {
+    STAMP_READS.with(|n| n.set(n.get() + 1));
+}
+
+#[test]
+fn refreshing_and_evicting_every_slot_keeps_lru_order_without_rescanning() {
+    for cap in [1, MIN_EVICTION_HEAP - 1, MIN_EVICTION_HEAP, 256, 1024] {
+        let mut cache = MatchCache::default();
+        let query = FontQuery::default();
+        let generations = (0, None);
+        let insert = |cache: &mut MatchCache, key: usize| {
+            let hashes = KeyHashes {
+                query: 0,
+                entry: key as u64,
+            };
+            cache.insert(cap, generations, query.clone(), "a", hashes, None);
+        };
+        STAMP_READS.with(|c| c.set(0));
+        for key in 0..=cap {
+            insert(&mut cache, key);
+        }
+        assert!(!cache.index.contains_key(&0));
+        // Reverse the recency of every slot through both shared hits and
+        // replacements of existing entries (as in racing cache misses).
+        for key in (1..=cap).rev() {
+            if key % 2 == 0 {
+                insert(&mut cache, key);
+            } else {
+                assert!(
+                    cache
+                        .get(generations, key as u64, &query, query.script, "a")
+                        .is_some()
+                );
+            }
+        }
+        for key in (1..=cap).rev() {
+            insert(&mut cache, cap + key);
+            assert!(!cache.index.contains_key(&(key as u64)));
+        }
+        let reads = STAMP_READS.with(|c| c.get());
+        eprintln!("{cap} slots: {reads} recency reads");
+        if cap < MIN_EVICTION_HEAP {
+            assert!(cache.eviction.is_empty());
+        } else {
+            assert!(reads <= 4 * cap);
+            assert_eq!(cache.eviction.len(), cap);
+        }
+        assert_eq!(cache.len(), cap);
+    }
+}
+
 #[test]
 fn concurrent_thrash_keeps_font_choices_after_catalog_changes() {
     use crate::font::{FontCollection, FontOptions};

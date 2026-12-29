@@ -7,13 +7,16 @@ use crate::style::{FontFamily, FontStyle, FontSynthesis, FontVariation, GenericF
 use crate::unicode::default_ignorable as ignored;
 use fontique::{FontInfo, SourceId, SourceInfo, SourceKind};
 use skrifa::{FontRef, MetadataProvider};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 
 mod cluster;
 pub(super) mod prepared;
 pub(crate) use cluster::FontCluster;
 
 const MAX_CACHE_KEY_BYTES: usize = 4096;
+/// At smaller capacities a bounded scan costs less than heap maintenance.
+const MIN_EVICTION_HEAP: usize = 64;
 
 /// Requested glyph presentation. Auto honors VS15/VS16 and UTS #51 defaults.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,6 +120,12 @@ pub(super) struct CacheEntry {
     used: std::sync::atomic::AtomicU64,
 }
 impl CacheEntry {
+    fn last_used(&self) -> u64 {
+        #[cfg(test)]
+        eviction_tests::record_stamp_read();
+        self.used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Compares against `query` as if its script were `script`, so callers
     /// that vary only the script per cluster need not clone the query.
     fn matches_key(&self, query: &FontQuery, script: [u8; 4], cluster: &str) -> bool {
@@ -145,12 +154,14 @@ impl CacheEntry {
 /// on the cache instead of on each entry. A generation change drops every
 /// entry, which could never be hit again anyway. The per-entry overhead of the
 /// index is one `u64` hash, one `u64` recency stamp and a `u64 -> u32` bucket,
-/// all bounded by `match_cache_entries`. A 64-bit hash collision between two
+/// plus one (stamp, slot) pair when the eviction heap is used. All are bounded by
+/// `match_cache_entries`. A 64-bit hash collision between two
 /// different keys just replaces the older entry, which is safe for a cache.
 #[derive(Default)]
 pub(super) struct MatchCache {
     slots: Vec<std::sync::Arc<CacheEntry>>,
     index: CacheIndex<u32>,
+    eviction: BinaryHeap<Reverse<(u64, usize)>>,
     clock: std::sync::atomic::AtomicU64,
     generations: Option<(u64, Option<u64>)>,
     // Count shared slots only. A thread can keep an evicted entry alive.
@@ -240,6 +251,7 @@ impl MatchCache {
         if self.generations != Some(generations) {
             self.slots = Vec::new();
             self.index = Default::default();
+            self.eviction = BinaryHeap::new();
             self.queries = Default::default();
             self.generations = Some(generations);
         }
@@ -309,6 +321,40 @@ impl MatchCache {
         self.slots[slot] = entry;
     }
 
+    /// Build the heap only when a full cache first needs to evict. Hits
+    /// and same-slot replacements can only increase a stamp, so each heap
+    /// key is a lower bound. Refresh stale minima until the minimum is
+    /// exact. Each refresh pays for at least one hit or replacement and
+    /// readers still only update the atomic stamp.
+    fn eviction_slot(&mut self, stamp: u64) -> Option<usize> {
+        if self.slots.len() < MIN_EVICTION_HEAP {
+            return self
+                .slots
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, e)| e.last_used())
+                .map(|(i, _)| i);
+        }
+        if self.eviction.is_empty() {
+            self.eviction = self
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(i, e)| Reverse((e.last_used(), i)))
+                .collect();
+        }
+        loop {
+            let mut oldest = self.eviction.peek_mut()?;
+            let Reverse((bound, slot)) = *oldest;
+            let actual = self.slots[slot].last_used();
+            if bound == actual {
+                *oldest = Reverse((stamp, slot));
+                return Some(slot);
+            }
+            *oldest = Reverse((actual, slot));
+        }
+    }
+
     fn insert(
         &mut self,
         cap: usize,
@@ -337,12 +383,7 @@ impl MatchCache {
             return entry;
         }
         if self.slots.len() >= cap {
-            let Some((victim, _)) = self
-                .slots
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, e)| e.used.load(std::sync::atomic::Ordering::Relaxed))
-            else {
+            let Some(victim) = self.eviction_slot(stamp) else {
                 return entry;
             };
             self.index.remove(&self.slots[victim].hash);
