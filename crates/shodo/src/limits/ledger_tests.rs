@@ -471,3 +471,43 @@ fn nested_base_work_counts_item_and_source_bytes_at_each_depth() {
         })
     );
 }
+
+#[test]
+fn root_charges_match_a_trial_through_rejection_and_saturation() {
+    let limits = Limits {
+        max_items: Some(2),
+        max_mapping_bytes: Some(7),
+        ..Limits::unlimited()
+    };
+    let mut root = LimitsLedger::new(&limits);
+    let mut trial = LimitsLedger::new(&limits);
+    let checkpoint = trial.checkpoint();
+    for (kind, amount, shape_items) in [
+        (LimitKind::Items, 2, false),
+        (LimitKind::Items, 1, true),
+        (LimitKind::Items, 2, true),
+        (LimitKind::MappingBytes, 8, false),
+        (LimitKind::MappingBytes, 7, false),
+        (LimitKind::TextBytes, u64::MAX, false),
+        (LimitKind::TextBytes, 1, false),
+    ] {
+        let charge = Charge {
+            owner: 0,
+            kind,
+            amount,
+            shape_items,
+            reach: Reach::Chain,
+        };
+        assert_eq!(root.apply(charge), trial.apply(charge));
+        assert_eq!(root.used(0, kind), trial.used(0, kind));
+        assert_eq!(
+            root.scopes[0].spent.shape_items(),
+            trial.scopes[0].spent.shape_items()
+        );
+    }
+    assert_eq!(root.scopes[0].spent.shape_items(), 1);
+    assert_eq!(root.used(0, LimitKind::MappingBytes), 7);
+    assert_eq!(root.used(0, LimitKind::TextBytes), u64::MAX);
+    trial.rollback(checkpoint);
+    assert_eq!(trial.used(0, LimitKind::MappingBytes), 0);
+}
