@@ -833,7 +833,7 @@ fn natural(
                 sat,
             )
         },
-        hyphen_leaf,
+        |range| costs.index.spacing.summary(data, range, hyphen_leaf),
         sat,
     );
     count!(cx.ruby_measure_visits += costs.index.spacing.take_visits());
@@ -901,7 +901,7 @@ fn geometry(
     advances_before: impl Fn(usize) -> i64,
     tabs_before: impl Fn(usize) -> i64,
     correction_before: impl Fn(usize, &mut Saturation) -> LayoutUnit,
-    hyphen_leaf: Option<(usize, super::spacing_summary::Summary)>,
+    spacing: impl FnOnce(Range<usize>) -> super::spacing_summary::Summary,
     sat: &mut Saturation,
 ) -> Natural {
     let mut stop = range
@@ -926,7 +926,7 @@ fn geometry(
         sat,
     );
     let natural = natural.add(correction_before(hang, sat), sat);
-    let summary = costs.spacing.summary(data, range.start..hang, hyphen_leaf);
+    let summary = spacing(range.start..hang);
     let width = natural
         .add(summary.width(sat), sat)
         .add(super::decoration::width(data, range.start, true, sat), sat)

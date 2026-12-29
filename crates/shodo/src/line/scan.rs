@@ -93,7 +93,8 @@ impl CandidateMeasure {
             hanging_tail.observe(data, at, spacing, hangs, transparent);
         }
         super::spacing::push(data, spacing, at);
-        let tracking = spacing.summary(Some(data)).width(sat);
+        let live = spacing.summary(Some(data));
+        let tracking = live.width(sat);
         // A selected break also pulls adjacent closing units. Reserve their
         // actual edges now, and measure Clone decoration after them so those
         // edges are not counted twice. The candidate summary includes their
@@ -151,11 +152,11 @@ impl CandidateMeasure {
         if tail.hanging == LayoutUnit::ZERO {
             tail.kept_spacing = tracking;
         }
-        let natural = indexed.measure(data, break_end, None, sat);
+        let natural = indexed.measure(data, break_end, None, Some((end, &live)), sat);
         let required = natural.content.add(indent, sat).add(ruby_delta, sat);
         let hyphen = (unit.break_after == BreakClass::Hyphen).then(|| {
             let leaf = super::spacing::hyphen_unit_summary(data, end - 1, sat);
-            let natural = indexed.measure(data, break_end, Some((end - 1, leaf)), sat);
+            let natural = indexed.measure(data, break_end, Some((end - 1, leaf)), None, sat);
             HyphenMeasure {
                 end,
                 natural: natural.content.add(indent, sat).add(ruby_delta, sat),

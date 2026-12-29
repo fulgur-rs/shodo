@@ -2,6 +2,7 @@
 //! paragraph advances. Starting a cursor never indexes or copies its suffix.
 //! Ruby probes can re-enter the paragraph cache; tab and clipped-cluster
 //! prefixes therefore belong to this cursor, never to the cache's last query.
+use super::super::spacing_summary::Summary;
 use super::{Natural, geometry};
 use crate::LayoutContext;
 use crate::analysis::units::UnitKind;
@@ -139,7 +140,8 @@ impl Cursor {
         &self,
         data: &ParagraphData,
         end: usize,
-        leaf: Option<(usize, super::super::spacing_summary::Summary)>,
+        leaf: Option<(usize, Summary)>,
+        live: Option<(usize, &Summary)>,
         sat: &mut Saturation,
     ) -> Natural {
         let index = data.width_index.as_ref().expect("finalized width index");
@@ -150,7 +152,18 @@ impl Cursor {
             |end| index.advances[end] + self.atoms.before(end),
             |end| self.tabs.before(end),
             |end, sat| super::super::spacing_summary::raw(self.corrections.before(end), sat),
-            leaf,
+            |range| {
+                // The scan has already folded the same prefix. Pulled
+                // closing units, hanging spaces and hyphens can change it.
+                if let Some((through, summary)) = live
+                    && range.end == through
+                    && leaf.is_none()
+                {
+                    *summary
+                } else {
+                    index.spacing.summary(data, range, leaf)
+                }
+            },
             sat,
         )
     }
@@ -199,7 +212,7 @@ impl Cursor {
                 super::super::spacing::hyphen_unit_summary(data, end - 1, sat),
             )
         });
-        let mut natural = self.measure(data, end, leaf, sat);
+        let mut natural = self.measure(data, end, leaf, None, sat);
         natural.widths = widths;
         super::finish_selected(
             data, self.start, end, indent, flags, options, available, windows, natural, cx, sat,

@@ -8,6 +8,42 @@ use crate::style::{
 use crate::{AtomicSize, ParagraphBuilder};
 
 #[test]
+fn nested_isolate_candidates_reuse_the_live_spacing_prefix() {
+    use crate::style::{BoxDecorationBreak, UnicodeBidi};
+    let limits = Limits::default();
+    let fonts = crate::test_support::fonts::collection(&limits);
+    let style = InlineStyle {
+        box_decoration_break: BoxDecorationBreak::Clone,
+        unicode_bidi: UnicodeBidi::Isolate,
+        letter_spacing: 0.5,
+        ..Default::default()
+    };
+    for depth in [16, 32, 64, 128] {
+        let mut b = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+        for i in 0..depth {
+            b.open_inline(NodeId(i + 1), &style, InlineEdges::default());
+        }
+        let source = TextSource::Generated { node: NodeId(300) };
+        b.push_text(source, "abc")
+            .push_forced_break(NodeId(301))
+            .push_text(source, "abc");
+        for _ in 0..depth {
+            b.close_inline();
+        }
+        let mut cx = LayoutContext::new();
+        let p = b.build(&mut cx, &fonts).unwrap();
+        let spacing = &p.data.width_index.as_ref().unwrap().spacing;
+        spacing.take_visits();
+        let lines = p.break_all(&mut cx, &Default::default(), 1000.0, &AtomicSizes::EMPTY);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].inline_size(), lines[1].inline_size());
+        let visits = spacing.take_visits();
+        eprintln!("depth={depth} spacing index visits={visits}");
+        assert!(visits <= 2 * p.data.units.len());
+    }
+}
+
+#[test]
 fn cold_and_alternating_short_lines_do_not_index_unvisited_units() {
     let fonts = FontCollection::new(&Limits::default());
     let paragraphs: Vec<_> = (0..3)

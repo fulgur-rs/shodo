@@ -66,8 +66,8 @@ pub(crate) fn admit_fragments(
             depth += 1;
             clones += cloned(box_index);
         }
-        // Each piece can walk its owner chain per pass. Reissued controls
-        // can scan the cloned prefix and walk a chain at every position.
+        // Each piece can walk its owner chain per pass. Keep the conservative
+        // per-control reservation even when reissued controls share a walk.
         // Consecutive opening/closing markers do not each create a line.
         // Count their own pieces, and charge cloned continuations at
         // content units and independently breakable boundaries.
