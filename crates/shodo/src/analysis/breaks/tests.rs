@@ -926,6 +926,17 @@ fn unchanged_projection_borrows_text_across_style_boundaries() {
         let projection = super::Projection::new(&input);
         assert_eq!(matches!(projection.text, Cow::Borrowed(_)), borrowed);
         assert_eq!(
+            matches!(projection.spans, super::ProjectionSpans::Identity(_)),
+            borrowed
+        );
+        if borrowed {
+            let mut cursor = 0;
+            for offset in (0..=input.text.len()).filter(|&i| input.text.is_char_boundary(i)) {
+                assert_eq!(projection.upstream(offset), offset as u32);
+                assert_eq!(projection.upstream_from(&mut cursor, offset), offset as u32);
+            }
+        }
+        assert_eq!(
             projection.text,
             format!("{}e\u{301}", text.replace('\u{200f}', ""))
         );
