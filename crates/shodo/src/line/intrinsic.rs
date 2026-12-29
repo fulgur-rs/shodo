@@ -523,6 +523,18 @@ impl Paragraph {
             usize,
             Option<(LayoutUnit, super::spacing_summary::Cursor<'_>)>,
         )> = None;
+        let unbroken = if first.is_none()
+            && indent == LayoutUnit::ZERO
+            && let Some(index) = &data.width_index
+            && let Some(width) = index.unbreakable()
+        {
+            word = width;
+            total = width;
+            i = data.units.len();
+            Some(index.unbroken_summary(data))
+        } else {
+            None
+        };
         while let Some(u) = data.units.get(i) {
             #[cfg(test)]
             INTRINSIC_UNIT_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -874,7 +886,7 @@ impl Paragraph {
         min = min
             .max(super::punctuation::intrinsic(
                 data,
-                word_spacing.summary(Some(data)),
+                unbroken.unwrap_or_else(|| word_spacing.summary(Some(data))),
                 word_flags,
                 true,
                 &options,
@@ -897,7 +909,7 @@ impl Paragraph {
         max = max
             .max(super::punctuation::intrinsic(
                 data,
-                total_spacing.summary(Some(data)),
+                unbroken.unwrap_or_else(|| total_spacing.summary(Some(data))),
                 total_flags,
                 true,
                 &options,

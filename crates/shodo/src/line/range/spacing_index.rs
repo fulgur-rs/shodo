@@ -7,7 +7,7 @@ use std::ops::Range;
 /// needs only its boundary edges and the sum of its internal gaps.
 #[derive(Debug)]
 pub(super) enum SpacingIndex {
-    Neutral(Range<usize>),
+    Neutral(Range<usize>, Option<crate::geometry::LayoutUnit>),
     Prefix(Range<usize>, Box<[i64]>),
     Sparse(Box<[Boundary]>),
     General(RangeIndex),
@@ -70,7 +70,7 @@ impl SpacingIndex {
             && (0..data.units.len()).all(|i| spacing_level(data, i) == 0)
         {
             if !data.needs_spacing || span.is_empty() {
-                return Self::Neutral(span);
+                return Self::Neutral(span, None);
             }
             // Each leaf has both edges and no flags. Joining it adds only
             // the gap from its immediate predecessor. Store the cumulative
@@ -101,7 +101,7 @@ impl SpacingIndex {
     ) -> Summary {
         let span = match self {
             Self::General(index) => return index.query_replace(range, replacement, Some(data)),
-            Self::Neutral(span) | Self::Prefix(span, _) => span.clone(),
+            Self::Neutral(span, _) | Self::Prefix(span, _) => span.clone(),
             Self::Sparse(rows) => 0..rows.len(),
         };
         let read = |start: usize, end: usize| {
@@ -148,7 +148,7 @@ impl SpacingIndex {
     #[cfg(test)]
     pub(super) fn take_visits(&self) -> usize {
         match self {
-            Self::Neutral(_) | Self::Prefix(..) | Self::Sparse(_) => 0,
+            Self::Neutral(..) | Self::Prefix(..) | Self::Sparse(_) => 0,
             Self::General(index) => index.take_visits(),
         }
     }

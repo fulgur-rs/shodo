@@ -319,6 +319,31 @@ pub(super) fn scan(
     let units = &data.units;
     let mut widths = Vec::new();
     let mut indexed = super::range::Cursor::new(data, start, offset.add(indent, sat), atomics, cx);
+    if start == 0
+        && max_graphemes.is_none()
+        && indent == LayoutUnit::ZERO
+        && data
+            .width_index
+            .as_ref()
+            .and_then(|index| index.unbreakable())
+            .is_some_and(|w| w <= available)
+    {
+        let widths = (0..units.len())
+            .map(|i| indexed.advance(data, i, atomics, cx, sat))
+            .collect();
+        return indexed.selected(
+            data,
+            units.len(),
+            widths,
+            indent,
+            flags,
+            Some(options),
+            available,
+            None,
+            cx,
+            sat,
+        );
+    }
     let prefix = super::decoration::width(data, start, true, sat);
     let mut pos = indent.add(prefix, sat);
     let mut last_break: Option<(usize, bool)> = None;
