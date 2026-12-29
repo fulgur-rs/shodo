@@ -279,9 +279,11 @@ impl Paragraph {
                 s.font_size = sanitize::font_size(s.font_size, &mut deferred_warnings);
                 sanitize::style(s, &mut deferred_warnings);
             }
-            let mut alternate_style = normal.style.clone();
-            alternate_style.root = alternate_styles[0].clone();
-            alternate_style.first_line = None;
+            let alternate_style = ParagraphStyle {
+                root: alternate_styles[0].clone(),
+                first_line: None,
+                ..normal.style
+            };
             let alternate_style_bytes = crate::style::memory::paragraph(&alternate_style)
                 .saturating_add(crate::style::memory::styles(&alternate_styles));
             ledger.charge(LimitKind::Styles, alternate_styles.len() as u64)?;

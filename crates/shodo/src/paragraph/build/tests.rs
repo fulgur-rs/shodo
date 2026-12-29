@@ -638,3 +638,28 @@ fn first_line_cluster_boundaries_still_slice_normal_ligatures() {
     assert_eq!(lines[0].text_range(), 0..2);
     assert_eq!(lines[1].text_range().start, 2);
 }
+
+#[test]
+fn first_line_dataset_preserves_block_fields_and_uses_the_resolved_root() {
+    let (fonts, _) = fonts();
+    let style = ParagraphStyle {
+        root: font_style("Latin"),
+        first_line: Some(InlineStyle {
+            font_size: 24.,
+            ..font_style("Latin")
+        }),
+        direction: crate::geometry::Direction::Rtl,
+        line_height_quirk: true,
+        force_root_strut: true,
+        ..Default::default()
+    };
+    let mut b = crate::ParagraphBuilder::new(&style, &Limits::default());
+    b.push_text(TextSource::Generated { node: NodeId(1) }, "office");
+    let p = b.build(&mut crate::LayoutContext::new(), &fonts).unwrap();
+    let alternate = &p.data.first_line.as_ref().unwrap().data;
+    let mut expected = style.clone();
+    expected.root = expected.first_line.take().unwrap();
+    assert_eq!(*alternate.style, expected);
+    assert_eq!(alternate.style.root, alternate.styles[0]);
+    assert_eq!(*p.data.style, style);
+}
