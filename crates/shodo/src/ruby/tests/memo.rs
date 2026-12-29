@@ -2109,3 +2109,27 @@ fn exact_probes_replay_look_ahead_entries() {
         assert_eq!(cx.ruby_memo_hits, 13 * r, "r {r}");
     }
 }
+
+#[test]
+fn nested_cut_preparation_scales_with_units_and_paired_cuts() {
+    let mut previous = 0;
+    for depth in [8, 16, 32, 64] {
+        crate::ruby::index::take_visits();
+        let p = nested(depth, &Limits::default(), "日", &style(24.0));
+        let visits = crate::ruby::index::take_visits();
+        assert_eq!(p.data.ruby.containers.len(), depth);
+        assert!(
+            p.data
+                .ruby
+                .containers
+                .iter()
+                .all(|ruby| ruby.cuts.len() == 2)
+        );
+        eprintln!("{depth} nested bases: {visits} index visits");
+        assert!(
+            previous == 0 || visits <= 3 * previous,
+            "{previous} to {visits} visits"
+        );
+        previous = visits;
+    }
+}

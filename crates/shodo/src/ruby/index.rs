@@ -23,13 +23,16 @@ pub(super) fn take_visits() -> usize {
     VISITS.with(|count| count.replace(0))
 }
 
-struct Index {
+struct Index<'a> {
     ordinals: Vec<usize>,
     classes: Vec<BreakClass>,
     emergency_min_content: Vec<bool>,
+    /// Disjoint, already coordinated subtrees in reverse source order.
+    /// The last one is the next child of the range being prepared.
+    ready: Vec<&'a PreparedRuby>,
 }
 
-impl Index {
+impl<'a> Index<'a> {
     fn new(data: &ParagraphData) -> Self {
         let mut ordinals = Vec::with_capacity(data.units.len() + 1);
         let mut classes = vec![BreakClass::Prohibited; data.units.len() + 1];
@@ -89,46 +92,68 @@ impl Index {
                 },
             );
         }
-        let mut result = Self {
+        Self {
             ordinals,
             classes,
             emergency_min_content,
-        };
-        for ruby in data.ruby.containers.iter().rev() {
-            result.restrict(ruby);
+            ready: Vec::new(),
         }
-        result
     }
 
-    fn restrict(&mut self, ruby: &PreparedRuby) {
-        for class in &mut self.classes[ruby.units.start + 1..ruby.units.end] {
+    // Take the opportunities for a base and prohibit its interior in the
+    // same pass. Completing a child already cleared its whole interior
+    // except for the paired cuts restored by restrict. Each unit and each
+    // paired row is therefore walked a bounded number of times.
+    fn take_inside(&mut self, range: &Range<usize>, mut emit: impl FnMut(SafeCut)) {
+        let origin = self.ordinals[range.start];
+        let mut take = |unit: usize| {
             visit();
-            *class = BreakClass::Prohibited;
+            let class = std::mem::replace(&mut self.classes[unit], BreakClass::Prohibited);
+            if class != BreakClass::Prohibited {
+                emit(SafeCut {
+                    ordinal: self.ordinals[unit] - origin,
+                    unit,
+                    class,
+                });
+            }
+        };
+        let mut cursor = range.start + 1;
+        while let Some(child) = self.ready.pop_if(|child| child.units.start < range.end) {
+            debug_assert!(range.start <= child.units.start && child.units.end <= range.end);
+            // Endpoints belong to the surrounding stream. A first-line
+            // dataset can omit either endpoint from the paired rows.
+            for unit in cursor..=child.units.start {
+                take(unit);
+            }
+            for cut in &child.cuts {
+                visit();
+                if child.units.start < cut.unit && cut.unit < child.units.end {
+                    take(cut.unit);
+                }
+            }
+            cursor = child.units.end;
         }
+        for unit in cursor..range.end {
+            take(unit);
+        }
+    }
+
+    fn restrict(&mut self, ruby: &'a PreparedRuby) {
         for cut in &ruby.cuts {
             visit();
             self.classes[cut.unit] = cut.class;
         }
+        self.ready.push(ruby);
     }
 
-    fn safe(&self, range: Range<usize>) -> Vec<SafeCut> {
+    fn safe(&mut self, range: Range<usize>) -> Vec<SafeCut> {
         let origin = self.ordinals[range.start];
         let mut cuts = vec![SafeCut {
             ordinal: 0,
             unit: range.start,
             class: BreakClass::Prohibited,
         }];
-        for unit in range.start + 1..range.end {
-            visit();
-            let class = self.classes[unit];
-            if class != BreakClass::Prohibited {
-                cuts.push(SafeCut {
-                    ordinal: self.ordinals[unit] - origin,
-                    unit,
-                    class,
-                });
-            }
-        }
+        self.take_inside(&range, |cut| cuts.push(cut));
         if range.start != range.end {
             cuts.push(SafeCut {
                 ordinal: self.ordinals[range.end] - origin,
@@ -139,7 +164,12 @@ impl Index {
         cuts
     }
 
-    fn paragraph_cuts(&self, data: &ParagraphData) -> Vec<SafeCut> {
+    fn paragraph_cuts(mut self, data: &'a ParagraphData) -> Vec<SafeCut> {
+        // An annotation has its own already prepared container tree.
+        for ruby in data.ruby.containers.iter().rev() {
+            self.take_inside(&ruby.units, |_| {});
+            self.restrict(ruby);
+        }
         let mut content_end = 0;
         for (i, unit) in data.units.iter().enumerate().rev() {
             visit();
@@ -170,7 +200,7 @@ impl Index {
     }
 
     fn bases(
-        &self,
+        &mut self,
         range: Range<usize>,
         columns: &[PreparedBase],
         lanes: &[PreparedLane],
@@ -318,27 +348,24 @@ pub(super) fn prepare_cuts(
         };
         index.restrict(ruby);
     }
-    // Install the coordinated opportunities in the ordinary unit stream so
-    // every existing greedy/intrinsic/plan consumer sees the same legal cuts.
-    // Preserve normal CSS at container endpoints; an endpoint is always a
-    // correspondence cursor, but is not necessarily an external soft break.
-    let externals: Vec<_> = containers
-        .iter()
-        .map(|ruby| {
-            data.units[ruby.units.clone()]
-                .iter()
-                .rev()
-                .find(|u| {
-                    !matches!(
-                        u.kind,
-                        UnitKind::Open { .. } | UnitKind::Close { .. } | UnitKind::BidiControl
-                    )
-                })
-                .map_or(BreakClass::Prohibited, |u| u.break_after)
-        })
-        .collect();
-    for (ruby, external) in containers.iter().zip(externals).rev() {
+    // Only top-level containers remain. A parent overwrites every unit
+    // of its descendants, including any external break at a child end.
+    // The remaining ranges are disjoint, so each can read its original CSS
+    // break immediately before installing the coordinated opportunities.
+    for ruby in index.ready {
+        let external = data.units[ruby.units.clone()]
+            .iter()
+            .rev()
+            .find(|u| {
+                visit();
+                !matches!(
+                    u.kind,
+                    UnitKind::Open { .. } | UnitKind::Close { .. } | UnitKind::BidiControl
+                )
+            })
+            .map_or(BreakClass::Prohibited, |u| u.break_after);
         for (i, unit) in data.units[ruby.units.clone()].iter_mut().enumerate() {
+            visit();
             unit.break_after = index.classes[ruby.units.start + i + 1];
             unit.emergency_min_content = index.emergency_min_content[ruby.units.start + i + 1];
         }
