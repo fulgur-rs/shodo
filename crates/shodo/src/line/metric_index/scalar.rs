@@ -100,32 +100,29 @@ impl MetricIndex {
         if source.end <= range.start || range.end <= source.start {
             return Summary::default();
         }
+        let removal = super::first_overlap(removed, &source);
         if range.start <= source.start
             && source.end <= range.end
             && replacements.range(source.clone()).next().is_none()
             && excluded.range(source.clone()).next().is_none()
         {
-            if removed
-                .iter()
-                .any(|r| r.start <= source.start && source.end <= r.end)
-            {
+            if removal.is_some_and(|r| r.start <= source.start && source.end <= r.end) {
                 return self.nonglyph[node];
             }
-            if !removed
-                .iter()
-                .any(|r| r.start < source.end && source.start < r.end)
-            {
+            if removal.is_none() {
                 return self.tree[node];
             }
         }
         if source.end - source.start == 1 {
-            let mut result = replacements.get(&source.start).copied().unwrap_or(
-                if removed.iter().any(|r| r.contains(&source.start)) {
-                    self.nonglyph[node]
-                } else {
-                    self.tree[node]
-                },
-            );
+            let mut result =
+                replacements
+                    .get(&source.start)
+                    .copied()
+                    .unwrap_or(if removal.is_some() {
+                        self.nonglyph[node]
+                    } else {
+                        self.tree[node]
+                    });
             if excluded.contains(&source.start) {
                 result.height = 0.0;
                 result.bottom_height = 0.0;

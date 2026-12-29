@@ -186,6 +186,7 @@ impl MetricIndex {
         {
             return ContentSummary::default();
         }
+        let removal = super::first_overlap(removed, &source);
         if range.start <= source.start
             && source.end <= range.end
             && replacements.range(source.clone()).next().is_none()
@@ -193,27 +194,22 @@ impl MetricIndex {
                 .iter()
                 .any(|r| r.start < source.end && source.start < r.end)
         {
-            if removed
-                .iter()
-                .any(|r| r.start <= source.start && source.end <= r.end)
-            {
+            if removal.is_some_and(|r| r.start <= source.start && source.end <= r.end) {
                 return self.nonglyph_contents[node];
             }
-            if !removed
-                .iter()
-                .any(|r| r.start < source.end && source.start < r.end)
-            {
+            if removal.is_none() {
                 return self.contents[node];
             }
         }
         if source.end - source.start == 1 {
-            return replacements.get(&source.start).copied().unwrap_or(
-                if removed.iter().any(|r| r.contains(&source.start)) {
+            return replacements
+                .get(&source.start)
+                .copied()
+                .unwrap_or(if removal.is_some() {
                     self.nonglyph_contents[node]
                 } else {
                     self.contents[node]
-                },
-            );
+                });
         }
         let mid = (source.start + source.end) / 2;
         self.content_node(
@@ -533,7 +529,16 @@ impl SelectionDigest {
                     .filter(|p| !b.partial.contains(p))
                     .map(|p| p.0.clone()),
             );
-            out.extend(a.removed.iter().filter(|r| !b.removed.contains(r)).cloned());
+            out.extend(
+                a.removed
+                    .iter()
+                    .filter(|r| {
+                        b.removed
+                            .binary_search_by_key(&(r.start, r.end), |v| (v.start, v.end))
+                            .is_err()
+                    })
+                    .cloned(),
+            );
             out.extend(
                 a.replacements
                     .iter()

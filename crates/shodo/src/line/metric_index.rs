@@ -29,6 +29,41 @@ use crate::{AtomicSizes, LayoutContext};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+#[cfg(test)]
+std::thread_local! {
+    static REMOVAL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Ogham removals arrive in source order, followed by edge windows
+/// which can precede or overlap them. Keep one interval per contiguous run.
+fn merge_removals(ranges: &mut Vec<Range<usize>>) {
+    ranges.sort_unstable_by_key(|r| r.start);
+    ranges.dedup_by(|next, prev| {
+        if next.start > prev.end {
+            return false;
+        }
+        prev.end = prev.end.max(next.end);
+        true
+    });
+}
+
+/// In sorted, disjoint intervals only the first overlap can cover a node.
+fn first_overlap<'a>(
+    ranges: &'a [Range<usize>],
+    source: &Range<usize>,
+) -> Option<&'a Range<usize>> {
+    let first = ranges.partition_point(|r| {
+        #[cfg(test)]
+        REMOVAL_VISITS.with(|n| n.set(n.get() + 1));
+        r.end <= source.start
+    });
+    ranges.get(first).filter(|r| {
+        #[cfg(test)]
+        REMOVAL_VISITS.with(|n| n.set(n.get() + 1));
+        r.start < source.end
+    })
+}
+
 struct Selection {
     metrics: ScalarMetrics,
     height: f32,
@@ -457,7 +492,7 @@ impl MetricIndex {
         let trailing = self.quirk.as_ref().map(|q| {
             super::whitespace::trim_start(data, q.trailing_start(range.start, range.end), range.end)
         });
-        let mut removed = Vec::new();
+        let mut removed: Vec<Range<usize>> = Vec::new();
         if self.ogham {
             // A collapsible ogham space mark that ends the line has no glyph
             // (`fragments::build`), so it sizes nothing either.
@@ -466,11 +501,16 @@ impl MetricIndex {
                 super::whitespace::trailing_start(data, range.start, range.end),
                 range.end,
             );
-            removed.extend(
-                (t..range.end)
-                    .filter(|&i| super::whitespace::removed_ogham(data, i, t))
-                    .map(|i| i..i + 1),
-            );
+            // Store a long trailing run as one range from the outset.
+            for i in (t..range.end).filter(|&i| super::whitespace::removed_ogham(data, i, t)) {
+                if let Some(last) = removed.last_mut()
+                    && last.end == i
+                {
+                    last.end += 1;
+                } else {
+                    removed.push(i..i + 1);
+                }
+            }
         }
         let mut replacements = BTreeMap::<usize, Summary>::new();
         let mut content_replacements = BTreeMap::<usize, ContentSummary>::new();
@@ -555,6 +595,9 @@ impl MetricIndex {
                     }
                 }
             }
+        }
+        if !windows.is_empty() {
+            merge_removals(&mut removed);
         }
         let mut affected = crate::hashing::FastSet::default();
         let first = self.groups.partition_point(|g| g.units.end <= range.start);
@@ -821,6 +864,75 @@ mod tests {
     use crate::limits::Limits;
     use crate::node::{InlineEdges, NodeId, Sides, TextSource};
     use crate::style::{FontFamily, InlineStyle, LineHeight, ParagraphStyle};
+
+    #[test]
+    fn overlapping_windows_and_adjacent_removals_preserve_gaps() {
+        let mut ranges = vec![5..6, 6..7, 8..9, 9..10, 2..6, 3..4];
+        merge_removals(&mut ranges);
+        assert_eq!(ranges, [2..7, 8..10]);
+        for start in 0..11 {
+            for end in start + 1..=11 {
+                let expected = ranges.iter().find(|r| r.start < end && start < r.end);
+                assert_eq!(first_overlap(&ranges, &(start..end)), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_ogham_has_bounded_removal_work() {
+        let limits = Limits::default();
+        let fonts = crate::test_support::fonts::collection(&limits);
+        for pattern in ["\u{1680}", " \u{1680}"] {
+            for n in [64, 128, 256, 512] {
+                let mut b = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+                b.push_text(
+                    TextSource::Generated { node: NodeId(1) },
+                    &pattern.repeat(n),
+                );
+                let mut cx = LayoutContext::new();
+                let p = b.build(&mut cx, &fonts).unwrap();
+                let range = 0..p.data.units.len();
+                cx.ruby_ranges.begin(&p.data, &AtomicSizes::EMPTY);
+                REMOVAL_VISITS.with(|c| c.set(0));
+                let scalar = measure(
+                    &p.data,
+                    range.clone(),
+                    &AtomicSizes::EMPTY,
+                    &mut cx,
+                    &mut Saturation::default(),
+                );
+                let scalar_visits = REMOVAL_VISITS.with(|c| c.replace(0));
+                let (metrics, em) = measure_em(
+                    &p.data,
+                    range.clone(),
+                    &AtomicSizes::EMPTY,
+                    &mut cx,
+                    &mut Saturation::default(),
+                );
+                let visits = REMOVAL_VISITS.with(|c| c.get());
+                eprintln!(
+                    "pattern={pattern:?} count={n} scalar probes={scalar_visits} combined probes={visits}"
+                );
+                let line = p.ruby_line(
+                    &mut LayoutContext::new(),
+                    range.clone(),
+                    1000.0,
+                    &AtomicSizes::EMPTY,
+                    crate::ruby::align::AnnotationAlign::Policy(crate::RubyAlign::Start),
+                );
+                assert_eq!(scalar.block_size, metrics.block_size);
+                assert_eq!(line.block_size, metrics.block_size);
+                assert_eq!(line.baseline, metrics.baseline);
+                assert_eq!(line.empty, metrics.empty);
+                assert!(em.is_none() || pattern.starts_with(' '));
+                if pattern.starts_with(' ') {
+                    assert!(visits <= 12 * range.len() * n.ilog2() as usize);
+                } else {
+                    assert!(visits <= 4, "one merged interval per tree");
+                }
+            }
+        }
+    }
 
     #[test]
     fn em_measure_has_no_em_edges_for_an_empty_range_and_glyph_edges_otherwise() {
