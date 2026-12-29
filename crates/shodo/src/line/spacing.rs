@@ -524,6 +524,31 @@ fn internal_gaps(
     &rest[..rest.partition_point(|gap| (gap.assigned as usize) < end)]
 }
 
+/// Return visual indices from inline-start. A run at the base level
+/// stays in logical order: the two reversals cancel for RTL. L1 resets
+/// trailing whitespace to that level, so only reorder the content prefix.
+fn visual_indices(
+    range: std::ops::Range<usize>,
+    trailing: usize,
+    base: u8,
+    level: impl Fn(usize) -> u8,
+) -> impl Iterator<Item = usize> {
+    let content = range.start..trailing;
+    let order = if content.clone().all(|i| level(i) == base) {
+        Vec::new()
+    } else {
+        let levels: Vec<_> = content
+            .map(|i| unicode_bidi::Level::new(level(i)).unwrap())
+            .collect();
+        let mut order = unicode_bidi::BidiInfo::reorder_visual(&levels);
+        if base % 2 == 1 {
+            order.reverse();
+        }
+        order
+    };
+    (0..range.len()).map(move |i| range.start + order.get(i).copied().unwrap_or(i))
+}
+
 /// Allocate gaps only after one visual reorder of the selected line.
 /// Before-pens belong to RTL clusters so added advance never moves their ink
 /// away from attached marks or introduces spacing at the visual line edge.
@@ -552,7 +577,9 @@ pub(super) fn apply(
             scan.end,
         ));
     }
+    let mut all_base = true;
     for (k, unit) in data.units[start..scan.end].iter().enumerate() {
+        all_base &= unit.level == data.base_level;
         let tail = data.unit_spacing[start + k].tail.min(scan.end - 1);
         if tail > start + k {
             let after = data.unit_spacing[start + k].word.sub(leading[k], sat);
@@ -570,7 +597,13 @@ pub(super) fn apply(
     let mut previous: Option<(usize, Edge)> = None;
     let mut barrier = false;
     let mut autospace_barrier = false;
-    let bidi_start = super::whitespace::bidi_trailing(data, start, scan.end);
+    // L1 cannot change any levels on an all-base line. The entire line
+    // can use the same constant-level traversal as the trailing suffix.
+    let bidi_start = if all_base {
+        start
+    } else {
+        super::whitespace::bidi_trailing(data, start, scan.end)
+    };
     let level = |i: usize| {
         if i >= bidi_start {
             data.base_level
@@ -578,112 +611,101 @@ pub(super) fn apply(
             spacing_level(data, i)
         }
     };
-    for range in [start..bidi_start, bidi_start..scan.end] {
-        let levels: Vec<_> = range
-            .clone()
-            .map(|i| unicode_bidi::Level::new(level(i)).unwrap())
-            .collect();
-        let mut order = unicode_bidi::BidiInfo::reorder_visual(&levels);
-        if data.base_level % 2 == 1 {
-            order.reverse();
-        }
-        for offset in order {
-            let i = range.start + offset;
-            let summary = metadata[i - start];
-            let reversed = level(i) % 2 != data.base_level % 2;
-            let (first, last) = if reversed {
-                (summary.last, summary.first)
+    for i in visual_indices(start..scan.end, bidi_start, data.base_level, level) {
+        let summary = metadata[i - start];
+        let reversed = level(i) % 2 != data.base_level % 2;
+        let (first, last) = if reversed {
+            (summary.last, summary.first)
+        } else {
+            (summary.first, summary.last)
+        };
+        // The side met first in visual traversal, then the other side.
+        let (autospace_facing, autospace_trailing) = if reversed {
+            (summary.autospace_after, summary.autospace_before)
+        } else {
+            (summary.autospace_before, summary.autospace_after)
+        };
+        let Some(first) = first else {
+            barrier |= summary.before || summary.after;
+            autospace_barrier |= autospace_facing || autospace_trailing;
+            continue;
+        };
+        let autospace_blocked = barrier || autospace_barrier || autospace_facing;
+        if let Some((j, edge)) = previous {
+            let (right, left) = if data.base_level.is_multiple_of(2) {
+                super::punctuation::boundary(data, edge, first, barrier || summary.before)
             } else {
-                (summary.first, summary.last)
+                let (right, left) =
+                    super::punctuation::boundary(data, first, edge, barrier || summary.after);
+                (left, right)
             };
-            // The side met first in visual traversal, then the other side.
-            let (autospace_facing, autospace_trailing) = if reversed {
-                (summary.autospace_after, summary.autospace_before)
-            } else {
-                (summary.autospace_before, summary.autospace_after)
-            };
-            let Some(first) = first else {
-                barrier |= summary.before || summary.after;
-                autospace_barrier |= autospace_facing || autospace_trailing;
-                continue;
-            };
-            let autospace_blocked = barrier || autospace_barrier || autospace_facing;
-            if let Some((j, edge)) = previous {
-                let (right, left) = if data.base_level.is_multiple_of(2) {
-                    super::punctuation::boundary(data, edge, first, barrier || summary.before)
+            for (unit, amount, before) in [
+                (j, right, level(j) % 2 != data.base_level % 2),
+                (i, left, !reversed),
+            ] {
+                let target = if before {
+                    unit
                 } else {
-                    let (right, left) =
-                        super::punctuation::boundary(data, first, edge, barrier || summary.after);
-                    (left, right)
+                    data.unit_spacing[unit].tail.min(scan.end - 1)
                 };
-                for (unit, amount, before) in [
-                    (j, right, level(j) % 2 != data.base_level % 2),
-                    (i, left, !reversed),
+                scan.widths[target - start] = scan.widths[target - start].sub(amount, sat);
+                if before {
+                    leading[target - start] = leading[target - start].sub(amount, sat);
+                }
+            }
+            let cost = super::spacing_summary::gap(edge, first);
+            let gap = super::spacing_summary::raw(cost, sat);
+            let auto = if data.base_level.is_multiple_of(2) {
+                super::autospace::gap(data, edge, first, autospace_blocked || summary.before)
+            } else {
+                super::autospace::gap(data, first, edge, autospace_blocked || summary.after)
+            };
+            // Hanging whitespace takes the content→space gap itself;
+            // the content width remains the trimmed candidate width.
+            if i >= scan.hang_start && j < scan.hang_start {
+                scan.widths[i - start] = scan.widths[i - start].add(gap, sat);
+                leading[i - start] = leading[i - start].add(gap, sat);
+            } else if super::spacing_summary::allowed(edge, first) {
+                let left = i64::from(edge.tracking) / 2;
+                let right = cost - left;
+                for (unit, extra, before) in [
+                    (j, left, level(j) % 2 != data.base_level % 2),
+                    (i, right, !reversed),
                 ] {
                     let target = if before {
                         unit
                     } else {
                         data.unit_spacing[unit].tail.min(scan.end - 1)
                     };
-                    scan.widths[target - start] = scan.widths[target - start].sub(amount, sat);
-                    if before {
-                        leading[target - start] = leading[target - start].sub(amount, sat);
-                    }
-                }
-                let cost = super::spacing_summary::gap(edge, first);
-                let gap = super::spacing_summary::raw(cost, sat);
-                let auto = if data.base_level.is_multiple_of(2) {
-                    super::autospace::gap(data, edge, first, autospace_blocked || summary.before)
-                } else {
-                    super::autospace::gap(data, first, edge, autospace_blocked || summary.after)
-                };
-                // Hanging whitespace takes the content→space gap itself;
-                // the content width remains the trimmed candidate width.
-                if i >= scan.hang_start && j < scan.hang_start {
-                    scan.widths[i - start] = scan.widths[i - start].add(gap, sat);
-                    leading[i - start] = leading[i - start].add(gap, sat);
-                } else if super::spacing_summary::allowed(edge, first) {
-                    let left = i64::from(edge.tracking) / 2;
-                    let right = cost - left;
-                    for (unit, extra, before) in [
-                        (j, left, level(j) % 2 != data.base_level % 2),
-                        (i, right, !reversed),
-                    ] {
-                        let target = if before {
-                            unit
-                        } else {
-                            data.unit_spacing[unit].tail.min(scan.end - 1)
-                        };
-                        let extra = super::spacing_summary::raw(extra, sat);
-                        scan.widths[target - start] = scan.widths[target - start].add(extra, sat);
-                        if before {
-                            leading[target - start] = leading[target - start].add(extra, sat);
-                        }
-                    }
-                }
-                if auto != 0 {
-                    scan.autospace_gaps.push(super::autospace::Gap {
-                        assigned: edge.unit,
-                        owner: super::autospace::owner(data, edge, first),
-                        amount: super::spacing_summary::raw(auto, sat),
-                    });
-                    let before = level(j) % 2 != data.base_level % 2;
-                    let target = if before {
-                        j
-                    } else {
-                        data.unit_spacing[j].tail.min(scan.end - 1)
-                    };
-                    let extra = super::spacing_summary::raw(auto, sat);
+                    let extra = super::spacing_summary::raw(extra, sat);
                     scan.widths[target - start] = scan.widths[target - start].add(extra, sat);
                     if before {
                         leading[target - start] = leading[target - start].add(extra, sat);
                     }
                 }
             }
-            barrier = summary.after;
-            autospace_barrier = autospace_trailing;
-            previous = Some((i, last.unwrap()));
+            if auto != 0 {
+                scan.autospace_gaps.push(super::autospace::Gap {
+                    assigned: edge.unit,
+                    owner: super::autospace::owner(data, edge, first),
+                    amount: super::spacing_summary::raw(auto, sat),
+                });
+                let before = level(j) % 2 != data.base_level % 2;
+                let target = if before {
+                    j
+                } else {
+                    data.unit_spacing[j].tail.min(scan.end - 1)
+                };
+                let extra = super::spacing_summary::raw(auto, sat);
+                scan.widths[target - start] = scan.widths[target - start].add(extra, sat);
+                if before {
+                    leading[target - start] = leading[target - start].add(extra, sat);
+                }
+            }
         }
+        barrier = summary.after;
+        autospace_barrier = autospace_trailing;
+        previous = Some((i, last.unwrap()));
     }
     scan.leading = Some(leading);
 }
