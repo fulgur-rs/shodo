@@ -197,7 +197,10 @@ struct Frame {
 
 #[derive(Clone)]
 pub(super) struct Cursor<'a> {
-    frames: Vec<Frame>,
+    // The stack always has a current frame. Only deeper embeddings
+    // need storage for the suspended outer frames.
+    current: Frame,
+    outer: Vec<Frame>,
     // Retain the immutable context borrow so pointer identity cannot be reused
     // or the context mutated while a cached result may still be read.
     cached: std::cell::Cell<Option<(Option<&'a ParagraphData>, Summary)>>,
@@ -208,10 +211,11 @@ pub(super) struct Cursor<'a> {
 impl Default for Cursor<'_> {
     fn default() -> Self {
         Self {
-            frames: vec![Frame {
+            current: Frame {
                 level: 0,
                 summary: Summary::default(),
-            }],
+            },
+            outer: Vec::new(),
             cached: std::cell::Cell::new(None),
             #[cfg(test)]
             visits: std::cell::Cell::new(0),
@@ -222,7 +226,9 @@ impl Default for Cursor<'_> {
 impl std::fmt::Debug for Cursor<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut result = f.debug_struct("Cursor");
-        result.field("frames", &self.frames);
+        result
+            .field("outer", &self.outer)
+            .field("current", &self.current);
         #[cfg(test)]
         result.field("visits", &self.visits);
         result.finish()
@@ -243,7 +249,7 @@ impl<'a> Cursor<'a> {
     /// its paragraph needs no boundary spacing and has no first-line dataset.
     /// Level changes and a nonzero prior cost/tracking fall back.
     pub(super) fn push_neutral_leaf(&mut self, level: u8, edge: Edge) -> bool {
-        let frame = self.frames.last_mut().unwrap();
+        let frame = &mut self.current;
         if frame.level != level {
             return false;
         }
@@ -289,22 +295,24 @@ impl<'a> Cursor<'a> {
         #[cfg(test)]
         self.visits.set(self.visits.get() + 1);
         let mut carry = None;
-        while self.frames.last().unwrap().level > level {
+        while self.current.level > level {
             #[cfg(test)]
             self.visits.set(self.visits.get() + 1);
-            let mut popped = self.frames.pop().unwrap();
+            let parent = self.outer.pop().expect("level zero cannot be popped");
+            let mut popped = std::mem::replace(&mut self.current, parent);
             if let Some(summary) = carry {
                 Self::append(&mut popped, summary, data);
             }
             carry = Some(popped.summary);
         }
-        if self.frames.last().unwrap().level < level {
-            self.frames.push(Frame {
+        if self.current.level < level {
+            self.outer.push(self.current);
+            self.current = Frame {
                 level,
                 summary: Summary::default(),
-            });
+            };
         }
-        let frame = self.frames.last_mut().unwrap();
+        let frame = &mut self.current;
         if let Some(summary) = carry {
             Self::append(frame, summary, data);
         }
@@ -337,14 +345,10 @@ impl<'a> Cursor<'a> {
         // Folding the innermost frame into an empty carry returns that
         // frame's summary unchanged (for either direction), so start from it.
         // The common single-level paragraph then needs no joins at all.
-        let mut frames = self.frames.iter().rev();
-        let Some(innermost) = frames.next() else {
-            return Summary::default();
-        };
         #[cfg(test)]
         self.visits.set(self.visits.get() + 1);
-        let mut carry = innermost.summary;
-        for frame in frames {
+        let mut carry = self.current.summary;
+        for frame in self.outer.iter().rev() {
             #[cfg(test)]
             self.visits.set(self.visits.get() + 1);
             let mut frame = *frame;
