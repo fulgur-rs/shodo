@@ -72,3 +72,32 @@ fn spacing_indices_match_bidi_reorder_from_inline_start() {
         }
     }
 }
+
+#[test]
+fn repeated_tracking_preserves_rounding_and_each_warning() {
+    use crate::geometry::{LayoutUnit, Saturation};
+    let mut actual = Saturation::default();
+    let mut expected = Saturation::default();
+    let mut last = (0.0, 0);
+    for spacing in [
+        -0.0,
+        0.0,
+        1.25,
+        -0.0078125,
+        f32::MAX,
+        f32::MIN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        1.25,
+        0.0,
+    ] {
+        for _ in 0..3 {
+            assert_eq!(
+                super::tracking_raw(spacing, &mut actual, &mut last),
+                LayoutUnit::from_f32_round(spacing, &mut expected).raw()
+            );
+            assert_eq!(actual, expected);
+        }
+    }
+}
