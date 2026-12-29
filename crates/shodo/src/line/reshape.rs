@@ -68,6 +68,22 @@ pub(crate) struct EdgeOverlay {
     pub(crate) hyphen: Option<std::ops::Range<u32>>,
 }
 
+fn single_scalar(text: &str, range: &std::ops::Range<u32>) -> bool {
+    text.get(range.start as usize..range.end as usize)
+        .is_some_and(|s| !s.is_empty() && s.chars().nth(1).is_none())
+}
+
+#[test]
+fn scalar_clusters_exclude_interior_character_boundaries() {
+    for text in ["A", "é", "日", "𠮷", "fi", "a\u{301}", "لا", "日本", ""] {
+        let source = format!("字{text}字");
+        assert_eq!(
+            single_scalar(&source, &(3..3 + text.len() as u32)),
+            text.chars().count() == 1
+        );
+    }
+}
+
 /// Expose real grapheme opportunities inside a ligature without replacing
 /// its shared glyphs. Prefix differences come from actual bounded shapes.
 pub(crate) fn initialize_slices(
@@ -78,15 +94,26 @@ pub(crate) fn initialize_slices(
     sat: &mut Saturation,
 ) {
     use crate::analysis::units::BreakClass;
-    // With one byte per cluster no marker, first-line cut or break
-    // opportunity can lie inside it. A stable merge by start offset
-    // would preserve the original order, including ties.
+    // Markers, first-line cuts and break opportunities are UTF-8 boundaries.
+    // None can fall inside a single scalar, regardless of its byte length.
+    // A stable merge by start offset preserves the order, including ties.
     let mut previous = 0;
+    let mut multibyte = false;
     if data.units.iter().all(|unit| {
-        let ordered = unit.text.start >= previous;
+        if unit.text.start < previous {
+            return false;
+        }
         previous = unit.text.start;
-        ordered && (!matches!(unit.kind, UnitKind::Cluster { .. }) || unit.text.len() == 1)
+        if !matches!(unit.kind, UnitKind::Cluster { .. }) || unit.text.len() == 1 {
+            return true;
+        }
+        multibyte = true;
+        single_scalar(&data.text, &unit.text)
     }) {
+        if multibyte {
+            // Match the exact capacity of the merged vector this replaces.
+            data.units.shrink_to_fit();
+        }
         let mut stack = Vec::new();
         for unit in &mut data.units {
             assign_parent_box(unit, &mut stack);
