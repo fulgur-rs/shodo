@@ -524,61 +524,56 @@ pub(super) mod thread_cache {
 #[derive(Default)]
 pub(super) struct Fallbacks {
     scripts: HashMap<[u8; 4], usize>,
-    prefixes: Vec<FallbackPrefix>,
-}
-
-#[derive(Default)]
-struct FallbackPrefix {
-    families: Option<Box<[String]>>,
-    // Most prefixes are leaves, with no map to allocate.
-    children: Option<Box<HashMap<Box<str>, usize>>>,
+    families: Vec<Option<Box<[String]>>>,
+    // Only branches have child maps. The outer key is an internal index,
+    // whereas each inner map hashes caller-supplied subtags.
+    children: crate::hashing::FastMap<usize, HashMap<Box<str>, usize>>,
 }
 
 impl Fallbacks {
     fn set(&mut self, script: [u8; 4], language: Option<&str>, families: Vec<String>) {
+        let mut new_prefix = || {
+            self.families.push(None);
+            self.families.len() - 1
+        };
         #[cfg(test)]
         matching_tests::record_fallback_probe();
-        let mut at = *self.scripts.entry(script).or_insert_with(|| {
-            self.prefixes.push(FallbackPrefix::default());
-            self.prefixes.len() - 1
-        });
+        let mut at = *self.scripts.entry(script).or_insert_with(&mut new_prefix);
         if let Some(language) = language {
             for subtag in language.split('-') {
                 #[cfg(test)]
                 matching_tests::record_fallback_probe();
-                let next = self.prefixes.len();
-                let children = self.prefixes[at]
-                    .children
-                    .get_or_insert_with(Default::default);
-                at = *children.entry(subtag.into()).or_insert(next);
-                if at == next {
-                    self.prefixes.push(FallbackPrefix::default());
-                }
+                let children = self.children.entry(at).or_default();
+                at = if let Some(&next) = children.get(subtag) {
+                    next
+                } else {
+                    let next = new_prefix();
+                    children.insert(subtag.into(), next);
+                    next
+                };
             }
-        } else if let Some(children) = &self.prefixes[at].children
-            && let Some(&empty) = children.get("")
-        {
+        } else if let Some(&empty) = self.children.get(&at).and_then(|map| map.get("")) {
             // An empty tag ties with the default. The newer default wins
             // every such tie, but longer tags beginning with '-' still apply.
-            self.prefixes[empty].families = None;
+            self.families[empty] = None;
         }
-        self.prefixes[at].families = Some(families.into_boxed_slice());
+        self.families[at] = Some(families.into_boxed_slice());
     }
 
     fn get(&self, query: &FontQuery) -> Option<&[String]> {
         #[cfg(test)]
         matching_tests::record_fallback_probe();
-        let mut prefix = &self.prefixes[*self.scripts.get(&query.script)?];
-        let mut best = prefix.families.as_deref();
+        let mut at = *self.scripts.get(&query.script)?;
+        let mut best = self.families[at].as_deref();
         if let Some(language) = &query.language {
             for subtag in language.split('-') {
                 #[cfg(test)]
                 matching_tests::record_fallback_probe();
-                let Some(&next) = prefix.children.as_ref().and_then(|map| map.get(subtag)) else {
+                let Some(&next) = self.children.get(&at).and_then(|map| map.get(subtag)) else {
                     break;
                 };
-                prefix = &self.prefixes[next];
-                best = prefix.families.as_deref().or(best);
+                at = next;
+                best = self.families[at].as_deref().or(best);
             }
         }
         best
