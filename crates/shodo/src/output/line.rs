@@ -229,6 +229,10 @@ impl Line {
                                 }
                                 continue;
                             }
+                            // A control-only cluster has no pen position or mark.
+                            if glyphs.is_empty() {
+                                continue;
+                            }
                             let advance: f32 = glyphs.clone().map(|i| run.glyph(i).advance).sum();
                             let reversed = run.record.level % 2 != self.data.base_level % 2;
                             let pen = run.logical_pen(glyphs.start).to_f32();

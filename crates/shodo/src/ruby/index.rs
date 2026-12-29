@@ -437,6 +437,22 @@ fn source_matched_cuts(
             previous = Some(index);
         }
     }
+    // Both container edges can lie inside a source grapheme. Without a
+    // matched cursor the whole ruby must be measured atomically. Keep its
+    // lane extents without offering either edge as a continuation point.
+    if previous.is_none()
+        && let (Some(start), Some(end)) = (bases.first(), bases.last())
+    {
+        selected.clear();
+        selected.resize(alternate_lanes.len(), 0);
+        emit(start.unit, &selected, BreakClass::Prohibited);
+        if end.unit != start.unit {
+            for (cursor, lane) in selected.iter_mut().zip(alternate_lanes) {
+                *cursor = lane.last().map_or(0, |cut| cut.unit);
+            }
+            emit(end.unit, &selected, BreakClass::Prohibited);
+        }
+    }
 }
 
 /// Preorder source intervals, augmented with each subtree's furthest end.

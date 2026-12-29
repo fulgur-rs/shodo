@@ -666,7 +666,7 @@ fn build_data(
         processed,
         styles,
         id,
-        mut combine_spans,
+        combine_spans,
         breaks,
         bidi,
         used_direction,
@@ -839,9 +839,9 @@ fn build_data(
         crate::line::decoration::admit_fragments(&boxes, &units, base_level, &styles, ledger);
     ledger.record_replay(true);
     fragments?;
-    for (i, unit) in units.iter_mut().enumerate() {
+    for unit in &mut units {
         let index = combine_spans.partition_point(|span| span.text.end <= unit.text.start);
-        if let Some(span) = combine_spans.get_mut(index)
+        if let Some(span) = combine_spans.get(index)
             && span.text.start <= unit.text.start
         {
             if matches!(
@@ -850,27 +850,12 @@ fn build_data(
                     | crate::analysis::units::UnitKind::Tab
             ) {
                 unit.combine = Some(index as u32);
-                if span.units.is_empty() {
-                    span.units.start = i;
-                }
-                span.units.end = i + 1;
                 unit.level = bidi.levels[span.text.start as usize];
             }
             if unit.text.end < span.text.end {
                 unit.break_after = crate::analysis::units::BreakClass::Prohibited;
                 unit.emergency_min_content = false;
             }
-        }
-    }
-    for span in &combine_spans {
-        for unit in &mut units[span.units.clone()] {
-            if unit.combine.is_some() {
-                unit.slice_advance = crate::geometry::LayoutUnit::ZERO;
-            }
-        }
-        if !span.units.is_empty() {
-            units[span.units.end - 1].slice_advance =
-                crate::geometry::LayoutUnit::from_f32_round(span.em, sat);
         }
     }
     let mut baselines = HashMap::new();
@@ -991,6 +976,26 @@ fn finalize_data(
     data.spacing_tree = crate::line::autospace::Tree::build(data);
     crate::line::autospace::initialize(data, warnings);
     let counts = crate::line::reshape::initialize_slices(data, first_line_cuts, cx, warnings, sat);
+    // Slicing an earlier cluster can shift every later composition. Assign
+    // ranges and the single external advance in the final unit coordinates.
+    if !data.combine_spans.is_empty() {
+        for (i, unit) in data.units.iter_mut().enumerate() {
+            if let Some(index) = unit.combine {
+                let span = &mut data.combine_spans[index as usize];
+                if span.units.is_empty() {
+                    span.units.start = i;
+                }
+                span.units.end = i + 1;
+                unit.slice_advance = crate::geometry::LayoutUnit::ZERO;
+            }
+        }
+        for span in &data.combine_spans {
+            if !span.units.is_empty() {
+                data.units[span.units.end - 1].slice_advance =
+                    crate::geometry::LayoutUnit::from_f32_round(span.em, sat);
+            }
+        }
+    }
     data.punctuation = crate::line::punctuation::build(data, sat, &mut cx.punctuation_geometry);
     (
         data.unit_spacing,
