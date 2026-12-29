@@ -728,3 +728,67 @@ fn clipped_sparse_queries_preserve_reversed_edges_and_replacements() {
         }
     }
 }
+
+#[test]
+fn nested_empty_edges_do_not_rewalk_the_embedding_chain() {
+    let center = Summary::leaf(edge(4, 9), None);
+    for depth in [8, 32, 96] {
+        let len = 2 * depth + 1;
+        let index = RangeIndex::new(
+            (0..len).map(|i| {
+                let level = i.min(len - i - 1) as u8;
+                (
+                    level,
+                    if i == depth {
+                        center
+                    } else {
+                        Summary::default()
+                    },
+                )
+            }),
+            None,
+        );
+        for start in 0..=depth {
+            assert_eq!(index.query(start..len - start, None), center);
+            assert_eq!(index.query(0..start, None), Summary::default());
+            assert_eq!(index.query(len - start..len, None), Summary::default());
+        }
+        let visits = index.take_visits();
+        assert!(
+            visits <= 3 * (depth + 1),
+            "{visits} visits at depth {depth}"
+        );
+    }
+}
+
+#[test]
+fn clipped_empty_edges_preserve_flags_and_replaced_markers() {
+    let empty = Summary::default();
+    let tracked = Summary::leaf(edge(4, 2), None);
+    let flags = Summary {
+        autospace_before: true,
+        ..empty
+    };
+    for center in [empty, Summary::barrier(), flags, tracked] {
+        let values = [(0, empty), (1, empty), (3, center), (2, empty), (0, empty)];
+        let index = RangeIndex::new(values.iter().copied(), None);
+        for start in 0..=values.len() {
+            for end in start..=values.len() {
+                for replace in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
+                    let mut cursor = Cursor::default();
+                    for (i, &(level, value)) in values[start..end].iter().enumerate() {
+                        let leaf = if replace == Some(start + i) {
+                            tracked
+                        } else {
+                            value
+                        };
+                        cursor.push(level, leaf, None);
+                    }
+                    let actual =
+                        index.query_replace(start..end, replace.map(|i| (i, tracked)), None);
+                    assert_eq!(actual, cursor.summary(None), "{start}..{end} {replace:?}");
+                }
+            }
+        }
+    }
+}
