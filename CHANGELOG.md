@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.68](https://github.com/fulgur-rs/shodo/compare/v0.0.67...v0.0.68) - 2026-12-29
+
+### Added
+
+- *(paragraph)* reuse admitted root styles across individual text nodes
+
+### Fixed
+
+- *(layout)* handle glyphless emphasis, shifted combinations and unmatched ruby cuts
+
+### Other
+
+- inline compact label storage and share resolved root metrics
+- lay out compact paragraphs and expose glyph views directly
+- build and measure short prepared paragraphs directly
+- Share paragraph ownership and isolate glyph reads for accepted lines
+- Merge pull request #543 from fulgur-rs/perf/lazy-hanging
+- Merge pull request #542 from fulgur-rs/perf/line-buffer
+- Defer hanging width tables until the first eligible unit
+- Merge pull request #541 from fulgur-rs/perf/width-reuse
+- Append fixed-width paragraph lines to reusable caller storage
+- Reuse proven unbreakable advances for intrinsic and fitting line scans
+- Merge pull request #537 from fulgur-rs/fix/layout-boundary-panics
+- Merge pull request #540 from fulgur-rs/perf/line-extras
+- *(output)* allocate optional line records only when needed
+- *(line)* share tight edge windows with their cache snapshots
+- *(limits)* track replay exclusions only during a capture
+- *(paragraph)* share live single-style tables across paragraphs
+- *(shape)* store glyph offsets together and omit trailing zero pairs
+
 ## [0.0.67](https://github.com/fulgur-rs/shodo/compare/v0.0.66...v0.0.67) - 2026-12-29
 
 ### Other
