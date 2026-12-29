@@ -29,9 +29,10 @@ fn neutral_compact_leaves_skip_level_stack_work() {
     for index in 0..paragraph.data.units.len() {
         super::super::spacing::push(&paragraph.data, &mut cursor, index);
     }
-    assert_eq!(cursor.frames[0].summary.cost, 0);
-    assert_eq!(cursor.frames[0].summary.first.unwrap().unit, 0);
-    assert_eq!(cursor.frames[0].summary.last.unwrap().unit, 3);
+    assert_eq!(cursor.outer.capacity(), 0);
+    assert_eq!(cursor.current.summary.cost, 0);
+    assert_eq!(cursor.current.summary.first.unwrap().unit, 0);
+    assert_eq!(cursor.current.summary.last.unwrap().unit, 3);
     assert_eq!(
         cursor.visits.get(),
         0,
@@ -196,7 +197,7 @@ fn neutral_leaf_append_falls_back_for_level_changes_and_prior_tracking() {
 /// from an empty carry.
 fn reference_summary(cursor: &Cursor) -> Summary {
     let mut carry = Summary::default();
-    for frame in cursor.frames.iter().rev() {
+    for frame in std::iter::once(&cursor.current).chain(cursor.outer.iter().rev()) {
         let mut frame = *frame;
         Cursor::append(&mut frame, carry, None);
         carry = frame.summary;
@@ -662,7 +663,7 @@ fn long_alternating_prefixes_keep_bounded_work_and_memory() {
             None,
         );
     }
-    assert_eq!(cursor.frames.len(), 127);
+    assert_eq!(cursor.outer.len() + 1, 127);
     assert_eq!(cursor.summary(None).cost, 126 * 64);
     let mut cursor = Cursor::default();
     for i in 0..100_000 {
@@ -680,7 +681,7 @@ fn long_alternating_prefixes_keep_bounded_work_and_memory() {
             None,
         );
         assert_eq!(cursor.summary(None).cost, i * 64);
-        assert!(cursor.frames.len() <= 127);
+        assert!(cursor.outer.len() < 127);
     }
     assert!(cursor.visits.get() < 100_000 * 130);
 }
