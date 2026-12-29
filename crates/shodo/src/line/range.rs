@@ -353,7 +353,7 @@ pub(crate) struct Index {
     last_preserved: Vec<usize>,
     last_blocked_preserved: Vec<usize>,
     atomics: Vec<usize>,
-    obstructed: Vec<bool>,
+    pub(super) obstructed: Vec<bool>,
     /// Units whose width saturated while the costs were built, with the
     /// running (wrapping) saturation through each: a query charges those of
     /// its own range. Empty for ordinary paragraphs.
@@ -866,20 +866,17 @@ fn natural(
 /// End-edge barriers at every boundary, built in linear time. A candidate
 /// must not rescan the rest of a long transparent suffix or all its ancestors.
 fn obstruction_index(data: &ParagraphData) -> Vec<bool> {
-    let blocks = |b: usize| {
-        let edges = data.boxes[b].edges;
-        edges.padding.inline_end != 0.0 || edges.border.inline_end != 0.0
-    };
+    use super::quirk::end_edge;
     let mut cloned = vec![false; data.boxes.len()];
     for (i, b) in data.boxes.iter().enumerate() {
         cloned[i] = b.parent.is_some_and(|parent| cloned[parent as usize])
-            || super::decoration::cloned(data, i as u32) && blocks(i);
+            || super::decoration::cloned(data, i as u32) && end_edge(data, i as u32);
     }
     let mut obstruction = vec![false; data.units.len() + 1];
     let mut following = false;
     for (i, unit) in data.units.iter().enumerate().rev() {
         following = match unit.kind {
-            UnitKind::Close { box_index } => blocks(box_index as usize) || following,
+            UnitKind::Close { box_index } => end_edge(data, box_index) || following,
             UnitKind::BidiControl | UnitKind::Float { .. } | UnitKind::Absolute { .. } => following,
             UnitKind::Cluster { .. } if super::whitespace::transparent(data, i) => following,
             _ => false,

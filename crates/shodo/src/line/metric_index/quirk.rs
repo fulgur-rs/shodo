@@ -72,8 +72,6 @@ pub(super) struct QuirkIndex {
     /// `stop[blocked][e]`: where the backward scan of `trailing_start(_, 0, e)`
     /// stops when entered in state `blocked` at `e`.
     stop: [Vec<u32>; 2],
-    /// `whitespace::obstructed(data, e)` for every `e`.
-    obstructed: Vec<bool>,
     /// The last ForcedBreak at or before `i`: `Struts::line` credits the
     /// last one of a line, wherever it lies.
     forced: Vec<Option<u32>>,
@@ -227,46 +225,9 @@ impl QuirkIndex {
                 };
             }
         }
-        // `whitespace::obstructed`: a forward scan over end edges and
-        // transparent units, then the cloned ancestors of the boundary box.
-        let mut chained: Vec<Option<bool>> = vec![None; data.boxes.len()];
-        let mut chain = |b: u32| {
-            let mut path = Vec::new();
-            let mut cursor = Some(b);
-            let mut value = false;
-            while let Some(b) = cursor {
-                if let Some(v) = chained[b as usize] {
-                    value = v;
-                    break;
-                }
-                path.push(b);
-                cursor = data.boxes[b as usize].parent;
-            }
-            for b in path.into_iter().rev() {
-                value |= super::super::decoration::cloned(data, b) && end_edge(data, b);
-                chained[b as usize] = Some(value);
-            }
-            value
-        };
-        let mut obstructed = vec![false; n + 1];
-        let mut scan = false;
-        for e in (0..n).rev() {
-            scan = match data.units[e].kind {
-                UnitKind::Close { box_index } => end_edge(data, box_index) || scan,
-                UnitKind::BidiControl | UnitKind::Float { .. } | UnitKind::Absolute { .. } => scan,
-                UnitKind::Cluster { .. } if transparent(data, e) => scan,
-                _ => false,
-            };
-            let boundary = match data.units[e].kind {
-                UnitKind::Close { box_index } => Some(box_index),
-                _ => data.units[e].parent_box,
-            };
-            obstructed[e] = scan || boundary.is_some_and(&mut chain);
-        }
         Self {
             tree,
             stop,
-            obstructed,
             forced,
             opens,
             credit_boxes,
@@ -275,8 +236,9 @@ impl QuirkIndex {
     }
 
     /// `whitespace::trailing_start(data, start, end)` in constant time.
-    pub(super) fn trailing_start(&self, start: usize, end: usize) -> usize {
-        start.max(self.stop[usize::from(self.obstructed[end])][end] as usize)
+    pub(super) fn trailing_start(&self, data: &ParagraphData, start: usize, end: usize) -> usize {
+        let blocked = super::super::whitespace::obstructed(data, end);
+        start.max(self.stop[usize::from(blocked)][end] as usize)
     }
 
     pub(super) fn leaf(&self, i: usize) -> &Leaf {
@@ -465,12 +427,16 @@ mod tests {
         let index = QuirkIndex::new(data, &vec![profile; data.boxes.len()], &vec![None; n]);
         let mut obstructed = 0;
         for e in 0..=n {
-            let expected = crate::line::whitespace::obstructed(data, e);
+            let expected = crate::line::whitespace::scan_obstruction(data, e);
             obstructed += usize::from(expected);
-            assert_eq!(index.obstructed[e], expected, "obstructed {e}");
+            assert_eq!(
+                crate::line::whitespace::obstructed(data, e),
+                expected,
+                "obstructed {e}"
+            );
             for s in 0..=e {
                 assert_eq!(
-                    index.trailing_start(s, e),
+                    index.trailing_start(data, s, e),
                     crate::line::whitespace::trailing_start(data, s, e),
                     "{s}..{e}"
                 );

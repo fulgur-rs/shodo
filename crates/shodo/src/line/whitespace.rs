@@ -146,6 +146,15 @@ fn is_transparent(data: &ParagraphData, i: usize) -> bool {
 
 /// End edges that occur between a preserved glyph and the line edge.
 pub(super) fn obstructed(data: &ParagraphData, end: usize) -> bool {
+    // The width index belongs to this exact set of units and resolved edges.
+    // Use the same boundary for line fitting, intrinsic widths and quirks.
+    if let Some(index) = &data.width_index {
+        return index.obstructed[end];
+    }
+    scan_obstruction(data, end)
+}
+
+pub(super) fn scan_obstruction(data: &ParagraphData, end: usize) -> bool {
     for (offset, u) in data.units[end..].iter().enumerate() {
         #[cfg(test)]
         OBSTRUCTION_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -160,8 +169,11 @@ pub(super) fn obstructed(data: &ParagraphData, end: usize) -> bool {
             _ => break,
         }
     }
-    super::decoration::ancestors(data, end)
-        .any(|b| super::decoration::cloned(data, b) && super::quirk::end_edge(data, b))
+    super::decoration::ancestors(data, end).any(|b| {
+        #[cfg(test)]
+        OBSTRUCTION_VISITS.with(|visits| visits.set(visits.get() + 1));
+        super::decoration::cloned(data, b) && super::quirk::end_edge(data, b)
+    })
 }
 
 pub(super) fn fits_hanging(data: &ParagraphData, i: usize) -> bool {
