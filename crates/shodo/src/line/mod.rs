@@ -557,7 +557,9 @@ impl Paragraph {
         line.positions = positions;
         line.glyph_spacing = glyph_spacing;
         line.remaining = alignment.remaining;
-        line.displaced = displaced;
+        if !displaced.is_empty() {
+            line.extras.displaced = displaced;
+        }
         reshape::apply(&mut line, &mut sat);
         let (root_strut, trimmed_trailing) =
             line.measure_metrics(constraint.external_metrics, false, &mut sat);

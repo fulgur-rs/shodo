@@ -103,7 +103,7 @@ impl Line {
         available: f32,
         always: bool,
     ) -> Option<Truncation> {
-        if self.ellipsis.is_some() || self.empty || !available.is_finite() {
+        if self.extras.ellipsis.is_some() || self.empty || !available.is_finite() {
             return None;
         }
         let mut sat = Saturation::default();
@@ -247,7 +247,7 @@ impl Line {
         let mut map = vec![None; self.fragments.len()];
         let mut records = Vec::with_capacity(self.fragments.len() + runs.len());
         let mut shifts = Vec::with_capacity(records.capacity());
-        let has_emphasis_offsets = !self.emphasis_offsets.is_empty();
+        let has_emphasis_offsets = !self.extras.emphasis_offsets.is_empty();
         let mut emphasis_offsets = if has_emphasis_offsets {
             Vec::with_capacity(records.capacity())
         } else {
@@ -293,7 +293,7 @@ impl Line {
                 map[index] = Some(records.len() as u32);
                 shifts.push(self.block_shifts[index]);
                 if has_emphasis_offsets {
-                    emphasis_offsets.push(self.emphasis_offsets[index]);
+                    emphasis_offsets.push(self.extras.emphasis_offsets[index]);
                 }
                 records.push(record);
             }
@@ -303,11 +303,11 @@ impl Line {
                 *parent = parent.and_then(|p| map[p as usize]);
             }
         }
-        self.ruby.retain(|annotation| {
+        self.extras.ruby.retain(|annotation| {
             !hidden_text
                 .intersects(annotation.base_text.start as u32..annotation.base_text.end as u32)
         });
-        self.combinations.retain(|square| {
+        self.extras.combinations.retain(|square| {
             !hidden_text.intersects(square.text_range.start as u32..square.text_range.end as u32)
         });
         self.tabs.retain_mut(|tab| {
@@ -373,8 +373,8 @@ impl Line {
         let last_index = records.len();
         self.fragments = records;
         self.block_shifts = shifts;
-        self.emphasis_offsets = emphasis_offsets;
-        self.ellipsis = Some(first_index as u32..last_index as u32);
+        self.extras.emphasis_offsets = emphasis_offsets;
+        self.extras.ellipsis = Some(first_index as u32..last_index as u32);
         let inline_size = position.sub(self.origin, &mut sat);
         if always {
             // A line that fit loses the room the ellipsis now takes.

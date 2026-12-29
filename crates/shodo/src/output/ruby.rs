@@ -86,6 +86,9 @@ impl Line {
     /// [`RubyAnnotationView::transform`] for placement; nested annotations belong
     /// to its child [`Line`].
     pub fn ruby_annotations(&self) -> impl ExactSizeIterator<Item = RubyAnnotationView<'_>> {
-        self.ruby.iter().map(|record| RubyAnnotationView { record })
+        self.extras
+            .ruby
+            .iter()
+            .map(|record| RubyAnnotationView { record })
     }
 }

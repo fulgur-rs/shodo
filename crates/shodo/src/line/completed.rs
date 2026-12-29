@@ -75,6 +75,7 @@ fn clean_owners(line: &Line, depth: usize) -> bool {
     depth < 64
         && line.data.warnings.is_empty()
         && line
+            .extras
             .ruby
             .iter()
             .all(|ruby| ruby.paragraph.warnings().is_empty() && clean_owners(&ruby.line, depth + 1))

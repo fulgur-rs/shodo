@@ -142,6 +142,7 @@ impl Line {
                         )
                         .expect("glyph primary edges");
                         let offsets = self
+                            .extras
                             .emphasis_offsets
                             .get(index)
                             .copied()
@@ -203,7 +204,7 @@ impl Line {
         // Combined tabs need no glyph records, but their external square and
         // one reserved mark still occupy layout space. Glyph-backed squares
         // union with the same edges; retained ruby offsets above remain outermost.
-        for combination in &self.combinations {
+        for combination in &self.extras.combinations {
             let square = combination.square;
             let top = LayoutUnit::from_f32_round(square.block_start, sat);
             let bottom = LayoutUnit::from_f32_round(square.block_start + square.block_size, sat);

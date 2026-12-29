@@ -407,6 +407,7 @@ fn emphasized_sibling_geometry_uses_bounded_interval_queries() {
         let annotation_visits = crate::output::annotation_probe::count();
         let all_records = records
             + lines[0]
+                .extras
                 .ruby
                 .iter()
                 .map(|a| a.line.fragments.len())
@@ -423,7 +424,7 @@ fn emphasized_sibling_geometry_uses_bounded_interval_queries() {
             annotation_visits,
             "cached queries do not rescan content or ruby"
         );
-        assert_eq!(lines[0].emphasis_offsets.len(), records);
+        assert_eq!(lines[0].extras.emphasis_offsets.len(), records);
         assert!(
             visits <= 32 * (records + count),
             "count={count}, records={records}, visits={visits}"

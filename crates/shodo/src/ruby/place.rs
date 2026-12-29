@@ -281,7 +281,7 @@ pub(crate) fn format(
         frame
     };
     let layout = super::geometry::layout(&frame, measure, &heights, sat);
-    line.emphasis_offsets = layout.emphasis_offsets;
+    line.extras.emphasis_offsets = layout.emphasis_offsets;
     let mut annotations = Vec::new();
     for (children, blocks) in retained.into_iter().zip(layout.lanes) {
         for (mut child, block) in children.into_iter().zip(blocks) {
@@ -297,7 +297,7 @@ pub(crate) fn format(
         }
     }
     line.baseline = line.baseline.add(layout.shift, sat);
-    for combination in &mut line.combinations {
+    for combination in &mut line.extras.combinations {
         combination.square.block_start += layout.shift.to_f32();
     }
     line.annotation_geometry.start = line.annotation_geometry.start.add(layout.shift, sat);
@@ -309,7 +309,7 @@ pub(crate) fn format(
     {
         line.empty = false;
     }
-    line.ruby = annotations;
+    line.extras.ruby = annotations;
     layout
         .annotation_edges
         .map(|edge| edge.map(|edge| edge.add(layout.shift, sat)))
