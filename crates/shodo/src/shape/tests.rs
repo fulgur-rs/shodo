@@ -4478,3 +4478,18 @@ fn glyph_window_keeps_distinct_offsets_around_a_multi_glyph_cluster() {
     assert_eq!(offsets, [2, 3, 4, 9, 10]);
     assert_eq!(data.runs.last().unwrap().text.end, 11);
 }
+
+#[test]
+fn complete_short_glyph_counts_need_no_column_growth_or_trimming() {
+    for len in 0..=9 {
+        let mut store = GlyphStore::default();
+        store.reserve_glyphs_exact(len);
+        assert_eq!(store.id.capacity(), len);
+        assert_eq!(store.advance.capacity(), len);
+        assert_eq!(store.pen.capacity(), len);
+        assert_eq!(store.offset_inline.capacity(), len);
+        assert_eq!(store.offset_block.capacity(), len);
+        assert_eq!(store.cluster.capacity(), len);
+        assert_eq!(store.flags.capacity(), len);
+    }
+}
