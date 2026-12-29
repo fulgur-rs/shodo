@@ -154,7 +154,7 @@ fn rejected_line_does_not_cross_bindings_on_retry() {
             ),
             LineResult::BlockSizeExceeded { .. }
         ));
-        if trial.binding.is_some() {
+        if trial.data.binding().is_some() {
             assert!(cx.completed.is_none());
         }
         constraint.max_block_size = None;
@@ -181,4 +181,46 @@ fn font_change_requires_rebuilding() {
         .unwrap();
     assert!(p.font_is_stale());
     assert!(p.try_rebind_nodes(Some).is_none());
+}
+
+#[test]
+fn retained_line_owns_the_rebound_dataset_across_threads() {
+    assert_eq!(size_of::<Paragraph>(), 2 * size_of::<usize>());
+    let line = {
+        let original = build(true, dom(), false);
+        let p = original
+            .try_rebind_nodes(|n| Some(NodeId(n.0 + 8)))
+            .unwrap();
+        p.break_all(
+            &mut LayoutContext::new(),
+            &Default::default(),
+            200.,
+            &AtomicSizes::EMPTY,
+        )
+        .pop()
+        .unwrap()
+    };
+    std::thread::spawn(move || {
+        let run = line
+            .fragments()
+            .find_map(|f| match f {
+                Fragment::GlyphRun(g) => Some(g),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(run.node(), Some(NodeId(19)));
+        assert_eq!(
+            run.source(),
+            Some(TextSource::Dom {
+                node: NodeId(19),
+                offset: 4
+            })
+        );
+        assert!(run.font_data().is_some());
+        assert_eq!(line.text(), "hello world");
+        assert!(run.glyphs().next().is_some());
+        assert!(run.clusters().next().is_some());
+    })
+    .join()
+    .unwrap();
 }

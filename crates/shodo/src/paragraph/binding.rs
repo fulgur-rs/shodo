@@ -1,6 +1,7 @@
 use super::*;
 
-pub(crate) struct Binding {
+pub(crate) struct BoundParagraph {
+    pub(super) base: Arc<ParagraphData>,
     pub(super) id: u64,
     delta: i64,
     pub(crate) mapping: Option<OffsetMapping>,
@@ -22,7 +23,7 @@ impl Paragraph {
     /// It does not participate in completed-line retention.
     pub fn try_rebind_nodes(&self, mut map: impl FnMut(NodeId) -> Option<NodeId>) -> Option<Self> {
         let p = &self.data;
-        if self.binding.is_some()
+        if self.data.binding().is_some()
             || self.font_is_stale()
             || p.first_line.is_some()
             || p.edge_template.is_some()
@@ -60,14 +61,14 @@ impl Paragraph {
             Some(mapping) => Some(mapping.rebind_nodes(validate)?),
             None => None,
         };
-        let binding = Binding {
+        let binding = BoundParagraph {
+            base: Arc::clone(p),
             delta: delta?,
             id: NEXT_PARAGRAPH_ID.fetch_add(1, Ordering::Relaxed),
             mapping,
         };
         Some(Self {
-            data: Arc::clone(p),
-            binding: Some(Arc::new(binding)),
+            data: ParagraphRepr::Bound(Arc::new(binding)),
         })
     }
 }
@@ -75,8 +76,8 @@ impl Paragraph {
 impl crate::Line {
     pub(crate) fn local_owner(&self, node: NodeId) -> NodeId {
         // Every item and inline box was checked before publishing the binding.
-        self.binding
-            .as_ref()
+        self.data
+            .binding()
             .map_or(node, |b| NodeId(node.0.wrapping_add_signed(b.delta)))
     }
 }

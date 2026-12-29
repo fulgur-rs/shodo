@@ -2,8 +2,8 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::Arc;
 
+use super::GlyphRunSource;
 use peniko::FontData;
 
 use super::{
@@ -108,7 +108,7 @@ impl Line {
 
     /// Writing mode used by this line's logical coordinates and glyph transforms.
     pub fn writing_mode(&self) -> crate::geometry::WritingMode {
-        self.data.style.writing_mode
+        self.data.style().writing_mode
     }
 
     /// One square per combined typographic character, including preserved
@@ -152,12 +152,12 @@ impl Line {
     /// Effective inline direction for paint coordinate conversion. Vertical
     /// `text-orientation: upright` uses LTR without changing inherited style.
     pub fn used_direction(&self) -> crate::geometry::Direction {
-        crate::analysis::bidi::used_root_direction(&self.data.style, &self.data.styles[0])
+        crate::analysis::bidi::used_root_direction(self.data.style(), &self.data.styles()[0])
     }
     pub fn metrics(&self) -> LineMetrics {
         let baseline = self.baseline.to_f32();
-        let (a, d) = self.data.root_font_extents_at(self.units.start as usize);
-        let over_sign = self.data.style.writing_mode.line_over_sign();
+        let (a, d) = self.data.font_extents(self.units.start as usize);
+        let over_sign = self.data.style().writing_mode.line_over_sign();
         LineMetrics {
             ascent: baseline,
             descent: self.block_size.to_f32() - baseline,
@@ -216,8 +216,7 @@ impl Line {
                         };
                         // Marks are caller-painted em boxes. Character centers
                         // divide a shared shaping cluster's advance evenly.
-                        for ((glyphs, text, _), cluster) in run.cluster_parts().zip(run.clusters())
-                        {
+                        for ((glyphs, text), cluster) in run.cluster_parts().zip(run.clusters()) {
                             if run.orientation() == crate::GlyphOrientation::Combined {
                                 if let Some(square) = self.combination_at(text.start)
                                     && square.text_range.start == text.start as usize
@@ -237,7 +236,7 @@ impl Line {
                                 continue;
                             }
                             let advance: f32 = glyphs.clone().map(|i| run.glyph(i).advance).sum();
-                            let reversed = run.record.level % 2 != self.data.base_level % 2;
+                            let reversed = run.record.level % 2 != self.data.base_level() % 2;
                             let pen = run.logical_pen(glyphs.start).to_f32();
                             let cluster_start = run.inline_start()
                                 + if reversed {
@@ -275,7 +274,7 @@ impl Line {
                     // A defensive missing-font fallback can query the catalog.
                     // Resolve it once before holding the outline cache guard.
                     let fallback_metrics = metrics.is_none().then(|| run.metrics());
-                    run.data().fonts.with_outline_bounds(
+                    run.data().fonts().with_outline_bounds(
                         run.font(),
                         run.font_size(),
                         run.normalized_coords(),
@@ -293,7 +292,7 @@ impl Line {
                                         b.x_min + (skew * b.y_min).min(skew * b.y_max),
                                         b.x_max + (skew * b.y_min).max(skew * b.y_max),
                                     );
-                                    if self.data.base_level % 2 == 1 {
+                                    if self.data.base_level() % 2 == 1 {
                                         let natural = run.natural_advance(index);
                                         (left, right) = (natural - right, natural - left);
                                     }
@@ -335,7 +334,7 @@ impl Line {
         super::construction_probe::record();
         #[cfg(test)]
         super::owner_probe::record(&para.data);
-        let data = &para.data;
+        let data: &crate::paragraph::ParagraphData = &para.data;
         let flags = match scan.reason {
             BreakReason::Forced => BreakToken::AFTER_FORCED,
             _ => 0,
@@ -405,8 +404,7 @@ impl Line {
                 })
             })),
             annotation_geometry: super::annotations::Geometry::default(),
-            data: Arc::clone(&para.data),
-            binding: para.binding.clone(),
+            data: para.data.clone(),
             break_token: BreakToken {
                 para: para.id(),
                 unit: scan.end as u32,
@@ -503,7 +501,7 @@ impl Line {
         }
         let (over, under) = self.data.root_text_box_edges(self.units.start as usize);
         // Distances from the baseline to the block-start and block-end edges.
-        let (before, after) = if self.data.style.writing_mode.line_over_is_block_end() {
+        let (before, after) = if self.data.style().writing_mode.line_over_is_block_end() {
             (under, over)
         } else {
             (over, under)
@@ -536,7 +534,7 @@ impl Line {
             return;
         }
         let (over, under) = self.data.root_text_box_edges(self.units.start as usize);
-        let after = if self.data.style.writing_mode.line_over_is_block_end() {
+        let after = if self.data.style().writing_mode.line_over_is_block_end() {
             over
         } else {
             under
@@ -552,8 +550,9 @@ impl Line {
         visible_ruby: bool,
         sat: &mut Saturation,
     ) -> (bool, Option<usize>) {
+        let data: &crate::paragraph::ParagraphData = &self.data;
         let metrics = crate::line::metrics::measure(
-            &self.data,
+            data,
             self.units.start as usize..self.units.end as usize,
             &self.fragments,
             &self.overlay_runs,
@@ -563,16 +562,16 @@ impl Line {
         );
         // Only accepted materialization needs the emphasis-free profile.
         // Candidate metric indexes continue to solve their existing profile.
-        let marked = self.data.units[self.units.start as usize..self.units.end as usize]
+        let marked = data.units[self.units.start as usize..self.units.end as usize]
             .iter()
             .any(|u| {
-                self.data.styles[self.data.items[u.item as usize].style as usize]
+                data.styles[data.items[u.item as usize].style as usize]
                     .text_emphasis
                     .is_some()
             });
         let (bare_baseline, bare_size) = if marked {
             let bare = crate::line::metrics::measure_unannotated(
-                &self.data,
+                data,
                 self.units.start as usize..self.units.end as usize,
                 &self.fragments,
                 &self.overlay_runs,
@@ -715,7 +714,7 @@ impl Line {
     pub fn baseline(&self, kind: BaselineKind) -> f32 {
         let alphabetic = self.baseline.to_f32();
         let (ascent, descent) = (self.ascent.to_f32(), self.descent.to_f32());
-        let over_sign = self.data.style.writing_mode.line_over_sign();
+        let over_sign = self.data.style().writing_mode.line_over_sign();
         match kind {
             BaselineKind::Alphabetic => alphabetic,
             BaselineKind::Central => alphabetic + over_sign * (ascent - descent) / 2.0,
@@ -731,15 +730,12 @@ impl Line {
     /// OBJECT REPLACEMENT CHARACTER. Out-of-flow anchors are transparent to
     /// white-space collapsing; atomics stop a collapsing run.
     pub fn text(&self) -> &str {
-        &self.data.text
+        self.data.text()
     }
 
     /// Mapping for this line's processed text set, when enabled at build.
     pub fn offset_mapping(&self) -> Option<&crate::mapping::OffsetMapping> {
-        match &self.binding {
-            Some(b) => b.mapping.as_ref(),
-            None => self.data.mapping.as_ref(),
-        }
+        self.data.mapping()
     }
 
     /// DOM text owners and their UTF-8 byte ranges within each source node.
@@ -796,7 +792,7 @@ impl Line {
     /// Font data of any face used by the paragraph; works without the
     /// `FontCollection`, which the line keeps alive.
     pub fn font_data(&self, id: FontId) -> Option<FontData> {
-        self.data.fonts.font_data(id)
+        self.data.fonts().font_data(id)
     }
 
     /// True when the line has no text, atomic inlines, forced breaks, or
@@ -862,7 +858,7 @@ impl Line {
                 let line_baseline = (self.baseline + self.block_shifts[index]).to_f32();
                 // The baseline is measured from the margin box's line-over
                 // edge, which is the block-end side in vertical-lr.
-                let top = if self.data.style.writing_mode.line_over_is_block_end() {
+                let top = if self.data.style().writing_mode.line_over_is_block_end() {
                     line_baseline - (height - baseline_from_top)
                 } else {
                     line_baseline - baseline_from_top
@@ -918,7 +914,7 @@ impl Line {
                 // it. On a central baseline the box is centered on it; on an
                 // alphabetic baseline its ascent lies on the line-over side,
                 // which is block-end in vertical-lr.
-                let writing_mode = self.data.style.writing_mode;
+                let writing_mode = self.data.style().writing_mode;
                 let content_top = if writing_mode
                     .is_upright(self.data.styles[info.style as usize].text_orientation)
                 {

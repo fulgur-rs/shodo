@@ -1,7 +1,7 @@
 //! Paragraphs: immutable results of `ParagraphBuilder::build`.
 
 mod binding;
-pub(crate) use binding::Binding;
+use binding::BoundParagraph;
 mod build;
 pub use build::PreparedStyle;
 #[cfg(test)]
@@ -507,8 +507,53 @@ impl ParagraphData {
 /// processed-text dataset from [`Self::text`].
 #[derive(Clone)]
 pub struct Paragraph {
-    pub(crate) binding: Option<Arc<Binding>>,
-    pub(crate) data: Arc<ParagraphData>,
+    pub(crate) data: ParagraphRepr,
+}
+
+/// Shared by paragraphs and their accepted lines. Rebinding changes ownership
+/// metadata without adding a second strong reference to every line.
+#[derive(Clone)]
+pub(crate) enum ParagraphRepr {
+    Full(Arc<ParagraphData>),
+    Bound(Arc<BoundParagraph>),
+}
+
+impl ParagraphRepr {
+    pub(crate) fn binding(&self) -> Option<&BoundParagraph> {
+        match self {
+            Self::Bound(bound) => Some(bound),
+            Self::Full(_) => None,
+        }
+    }
+
+    pub(crate) fn mapping(&self) -> Option<&OffsetMapping> {
+        match self {
+            Self::Bound(bound) => bound.mapping.as_ref(),
+            Self::Full(data) => data.mapping.as_ref(),
+        }
+    }
+}
+
+impl std::ops::Deref for ParagraphRepr {
+    type Target = Arc<ParagraphData>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Full(data) => data,
+            Self::Bound(bound) => &bound.base,
+        }
+    }
+}
+
+// Only test oracles mutate uniquely held data to force the reference path.
+#[cfg(test)]
+impl std::ops::DerefMut for ParagraphRepr {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        let Self::Full(data) = self else {
+            panic!("expected unbound paragraph")
+        };
+        data
+    }
 }
 
 /// Context-free analysis of a paragraph, ready to be shaped with a
@@ -532,8 +577,17 @@ impl fmt::Debug for Paragraph {
 }
 
 impl Paragraph {
+    pub(crate) fn from_full(data: Arc<ParagraphData>) -> Self {
+        Self {
+            data: ParagraphRepr::Full(data),
+        }
+    }
+
     pub fn id(&self) -> u64 {
-        self.binding.as_ref().map_or(self.data.id, |b| b.id)
+        match &self.data {
+            ParagraphRepr::Full(data) => data.id,
+            ParagraphRepr::Bound(bound) => bound.id,
+        }
     }
 
     /// Start line layout at the beginning of this paragraph.
@@ -571,10 +625,7 @@ impl Paragraph {
     }
 
     pub fn offset_mapping(&self) -> Option<&OffsetMapping> {
-        match &self.binding {
-            Some(b) => b.mapping.as_ref(),
-            None => self.data.mapping.as_ref(),
-        }
+        self.data.mapping()
     }
 
     /// The processed text (after white-space collapsing).
