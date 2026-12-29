@@ -126,19 +126,30 @@ fn classify_character(ch: char, gc: GeneralCategory, chinese: bool) -> Class {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Node {
+    depth: u32,
+    // Boundary tests compare ancestor prefixes. Hanging only needs to
+    // know whether any cloned edge blocks that side back to the root.
+    left: u32,
+    right: u32,
+    blocks_left: bool,
+    blocks_right: bool,
+    has_content: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Tree {
-    depth: Vec<u32>,
+    nodes: Vec<Node>,
     jumps: Vec<Vec<usize>>,
-    left: Vec<u32>,
-    right: Vec<u32>,
-    hang_left: Vec<u32>,
-    hang_right: Vec<u32>,
     item_nodes: Vec<u32>,
-    pub(super) has_content: Vec<bool>,
 }
 
 impl Tree {
+    pub(super) fn has_content(&self, node: usize) -> bool {
+        self.nodes[node].has_content
+    }
+
     pub(super) fn item_node(&self, item: usize) -> u32 {
         if self.item_nodes.is_empty() {
             0
@@ -154,18 +165,25 @@ impl Tree {
             return true;
         }
         if left {
-            self.hang_left[node] == 0
+            !self.nodes[node].blocks_left
         } else {
-            self.hang_right[node] == 0
+            !self.nodes[node].blocks_right
         }
     }
     pub(super) fn unobstructed(&self, left: usize, right: usize) -> bool {
+        self.unobstructed_ancestor(left, right).is_some()
+    }
+
+    fn unobstructed_ancestor(&self, left: usize, right: usize) -> Option<usize> {
         if left == right {
-            return true;
+            return Some(left);
         }
         let common = self.common(left, right);
-        self.right[left] == self.right[common] && self.left[right] == self.left[common]
+        (self.nodes[left].right == self.nodes[common].right
+            && self.nodes[right].left == self.nodes[common].left)
+            .then_some(common)
     }
+
     pub(crate) fn build(data: &ParagraphData) -> Self {
         // Without inline boxes every item belongs to the root, which has no
         // edges. Only non-root nodes are queried for content.
@@ -174,20 +192,17 @@ impl Tree {
         }
         let n = data.boxes.len() + 1;
         let mut tree = Self {
-            depth: vec![0; n],
+            nodes: Vec::with_capacity(n),
             jumps: vec![vec![0; n]],
-            left: vec![0; n],
-            right: vec![0; n],
-            hang_left: vec![0; n],
-            hang_right: vec![0; n],
             item_nodes: vec![0; data.items.len()],
-            has_content: vec![false; n],
         };
+        tree.nodes.push(Node::default()); // Root.
+        let mut max_depth = 0;
         for (i, b) in data.boxes.iter().enumerate() {
             let node = i + 1;
             let parent = b.parent.map_or(0, |p| p as usize + 1);
             tree.jumps[0][node] = parent;
-            tree.depth[node] = tree.depth[parent] + 1;
+            let parent = tree.nodes[parent];
             let e = b.edges;
             let start = [
                 e.margin.inline_start,
@@ -204,16 +219,20 @@ impl Tree {
             .iter()
             .any(|v| *v != 0.0);
             let rtl = data.styles[b.style as usize].direction == Direction::Rtl;
-            tree.left[node] = tree.left[parent] + u32::from(if rtl { end } else { start });
-            tree.right[node] = tree.right[parent] + u32::from(if rtl { start } else { end });
             let cloned = data.styles[b.style as usize].box_decoration_break
                 == crate::style::BoxDecorationBreak::Clone;
             let hang_start = cloned && super::quirk::start_edge(data, i as u32);
             let hang_end = cloned && super::quirk::end_edge(data, i as u32);
-            tree.hang_left[node] =
-                tree.hang_left[parent] + u32::from(if rtl { hang_end } else { hang_start });
-            tree.hang_right[node] =
-                tree.hang_right[parent] + u32::from(if rtl { hang_start } else { hang_end });
+            let depth = parent.depth + 1;
+            max_depth = max_depth.max(depth);
+            tree.nodes.push(Node {
+                depth,
+                left: parent.left + u32::from(if rtl { end } else { start }),
+                right: parent.right + u32::from(if rtl { start } else { end }),
+                blocks_left: parent.blocks_left || if rtl { hang_end } else { hang_start },
+                blocks_right: parent.blocks_right || if rtl { hang_start } else { hang_end },
+                has_content: false,
+            });
         }
         let mut current = 0u32;
         let mut next_box = 1u32;
@@ -242,13 +261,13 @@ impl Tree {
                 ItemKind::Atomic { .. } | ItemKind::Tab => true,
                 _ => false,
             };
-            tree.has_content[current as usize] |= content;
+            tree.nodes[current as usize].has_content |= content;
         }
         for node in (1..n).rev() {
-            tree.has_content[tree.jumps[0][node]] |= tree.has_content[node];
+            let parent = tree.jumps[0][node];
+            tree.nodes[parent].has_content |= tree.nodes[node].has_content;
         }
-        let max = tree.depth.iter().copied().max().unwrap_or(0);
-        while (1u64 << tree.jumps.len()) <= u64::from(max) {
+        while (1u64 << tree.jumps.len()) <= u64::from(max_depth) {
             let previous = tree.jumps.last().unwrap();
             tree.jumps
                 .push(previous.iter().map(|p| previous[*p]).collect());
@@ -260,10 +279,10 @@ impl Tree {
         if a == b {
             return a;
         }
-        if self.depth[a] < self.depth[b] {
+        if self.nodes[a].depth < self.nodes[b].depth {
             std::mem::swap(&mut a, &mut b);
         }
-        let difference = self.depth[a] - self.depth[b];
+        let difference = self.nodes[a].depth - self.nodes[b].depth;
         for (level, jumps) in self.jumps.iter().enumerate() {
             if difference & (1 << level) != 0 {
                 a = jumps[a];
@@ -320,13 +339,7 @@ fn boundary_style(data: &ParagraphData, a: Edge, b: Edge) -> Option<usize> {
     let tree = &data.spacing_tree;
     let left = a.box_node as usize;
     let right = b.box_node as usize;
-    if left == 0 && right == 0 {
-        return Some(0);
-    }
-    let common = tree.common(left, right);
-    if tree.right[left] != tree.right[common] || tree.left[right] != tree.left[common] {
-        return None;
-    }
+    let common = tree.unobstructed_ancestor(left, right)?;
     Some(if common == 0 {
         0
     } else {
@@ -456,7 +469,7 @@ pub(crate) fn initialize(data: &mut ParagraphData, warnings: &mut crate::limits:
             let candidate = &data.items[marker];
             if matches!(candidate.kind, crate::analysis::ItemKind::OpenInline { .. }) {
                 let node = data.spacing_tree.item_node(marker) as usize;
-                if node != 0 && !data.spacing_tree.has_content[node] {
+                if node != 0 && !data.spacing_tree.has_content(node) {
                     let edges = data.boxes[node - 1].edges;
                     if [
                         edges.margin.inline_start,
