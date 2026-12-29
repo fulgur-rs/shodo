@@ -522,7 +522,9 @@ pub(crate) enum ParagraphRepr {
 
 impl ParagraphRepr {
     pub(crate) fn compact(&self) -> Option<&compact::CompactParagraph> {
-        match self {
+        // Only an original paragraph is eligible for rebinding.
+        let base = self.binding().map_or(self, |b| &b.base);
+        match base {
             Self::Compact(data) => Some(data),
             _ => None,
         }

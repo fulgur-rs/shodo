@@ -214,6 +214,15 @@ impl Paragraph {
         atomics: &AtomicSizes,
         retention: cache::Retention,
     ) -> LineResult {
+        if let Some(data) = self.data.compact()
+            && *options == LineOptions::default()
+            && constraint.break_plan.is_none()
+            && constraint.max_graphemes.is_none()
+            && constraint.external_metrics.is_none()
+            && let Some(result) = data.next_line(self, cx, token, constraint)
+        {
+            return result;
+        }
         self.next_line_finalized::<trial::Full>(cx, token, options, constraint, atomics, retention)
     }
 

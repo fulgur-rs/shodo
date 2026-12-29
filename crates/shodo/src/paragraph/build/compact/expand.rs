@@ -53,23 +53,6 @@ impl CompactParagraph {
         }
     }
 
-    fn glyph_store(&self) -> GlyphStore {
-        let mut offsets = Vec::new();
-        for &(i, value) in &self.offsets {
-            offsets.resize(i as usize, [LayoutUnit::ZERO; 2]);
-            offsets.push(value);
-        }
-        GlyphStore {
-            id: self.glyphs.iter().map(|g| g.id).collect(),
-            advance: self.glyphs.iter().map(|g| g.advance).collect(),
-            pen: self.glyphs.iter().map(|g| g.pen).collect(),
-            cluster: self.glyphs.iter().map(|g| g.cluster.into()).collect(),
-            flags: self.glyphs.iter().map(|g| g.flags).collect(),
-            offsets,
-            ..Default::default()
-        }
-    }
-
     fn expand(&self) -> ParagraphData {
         let len = self.text.len() as u32;
         let items = vec![Item {
@@ -97,7 +80,7 @@ impl CompactParagraph {
                 })
                 .collect(),
         );
-        let glyphs = self.glyph_store();
+        let glyphs = shape::glyph_store(&self.glyphs, &self.offsets);
         let UnitList { units, boxes } = build_units(
             &self.text,
             &items,

@@ -1,5 +1,5 @@
 //! Layout annotation reservations, separate from paint overflow.
-use super::Line;
+use super::{GlyphRunSource, Line};
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::line::fragments::{GlyphSource, RecordKind};
 use crate::shape::orientation::RunOrientation;
@@ -230,6 +230,18 @@ impl Line {
             let end = self.baseline.add(after, sat);
             content = Some(content.map_or((start, end), |(a, b)| (a.min(start), b.max(end))));
         }
+        let size = LayoutUnit::from_f32_round(data.style_metrics[0].size, sat);
+        self.finish_annotations(content, annotation, root_strut, size, sat);
+    }
+
+    pub(crate) fn finish_annotations(
+        &mut self,
+        content: Option<(LayoutUnit, LayoutUnit)>,
+        annotation: [Option<LayoutUnit>; 2],
+        root_strut: bool,
+        size: LayoutUnit,
+        sat: &mut Saturation,
+    ) {
         let g = &mut self.annotation_geometry;
         let mut content = content.unwrap_or((self.baseline, self.baseline));
         if let Some(edge) = annotation[0] {
@@ -238,7 +250,6 @@ impl Line {
         if let Some(edge) = annotation[1] {
             content.1 = content.1.max(edge);
         }
-        let size = LayoutUnit::from_f32_round(data.style_metrics[0].size, sat);
         if root_strut && content.1.sub(content.0, sat) < size {
             let leading = g.end.sub(g.start, sat).sub(size, sat).max(LayoutUnit::ZERO);
             let half = LayoutUnit::from_raw(leading.raw() / 2);
@@ -257,7 +268,7 @@ impl Line {
                 edge.sub(g.end, sat).max(LayoutUnit::ZERO)
             }),
         ];
-        let mode = data.style.writing_mode;
+        let mode = self.data.style().writing_mode;
         let (over, under) = mode.over_under_to_block((overflow[0], overflow[1]));
         g.overflow = [over, under];
         g.content = content;
@@ -284,7 +295,7 @@ impl Line {
         ];
         let (over, under) = self
             .data
-            .style
+            .style()
             .writing_mode
             .over_under_to_block((space[0], space[1]));
         g.space = [over, under];

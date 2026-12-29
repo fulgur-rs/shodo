@@ -88,6 +88,22 @@ pub(crate) const ALLOWED: u8 = 8;
 pub(crate) const AUTOSPACE: u8 = 16;
 
 impl CompactParagraph {
+    pub(crate) fn source_at(&self, node: NodeId, byte: u32) -> TextSource {
+        match self.source {
+            TextSource::Dom { offset, .. } => TextSource::Dom {
+                node,
+                offset: offset.saturating_add(byte),
+            },
+            TextSource::Generated { .. } => TextSource::Generated { node },
+        }
+    }
+
+    pub(crate) fn glyph_index(&self, i: usize) -> u32 {
+        self.clusters
+            .get(i)
+            .map_or(self.glyphs.len() as u32, |c| u32::from(c.first))
+    }
+
     pub(crate) fn byte(&self, i: usize) -> u32 {
         self.clusters.get(i).map_or(self.text.len() as u32, |c| {
             self.glyphs[c.first as usize].cluster.into()
@@ -192,6 +208,7 @@ impl Root {
         let mut glyph = 0;
         let mut run = 0;
         let mut any_unsafe = false;
+        let mut has_gap = false;
         let mut total = LayoutUnit::ZERO;
         let mut prev = autospace::Class::Other;
         let chinese = autospace::chinese(s.lang.as_deref());
@@ -229,6 +246,7 @@ impl Root {
                 );
                 if autospace::inter_script(prev, class, s.text_autospace) {
                     clusters.last_mut()?.flags |= AUTOSPACE;
+                    has_gap = true;
                     total = total.add(autospace, &mut sat);
                 }
                 prev = class;
@@ -294,7 +312,7 @@ impl Root {
             glyphs: output.glyphs.into_boxed_slice(),
             offsets: output.offsets.into_boxed_slice(),
             clusters: clusters.into_boxed_slice(),
-            autospace,
+            autospace: if has_gap { autospace } else { LayoutUnit::ZERO },
             total_advance: total,
             visible_advance: total,
             any_unsafe,

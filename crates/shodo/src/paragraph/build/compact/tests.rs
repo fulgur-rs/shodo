@@ -174,6 +174,7 @@ fn adding_a_preferred_face_cannot_change_an_existing_paragraph() {
         .font_families
         .insert(0, FontFamily::Named("Preferred".into()));
     let (p, reference) = pair(&style, &fonts, dom(), "Item name 00000");
+    let (wrapped, original) = pair(&style, &fonts, dom(), "A. V A. T");
     let id = p.data.compact().unwrap().face.id;
     let new = fonts
         .register_face(
@@ -187,6 +188,8 @@ fn adding_a_preferred_face_cannot_change_an_existing_paragraph() {
         .unwrap();
     assert_ne!(new, id);
     assert!(p.font_is_stale());
+    assert!(wrapped.try_rebind_nodes(Some).is_none());
+    layout::check_lines(&wrapped, &original, &[0., 10., 37., 300.]);
     let (fresh, _) = pair(&style, &fonts, dom(), p.text());
     assert_eq!(fresh.data.compact().unwrap().face.id, new);
     check(&p, &reference);
@@ -455,3 +458,5 @@ fn spacing_scripts_and_breaks_match_across_short_runs() {
     }
     assert!(n > 0);
 }
+
+mod layout;

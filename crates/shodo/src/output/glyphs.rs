@@ -121,6 +121,9 @@ impl<'a> GlyphRunView<'a> {
         use crate::mapping::{Affinity, TextOrigin};
         use crate::node::TextSource;
         let node = self.node()?;
+        if let Some(c) = self.data().compact() {
+            return Some(c.source_at(node, self.text.0));
+        }
         match self
             .line
             .offset_mapping()?
@@ -514,8 +517,10 @@ impl<'a> GlyphRunView<'a> {
         let store = self.store();
         self.cluster_parts().map(move |(glyphs, text)| {
             #[cfg(test)]
-            data.cluster_queries
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if data.compact().is_none() {
+                data.cluster_queries
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             let source = data
                 .text()
                 .get(text.start as usize..text.end as usize)
