@@ -193,16 +193,19 @@ impl Tree {
         let n = data.boxes.len() + 1;
         let mut tree = Self {
             nodes: Vec::with_capacity(n),
-            jumps: vec![vec![0; n]],
+            jumps: Vec::new(),
             item_nodes: vec![0; data.items.len()],
         };
         tree.nodes.push(Node::default()); // Root.
+        let parent_of = |node: usize| {
+            if node == 0 {
+                return 0;
+            }
+            data.boxes[node - 1].parent.map_or(0, |p| p as usize + 1)
+        };
         let mut max_depth = 0;
         for (i, b) in data.boxes.iter().enumerate() {
-            let node = i + 1;
-            let parent = b.parent.map_or(0, |p| p as usize + 1);
-            tree.jumps[0][node] = parent;
-            let parent = tree.nodes[parent];
+            let parent = tree.nodes[parent_of(i + 1)];
             let e = b.edges;
             let start = [
                 e.margin.inline_start,
@@ -244,7 +247,7 @@ impl Tree {
                     next_box += 1;
                 }
                 ItemKind::CloseInline => {
-                    current = tree.jumps[0][current as usize] as u32;
+                    current = parent_of(current as usize) as u32;
                 }
                 _ => {}
             }
@@ -264,10 +267,17 @@ impl Tree {
             tree.nodes[current as usize].has_content |= content;
         }
         for node in (1..n).rev() {
-            let parent = tree.jumps[0][node];
+            let parent = parent_of(node);
             tree.nodes[parent].has_content |= tree.nodes[node].has_content;
         }
-        while (1u64 << tree.jumps.len()) <= u64::from(max_depth) {
+        // Distinct nodes in a flat tree always meet at the root.
+        if max_depth <= 1 {
+            return tree;
+        }
+        let levels = max_depth.ilog2() as usize + 1;
+        tree.jumps.reserve_exact(levels);
+        tree.jumps.push((0..n).map(parent_of).collect());
+        while tree.jumps.len() < levels {
             let previous = tree.jumps.last().unwrap();
             tree.jumps
                 .push(previous.iter().map(|p| previous[*p]).collect());
@@ -278,6 +288,9 @@ impl Tree {
     pub(super) fn common(&self, mut a: usize, mut b: usize) -> usize {
         if a == b {
             return a;
+        }
+        if self.jumps.is_empty() {
+            return 0;
         }
         if self.nodes[a].depth < self.nodes[b].depth {
             std::mem::swap(&mut a, &mut b);
