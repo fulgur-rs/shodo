@@ -710,7 +710,7 @@ impl EdgeShapeCache {
 /// candidate count. Cap the bytes requested per `next_line` or `intrinsic_sizes`
 /// call at this many windows; beyond it shared glyphs are kept and a warning is
 /// emitted. First-line intrinsic passes share this cap.
-const EDGE_RESHAPE_LINE_WINDOWS: u64 = 64;
+pub(super) const EDGE_RESHAPE_LINE_WINDOWS: u64 = 64;
 
 /// Charge a request against the current operation's reshape budget, whether or
 /// not the cache can answer it, so the outcome never depends on what an earlier

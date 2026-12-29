@@ -206,7 +206,7 @@ fn after_context(scalars: &[Scalar]) -> ShapeContext {
     ShapeContext::from_chars(scalars.iter().map(|s| s.c))
 }
 
-fn font_query(s: &InlineStyle) -> FontQuery {
+pub(crate) fn font_query(s: &InlineStyle) -> FontQuery {
     FontQuery {
         families: s.font_families.clone(),
         weight: s.font_weight,
@@ -220,7 +220,7 @@ fn font_query(s: &InlineStyle) -> FontQuery {
     .normalized()
 }
 
-fn font_selector<'a>(
+pub(crate) fn font_selector<'a>(
     fonts: &'a FontCollection,
     query: &'a FontQuery,
 ) -> impl FnMut([u8; 4], &mut FontCluster<'_>) -> Option<std::sync::Arc<FontMatch>> + 'a {

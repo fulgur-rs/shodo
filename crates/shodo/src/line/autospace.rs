@@ -11,7 +11,7 @@ use icu_properties::{
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Class {
+pub(crate) enum Class {
     #[default]
     Other,
     Ideograph,
@@ -21,7 +21,7 @@ pub(super) enum Class {
 
 /// Whether a BCP 47 tag is a Chinese language: the `zh` macrolanguage or
 /// one of its ISO 639-3 member languages (UTR #59 Conditional resolution).
-pub(super) fn chinese(language: Option<&str>) -> bool {
+pub(crate) fn chinese(language: Option<&str>) -> bool {
     const MEMBERS: [&str; 17] = [
         "zh", "cdo", "cjy", "cmn", "cnp", "cpx", "csp", "czh", "czo", "gan", "hak", "hsn", "lzh",
         "mnp", "nan", "wuu", "yue",
@@ -48,7 +48,7 @@ fn conditional(ch: char, gc: GeneralCategory) -> bool {
 
 /// `chinese` is the character's own content language; under it UTR #59
 /// Conditional punctuation is spaced like a non-ideographic letter.
-pub(super) fn classify(
+pub(crate) fn classify(
     ch: char,
     gc: GeneralCategory,
     mode: WritingMode,
@@ -314,23 +314,33 @@ impl Tree {
     }
 }
 
+pub(crate) fn inter_script(a: Class, b: Class, spacing: TextAutospace) -> bool {
+    let (alpha, numeric, _) = classes(spacing);
+    let other = beside_ideograph(a, b);
+    (other == Class::Letter && alpha) || (other == Class::Digit && numeric)
+}
+
+fn beside_ideograph(a: Class, b: Class) -> Class {
+    match (a, b) {
+        (Class::Ideograph, other) | (other, Class::Ideograph) => other,
+        _ => Class::Other,
+    }
+}
+
 /// Arguments are in physical left→right visual order, independent of block
 /// direction. Prefix edge counts prevent a repeated ancestor walk per gap.
 pub(super) fn gap(data: &ParagraphData, a: Edge, b: Edge, blocked: bool) -> i64 {
     if blocked {
         return 0;
     }
-    let other = match (a.class, b.class) {
-        (Class::Ideograph, other) | (other, Class::Ideograph) => other,
-        _ => Class::Other,
-    };
+    let other = beside_ideograph(a.class, b.class);
     if !matches!(other, Class::Letter | Class::Digit) && data.autospace_spaces.is_empty() {
         return 0;
     }
     let style = boundary_style(data, a, b);
     let Some(style) = style else { return 0 };
-    let (alpha, numeric, punctuation) = classes(data.styles[style].text_autospace);
-    let inter_script = (other == Class::Letter && alpha) || (other == Class::Digit && numeric);
+    let spacing = data.styles[style].text_autospace;
+    let (_, _, punctuation) = classes(spacing);
     let amount = if punctuation && let Some(space) = french_space(data, a, b) {
         let (word, narrow) = data.autospace_spaces[style];
         if space {
@@ -338,7 +348,7 @@ pub(super) fn gap(data: &ParagraphData, a: Edge, b: Edge, blocked: bool) -> i64 
         } else {
             word + data.styles[style].used_word_spacing(data.style_metrics[style].space)
         }
-    } else if inter_script {
+    } else if inter_script(a.class, b.class, spacing) {
         data.style_metrics[style].ic * 0.125
     } else {
         0.0

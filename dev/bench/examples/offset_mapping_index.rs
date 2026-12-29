@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 mod node {
-    pub use shodo::node::NodeId;
+    pub use shodo::node::{NodeId, TextSource};
 }
 
 mod limits {

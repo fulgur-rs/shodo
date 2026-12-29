@@ -97,7 +97,7 @@ pub(crate) enum BidiPlan {
     Resolve,
 }
 
-fn classify(c: char) -> BidiPlan {
+pub(crate) fn classify(c: char) -> BidiPlan {
     use BidiClass::*;
     use BidiPlan::*;
     if c.is_ascii() {

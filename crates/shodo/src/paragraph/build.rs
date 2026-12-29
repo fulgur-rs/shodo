@@ -3,6 +3,7 @@
 use super::*;
 
 mod analysis_cost;
+pub(crate) mod compact;
 mod paint_reuse;
 mod prepared;
 
@@ -948,25 +949,7 @@ fn build_data(
         (Input::Shared(style), Input::Shared(styles)) => (style, styles),
         _ => unreachable!("root and table always travel together"),
     };
-    let data = ParagraphData {
-        ruby: Default::default(),
-        #[cfg(test)]
-        spacing_setup_visits: Default::default(),
-        #[cfg(test)]
-        baseline_queries: Default::default(),
-        #[cfg(test)]
-        cluster_queries: Default::default(),
-        #[cfg(test)]
-        cursor_queries: Default::default(),
-        #[cfg(test)]
-        window_queries: Default::default(),
-        #[cfg(test)]
-        edge_shape_calls: Default::default(),
-        #[cfg(test)]
-        edge_shape_bytes: Default::default(),
-        first_line: None,
-        edge_template: None,
-        edge_basis: 0.0,
+    let data = Shaped {
         source_spans: processed.source_spans,
         id,
         style,
@@ -980,21 +963,7 @@ fn build_data(
         root_font_extents,
         root_line_extents,
         block_struts,
-        autospace_spaces: Vec::new(),
-        unit_spacing: Vec::new(),
-        spacing_summaries: Default::default(),
-        width_index: None,
-        punctuation: Vec::new(),
-        last_content_unit: None,
-        internal_autospace_gaps: Vec::new(),
-        needs_spacing: true,
-        spacing_tree: Default::default(),
         glyphs,
-        separate_clusters: Vec::new(),
-        glyph_clusters: Vec::new(),
-        selectable_clusters: Vec::new(),
-        shaping_barriers: Vec::new(),
-        floats: Vec::new(),
         runs,
         shape_items: shape_items_input,
         shape_features,
@@ -1008,10 +977,113 @@ fn build_data(
         fonts: fonts.clone(),
         generations: fonts.generations(),
         font_layer: fonts.layer_handle(),
-        warnings: Vec::new(),
         baselines,
-    };
+    }
+    .into_data();
     Ok(data)
+}
+
+/// Inputs to finalization, whether produced by the analyzer or restored
+/// from a compact paragraph. Keep the empty indexes, counters and other
+/// defaults in one place.
+struct Shaped {
+    source_spans: Vec<crate::mapping::TransformSpan>,
+    id: u64,
+    style: Arc<ParagraphStyle>,
+    limits: Arc<Limits>,
+    text: String,
+    items: Vec<Item>,
+    styles: Arc<Vec<InlineStyle>>,
+    combine_spans: Vec<crate::analysis::combine::CombineSpan>,
+    combine_geometry: crate::analysis::combine::Geometry,
+    style_metrics: Vec<crate::line::font_metrics::StyleMetrics>,
+    root_font_extents: (f32, f32),
+    root_line_extents: (f32, f32),
+    block_struts: Vec<BlockStrut>,
+    glyphs: GlyphStore,
+    runs: Vec<ShapedRun>,
+    shape_items: Vec<crate::analysis::itemize::ShapeItem>,
+    shape_features: crate::shape::FeatureSets,
+    breaks: crate::analysis::breaks::BreakAnalysis,
+    units: Vec<Unit>,
+    boxes: Vec<InlineBoxInfo>,
+    clone_widths: Vec<[crate::line::decoration::CloneWidth; 2]>,
+    base_level: u8,
+    bidi_paragraphs: Vec<BidiParagraph>,
+    mapping: Option<OffsetMapping>,
+    fonts: FontCollection,
+    generations: (u64, Option<u64>),
+    font_layer: WeakFontLayer,
+    baselines: HashMap<NodeId, BaselineKind>,
+}
+
+impl Shaped {
+    #[inline]
+    fn into_data(self) -> ParagraphData {
+        ParagraphData {
+            ruby: Default::default(),
+            #[cfg(test)]
+            spacing_setup_visits: Default::default(),
+            #[cfg(test)]
+            baseline_queries: Default::default(),
+            #[cfg(test)]
+            cluster_queries: Default::default(),
+            #[cfg(test)]
+            cursor_queries: Default::default(),
+            #[cfg(test)]
+            window_queries: Default::default(),
+            #[cfg(test)]
+            edge_shape_calls: Default::default(),
+            #[cfg(test)]
+            edge_shape_bytes: Default::default(),
+            first_line: None,
+            edge_template: None,
+            edge_basis: 0.0,
+            source_spans: self.source_spans,
+            id: self.id,
+            style: self.style,
+            limits: self.limits,
+            text: self.text,
+            items: self.items,
+            styles: self.styles,
+            combine_spans: self.combine_spans,
+            combine_geometry: self.combine_geometry,
+            style_metrics: self.style_metrics,
+            root_font_extents: self.root_font_extents,
+            root_line_extents: self.root_line_extents,
+            block_struts: self.block_struts,
+            autospace_spaces: Vec::new(),
+            unit_spacing: Vec::new(),
+            spacing_summaries: Default::default(),
+            width_index: None,
+            punctuation: Vec::new(),
+            last_content_unit: None,
+            internal_autospace_gaps: Vec::new(),
+            needs_spacing: true,
+            spacing_tree: Default::default(),
+            glyphs: self.glyphs,
+            separate_clusters: Vec::new(),
+            glyph_clusters: Vec::new(),
+            selectable_clusters: Vec::new(),
+            shaping_barriers: Vec::new(),
+            floats: Vec::new(),
+            runs: self.runs,
+            shape_items: self.shape_items,
+            shape_features: self.shape_features,
+            breaks: self.breaks,
+            units: self.units,
+            boxes: self.boxes,
+            clone_widths: self.clone_widths,
+            base_level: self.base_level,
+            bidi_paragraphs: self.bidi_paragraphs,
+            mapping: self.mapping,
+            fonts: self.fonts,
+            generations: self.generations,
+            font_layer: self.font_layer,
+            warnings: Vec::new(),
+            baselines: self.baselines,
+        }
+    }
 }
 
 /// Normal-set grapheme cuts where a first line built from `alternate` can

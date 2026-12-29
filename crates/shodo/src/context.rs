@@ -62,6 +62,7 @@ pub struct LayoutContext {
     /// The style and limits of the paragraph built last, shared with the
     /// next paragraph that is given the same ones.
     pub(crate) paragraph_inputs: crate::paragraph::SharedInputs,
+    pub(crate) compact: crate::paragraph::compact::Scratch,
     /// Admit every ruby probe: tests that sweep every range of a paragraph
     /// in one operation (not a layout call) check reuse exactness alone.
     #[cfg(test)]
@@ -267,6 +268,7 @@ impl LayoutContext {
         // Release it conservatively on any explicit shrink.
         self.completed = None;
         self.paragraph_inputs = Default::default();
+        self.compact = Default::default();
         self.ruby_ranges = Default::default();
         self.ruby_memo = Default::default();
         self.edge_shapes.clear();

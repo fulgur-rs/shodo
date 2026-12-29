@@ -307,3 +307,18 @@ fn complex_scratch(text: &str, word: bool) -> u64 {
         sum.saturating_add(bytes)
     })
 }
+
+/// Upper bound for one untransformed horizontal item, one normal break
+/// profile and SingleLtr. No source cuts, combine spans or ruby bases.
+/// A scalar takes at least one byte. Use the larger ICU scratch allowance
+/// for every scalar so admission needs no second property walk.
+pub(super) fn single_bound(bytes: u64) -> u64 {
+    let boundary = 4 * size_of::<u32>() as u64 + size_of::<breaks::BreakOpportunity>() as u64;
+    let raw = bytes + 3 * crate::logical::WORD;
+    let per_byte = 2
+        + breaks::PROJECTION_SCALAR_BYTES
+        + boundary
+        + size_of::<crate::analysis::bidi::BidiParagraph>() as u64
+        + SA_SCRATCH_PER_SCALAR.max(DICTIONARY_SCRATCH_PER_SCALAR);
+    raw + breaks::PROFILE_BYTES + boundary + bytes * per_byte
+}

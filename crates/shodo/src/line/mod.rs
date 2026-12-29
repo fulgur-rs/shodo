@@ -4,6 +4,7 @@ use crate::context::count;
 mod align;
 pub(crate) mod autospace;
 pub(crate) mod cache;
+mod compact;
 pub(crate) mod completed;
 pub(crate) mod decoration;
 pub(crate) mod font_metrics;

@@ -4,6 +4,7 @@ mod binding;
 use binding::BoundParagraph;
 mod build;
 pub use build::PreparedStyle;
+pub(crate) use build::compact;
 #[cfg(test)]
 mod edge_percent_tests;
 #[cfg(test)]
@@ -515,14 +516,22 @@ pub struct Paragraph {
 #[derive(Clone)]
 pub(crate) enum ParagraphRepr {
     Full(Arc<ParagraphData>),
+    Compact(Arc<compact::CompactParagraph>),
     Bound(Arc<BoundParagraph>),
 }
 
 impl ParagraphRepr {
+    pub(crate) fn compact(&self) -> Option<&compact::CompactParagraph> {
+        match self {
+            Self::Compact(data) => Some(data),
+            _ => None,
+        }
+    }
+
     pub(crate) fn binding(&self) -> Option<&BoundParagraph> {
         match self {
             Self::Bound(bound) => Some(bound),
-            Self::Full(_) => None,
+            Self::Full(_) | Self::Compact(_) => None,
         }
     }
 
@@ -530,6 +539,7 @@ impl ParagraphRepr {
         match self {
             Self::Bound(bound) => bound.mapping.as_ref(),
             Self::Full(data) => data.mapping.as_ref(),
+            Self::Compact(data) => Some(data.mapping()),
         }
     }
 }
@@ -540,6 +550,7 @@ impl std::ops::Deref for ParagraphRepr {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Full(data) => data,
+            Self::Compact(data) => data.full(),
             Self::Bound(bound) => &bound.base,
         }
     }
@@ -571,7 +582,7 @@ impl fmt::Debug for Paragraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Paragraph")
             .field("id", &self.id())
-            .field("text", &self.data.text)
+            .field("text", &self.text())
             .finish()
     }
 }
@@ -586,6 +597,7 @@ impl Paragraph {
     pub fn id(&self) -> u64 {
         match &self.data {
             ParagraphRepr::Full(data) => data.id,
+            ParagraphRepr::Compact(data) => data.id,
             ParagraphRepr::Bound(bound) => bound.id,
         }
     }
@@ -605,23 +617,36 @@ impl Paragraph {
     /// (shared layer, document layer) font generations at build time. If
     /// the collection's current generations differ, rebuild the paragraph.
     pub fn font_generations(&self) -> (u64, Option<u64>) {
-        self.data.generations
+        self.data
+            .compact()
+            .map_or_else(|| self.data.generations, |data| data.generations)
     }
 
     /// The font layer this paragraph was built with. Compare its ID with a
     /// collection's [`FontCollection::layer_handle`] when checking whether a
     /// paragraph belongs to that collection.
     pub fn font_layer_handle(&self) -> WeakFontLayer {
-        self.data.font_layer.clone()
+        self.data.compact().map_or_else(
+            || self.data.font_layer.clone(),
+            |data| data.font_layer.clone(),
+        )
     }
 
     /// Whether either font layer has changed since this paragraph was built.
     pub fn font_is_stale(&self) -> bool {
-        self.data.fonts.generations() != self.data.generations
+        let fonts = self
+            .data
+            .compact()
+            .map_or_else(|| &self.data.fonts, |data| &data.fonts);
+        fonts.generations() != self.font_generations()
     }
 
     pub fn warnings(&self) -> &[Warning] {
-        &self.data.warnings
+        if self.data.compact().is_some() {
+            &[]
+        } else {
+            &self.data.warnings
+        }
     }
 
     pub fn offset_mapping(&self) -> Option<&OffsetMapping> {
@@ -634,7 +659,9 @@ impl Paragraph {
     /// OBJECT REPLACEMENT CHARACTER. Out-of-flow anchors are transparent to
     /// white-space collapsing; atomics stop a collapsing run.
     pub fn text(&self) -> &str {
-        &self.data.text
+        self.data
+            .compact()
+            .map_or_else(|| self.data.text.as_str(), |data| &*data.text)
     }
 
     /// Which baseline of atomic inline `node` the caller must supply in
