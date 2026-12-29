@@ -26,15 +26,6 @@
 //!    its text, styles or font dependencies change.
 //! 5. Read line text or render [`Line::fragments`].
 //!
-//! To measure text, read [`Paragraph::intrinsic_sizes`]; its `max_content`
-//! is the width of the text on one line. To render with your own backend,
-//! read each [`Fragment::GlyphRun`]: a [`GlyphRunView`] gives the font bytes
-//! ([`GlyphRunView::font_data`]), glyph IDs and positions
-//! ([`GlyphRunView::glyphs`], [`GlyphRunView::physical_origin`]) and the
-//! used size, so nothing is shaped twice and the measured width matches the
-//! drawn glyphs. The repository's `crates/shodo/examples/glyph_export.rs`
-//! measures a label and writes it as SVG.
-//!
 //! This complete example lays out styled text at a fixed width:
 //!
 //! ```
@@ -85,6 +76,40 @@
 //! Use [`Paragraph::next_line`] for changing widths, height constraints or
 //! caller-managed floats. Slice each line's own text as above: first-line
 //! transforms can make [`Line::text`] differ from [`Paragraph::text`].
+//!
+//! # Measuring and rendering
+//!
+//! Choose a measurement based on whether you already know the available
+//! inline size (width in horizontal writing, height in vertical writing).
+//!
+//! | Task | API |
+//! | --- | --- |
+//! | Size a container before wrapping | [`Paragraph::intrinsic_sizes`] returns [`IntrinsicSizes`]. Forced breaks still apply to `max_content`. |
+//! | Find the widest line advance at a given width | [`Paragraph::max_inline_size`] |
+//! | Measure only the first line at a given width | [`Paragraph::first_line_advance`] |
+//! | Inspect lines you already laid out | [`Line::inline_size`] for content and [`Line::block_size`] for the distance to the next line |
+//!
+//! To draw text without reshaping it, visit each [`Fragment::GlyphRun`] in
+//! [`Line::fragments`]. A [`GlyphRunView`] provides the used size, font bytes
+//! ([`GlyphRunView::font_data`]), glyph IDs and positions ([`GlyphRunView::glyphs`],
+//! [`GlyphRunView::physical_origin`]). The repository's
+//! `crates/shodo/examples/glyph_export.rs` measures a label and writes it as SVG.
+//!
+//! For pointer and caret queries, build a [`hit::LineLayout`] from the lines.
+//! [`hit::HitResult::position`] refers to processed text. Use
+//! [`hit::HitResult::origin`] to locate the corresponding input.
+//!
+//! # Cargo features
+//!
+//! | Feature | Default | Effect |
+//! | --- | --- | --- |
+//! | `system-fonts` | On | Discover installed fonts on supported native platforms. |
+//! | `web-fonts` | On | Decode WOFF and WOFF2 bytes supplied by the caller. |
+//! | `complex-scripts` | On | Enable ICU dictionary or neural segmentation for complex-context scripts. |
+//! | `accesskit` | Off | Adapt [`accessibility`] output to AccessKit. |
+//!
+//! For bundled fonts only, `cargo add shodo --no-default-features --features complex-scripts`
+//! keeps complex-script segmentation enabled. Add `web-fonts` for WOFF or WOFF2.
 //!
 //! # Integration guides
 //!

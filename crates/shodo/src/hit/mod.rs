@@ -25,13 +25,19 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextPosition {
+    /// Zero-based index in the slice passed to [`LineLayout::new`].
     pub line: usize,
+    /// UTF-8 byte offset from the start of that line's full [`Line::text`]
+    /// dataset. Do not add the start of [`Line::text_range`].
     pub offset: u32,
     pub affinity: Affinity,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HitResult {
+    /// Caret position in processed text, suitable for [`LineLayout::caret`].
     pub position: TextPosition,
+    /// Corresponding source position, if available. Disabling offset mapping
+    /// with [`crate::ParagraphBuilder::with_offset_mapping`] leaves this empty.
     pub origin: Option<TextOrigin>,
     pub inside: bool,
 }
