@@ -265,8 +265,9 @@ candidates) and hash reserves one unit plus the incoming normal/first-line
 pair's variable payload bytes and array slots. Family slots are reserved before
 walking their name lengths, so estimating the cost is bounded too. Construction
 also reserves the root/first-line payload before sizing owned copies, even
-though only the root enters the initial hash. Equal styles
-consume work even when they retain no new bytes. Exceeding this budget returns
+though only the root enters the initial key. Hash work is reserved up front
+even when the builder can reuse styles without building a lookup table.
+Equal styles consume work even when they retain no new bytes. Exceeding this budget returns
 `LimitKind::StyleWork` and makes the builder ignore further input. `None` and
 `Limits::unlimited()` disable this budget. It does not change style identity,
 `max_styles`, or `max_style_bytes`.
