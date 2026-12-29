@@ -265,12 +265,11 @@ impl<'a> AccessibleLayout<'a> {
             let characters = &accessible.characters;
             let mut candidates = Vec::new();
             let mut include_line_end = false;
-            for source_range in mapping.generated_source_ranges(node) {
+            for source_range in mapping.generated_source_ranges(node, &accessible.text_range) {
+                #[cfg(test)]
+                source_tests::RANGE_VISITS.with(|n| n.set(n.get() + 1));
                 let start = source_range.start.max(accessible.text_range.start);
                 let end = source_range.end.min(accessible.text_range.end);
-                if start > end {
-                    continue;
-                }
                 let first = characters.partition_point(|c| c.text_range.start < start);
                 let last = characters.partition_point(|c| c.text_range.start <= end);
                 candidates

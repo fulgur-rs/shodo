@@ -339,10 +339,14 @@ impl OffsetMapping {
         Some(rebound)
     }
 
-    /// Generated text ranges for one source node, built only when the
-    /// accessibility inverse needs them. DOM-only mappings pay no index-build
+    /// Generated ranges for one node touching the closed line interval.
+    /// Build the index lazily so DOM-only mappings pay no index-build
     /// or retained-allocation cost.
-    pub(crate) fn generated_source_ranges(&self, node: NodeId) -> &[GeneratedSourceRange] {
+    pub(crate) fn generated_source_ranges(
+        &self,
+        node: NodeId,
+        line: &Range<u32>,
+    ) -> &[GeneratedSourceRange] {
         let ranges = self.generated_by_node.get_or_init(|| {
             let mut ranges = self
                 .generated
@@ -371,8 +375,10 @@ impl OffsetMapping {
             ranges.truncate(merged);
             ranges.into_boxed_slice()
         });
-        let first = ranges.partition_point(|range| range.node < node);
-        let last = ranges.partition_point(|range| range.node <= node);
+        // Merging makes both endpoints monotone within each node. Keep
+        // touching endpoints for carets on either side of a line break.
+        let first = ranges.partition_point(|r| (r.node, r.end) < (node, line.start));
+        let last = ranges.partition_point(|r| (r.node, r.start) <= (node, line.end));
         &ranges[first..last]
     }
 
