@@ -1,6 +1,6 @@
 //! Direct run construction for short horizontal ASCII labels.
 
-use super::{Scalar, ShapeContext, ShapeItem, after_context, font_selector};
+use super::{Item, Scalar, ShapeContext, ShapeItem, after_context, font_selector};
 use crate::analysis::bidi::BidiAnalysis;
 use crate::font::{FontCluster, FontCollection, FontQuery};
 use crate::limits::{LimitExceeded, ledger::LimitsLedger};
@@ -14,7 +14,7 @@ pub(super) fn eligible(text: &str) -> bool {
 // is also the resolver's default for a segment of just spaces and digits.
 pub(super) fn runs(
     text: &str,
-    style: u32,
+    (index, item): (usize, &Item),
     query: &FontQuery,
     bidi: &BidiAnalysis,
     fonts: &FontCollection,
@@ -33,7 +33,7 @@ pub(super) fn runs(
             c: char::from(byte),
             offset,
             end,
-            item: 0,
+            item: index as u32,
             grapheme_start: true,
         };
         if let Some(prev) = runs.last_mut()
@@ -44,7 +44,7 @@ pub(super) fn runs(
             prev.end = end;
             continue;
         }
-        ledger.shape_item(0)?;
+        ledger.shape_item(index)?;
         if let Some(prev) = runs.last_mut() {
             prev.after = ShapeContext::from_chars(text[i..].chars());
         }
@@ -54,7 +54,7 @@ pub(super) fn runs(
             segment: 0,
             scalars,
             end,
-            style,
+            style: item.style,
             level,
             script,
             font,

@@ -105,3 +105,26 @@ fn vertical_text_and_authored_controls_keep_general_itemization() {
         assert!(paragraph_grapheme_comparisons() > 0);
     }
 }
+
+#[test]
+fn nested_inlines_keep_the_text_item_and_reuse_paragraph_graphemes() {
+    let style = ParagraphStyle::default();
+    let mut inner = style.root.clone();
+    inner.font_size = 24.0;
+    for text in ["Q4", "売上高", "a\u{301}", "ABC日本語"] {
+        reset_paragraph_grapheme_comparisons();
+        let p = build(&style, |builder| {
+            builder.open_inline(NodeId(1), &style.root, InlineEdges::default());
+            builder.open_inline(NodeId(2), &inner, InlineEdges::default());
+            builder.push_text(TextSource::Generated { node: NodeId(3) }, text);
+            builder.close_inline();
+            builder.close_inline();
+        });
+        let runs = &p.data.shape_items;
+        assert!(runs.iter().all(|run| run.style == p.data.items[2].style));
+        let scalars = runs.iter().flat_map(|run| &run.scalars);
+        assert!(scalars.clone().all(|s| s.item == 2));
+        assert_eq!(scalars.map(|s| s.c).collect::<String>(), text);
+        assert_eq!(paragraph_grapheme_comparisons(), 0, "{text}");
+    }
+}
