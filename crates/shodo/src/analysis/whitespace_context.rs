@@ -60,6 +60,13 @@ pub(super) fn flags_in_context(
     #[cfg(test)]
     FLAG_GENERATIONS.with(|count| count.set(count.get() + 1));
 
+    // Only segment breaks can set REMOVE, the sole flag consumed by text
+    // processing. An empty slice represents no removals for any raw item.
+    // Ruby annotations also collapse NEL and the Unicode line separators.
+    if !annotation && !text.as_bytes().contains(&b'\n') {
+        return Vec::new();
+    }
+
     use WhiteSpaceCollapse::*;
     let mut flags = vec![0; text.len()];
     let mut boundaries = vec![0usize];

@@ -101,7 +101,10 @@ pub(crate) fn process_input_with_flags(
         limits,
         annotation,
     } = input;
-    debug_assert_eq!(flags.len(), raw_text.len());
+    debug_assert!(
+        flags.len() == raw_text.len()
+            || (flags.is_empty() && !annotation && !raw_text.as_bytes().contains(&b'\n'))
+    );
     let mut p = Processor {
         out: String::with_capacity(
             raw_text.len().min(
@@ -152,12 +155,12 @@ pub(crate) fn process_input_with_flags(
                 style,
             } => {
                 let text = &raw_text[range.start as usize..range.end as usize];
-                p.text(
-                    text,
-                    *source,
-                    *style,
-                    &flags[range.start as usize..range.end as usize],
-                )?;
+                let removals = if flags.is_empty() {
+                    &[]
+                } else {
+                    &flags[range.start as usize..range.end as usize]
+                };
+                p.text(text, *source, *style, removals)?;
             }
             RawItem::Open {
                 node,
@@ -432,7 +435,7 @@ impl Processor<'_> {
         for (i, raw_c) in s.char_indices() {
             let dom = dom_base.map(|b| b.saturating_add(i as u32));
             let len = raw_c.len_utf8() as u32;
-            if flags[i] & REMOVE != 0 {
+            if flags.get(i).is_some_and(|f| f & REMOVE != 0) {
                 let at = self.pos();
                 self.map(MappingKind::Collapsed, node, dom, len, at..at)?;
                 continue;
@@ -720,6 +723,40 @@ mod tests {
             assert_eq!(actual.text, expected.text);
             assert_eq!(actual.before_width, expected.before_width);
         }
+    }
+
+    #[test]
+    fn no_segment_break_needs_no_removal_flags() {
+        let mut builder = builder();
+        builder
+            .push_text(dom(1), "日 \t")
+            .open_inline(NodeId(2), &InlineStyle::default(), InlineEdges::default())
+            .push_text(dom(3), " \r\u{200b}本\u{2028} 次")
+            .close_inline();
+        let input = ProcessInput {
+            raw_text: &builder.text,
+            raw: &builder.items,
+            first_line_edges: None,
+            styles: &builder.styles,
+            with_mapping: true,
+            limits: &builder.limits,
+            annotation: false,
+        };
+        assert!(prepare_whitespace_flags(&input).is_empty());
+        let process = |flags: &[u8]| {
+            let mut ledger = crate::limits::ledger::LimitsLedger::new(input.limits);
+            process_input_with_flags(input, flags, &mut ledger).unwrap()
+        };
+        assert_processed_eq(&process(&[]), &process(&vec![0; input.raw_text.len()]));
+
+        // In ruby annotations U+2028 is a collapsible segment break.
+        let annotation = ProcessInput {
+            annotation: true,
+            ..input
+        };
+        let flags = prepare_whitespace_flags(&annotation);
+        let space = input.raw_text.rfind(' ').unwrap();
+        assert_ne!(flags[space] & REMOVE, 0);
     }
 
     #[test]
