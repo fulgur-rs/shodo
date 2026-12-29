@@ -1158,7 +1158,7 @@ fn shape_inputs<'a>(
                 .find(|scalar| !crate::unicode::default_ignorable(scalar.c))
                 .filter(|scalar| scalar.grapheme_start)
                 .map_or(scalars[0].offset, |scalar| scalar.offset);
-            let order = glyph_order(shaped.glyph_infos(), leading_end);
+            let order = glyph_order(&mut shaped, leading_end);
             let window = window::GlyphWindow {
                 shaping_input,
                 shaped: &shaped,
@@ -1201,9 +1201,9 @@ fn shape_inputs<'a>(
     Ok((store, runs))
 }
 
-/// Return a logical-order permutation only when corrected clusters are out of order.
-/// Descending groups are reversed; mixed sequences use a stable-sort fallback.
-fn glyph_order(infos: &[harfrust::GlyphInfo], leading_end: u32) -> Option<Vec<usize>> {
+/// Traverse monotone windows directly, returning indices only for mixed order.
+fn glyph_order(shaped: &mut harfrust::Buffer, leading_end: u32) -> Option<Vec<usize>> {
+    let infos = shaped.glyph_infos();
     let mut ascending = true;
     let mut descending = true;
     for pair in infos.windows(2) {
@@ -1215,28 +1215,32 @@ fn glyph_order(infos: &[harfrust::GlyphInfo], leading_end: u32) -> Option<Vec<us
     if ascending {
         return None;
     }
-    let mut order = Vec::with_capacity(infos.len());
+    if descending {
+        if infos
+            .windows(2)
+            .all(|pair| pair[0].cluster > pair[1].cluster.max(leading_end))
+        {
+            shaped.reverse();
+            return None;
+        }
+        // Leading-control correction can merge the final groups. Give
+        // Harfrust the same cluster boundaries used by GlyphWindow so it
+        // keeps glyphs within each corrected cluster in their original order.
+        for info in shaped.glyph_infos_mut().iter_mut().rev() {
+            if info.cluster > leading_end {
+                break;
+            }
+            info.cluster = leading_end;
+        }
+        shaped.reverse_clusters();
+        return None;
+    }
+    let mut order: Vec<_> = (0..infos.len()).collect();
     #[cfg(test)]
     GLYPH_ORDER_ALLOCATIONS.with(|count| count.set(count.get() + 1));
-    if descending {
-        // Harfrust emits RTL clusters in descending order. Traverse those
-        // groups backwards while retaining each group's glyph order.
-        let mut end = infos.len();
-        while end > 0 {
-            let cluster = infos[end - 1].cluster.max(leading_end);
-            let mut start = end - 1;
-            while start > 0 && infos[start - 1].cluster.max(leading_end) == cluster {
-                start -= 1;
-            }
-            order.extend(start..end);
-            end = start;
-        }
-    } else {
-        order.extend(0..infos.len());
-        #[cfg(test)]
-        GLYPH_ORDER_STABLE_SORTS.with(|count| count.set(count.get() + 1));
-        order.sort_by_key(|&index| infos[index].cluster.max(leading_end));
-    }
+    #[cfg(test)]
+    GLYPH_ORDER_STABLE_SORTS.with(|count| count.set(count.get() + 1));
+    order.sort_by_key(|&index| infos[index].cluster.max(leading_end));
     Some(order)
 }
 

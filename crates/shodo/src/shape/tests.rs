@@ -12,6 +12,11 @@ fn ordered_windows_do_not_allocate_glyph_indices() {
 
     for (text, bytes, mode) in [
         (
+            "ب",
+            crate::test_support::fonts::ARABIC,
+            WritingMode::HorizontalTb,
+        ),
+        (
             "a",
             crate::test_support::fonts::LATIN,
             WritingMode::HorizontalTb,
@@ -76,34 +81,61 @@ fn ordered_windows_do_not_allocate_glyph_indices() {
     }
 }
 
+fn ordered_indices(clusters: &[u32], leading_end: u32) -> Vec<usize> {
+    let mut buffer = harfrust::Buffer::new();
+    for (index, &cluster) in clusters.iter().enumerate() {
+        buffer.push(index as u32, cluster);
+    }
+    glyph_order(&mut buffer, leading_end).unwrap_or_else(|| {
+        buffer
+            .glyph_infos()
+            .iter()
+            .map(|info| info.glyph_id as usize)
+            .collect()
+    })
+}
+
 #[test]
 fn glyph_order_uses_corrected_clusters_and_preserves_ties() {
-    type Case<'a> = (&'a [u32], u32, Option<&'a [usize]>);
+    type Case<'a> = (&'a [u32], u32, &'a [usize]);
     let cases: &[Case<'_>] = &[
-        (&[], 0, None),
-        (&[4], 0, None),
-        (&[0, 0, 2, 2, 4], 0, None),
+        (&[], 0, &[]),
+        (&[4], 0, &[0]),
+        (&[0, 0, 2, 2, 4], 0, &[0, 1, 2, 3, 4]),
         // An inversion removed by the leading-control correction needs no sort.
-        (&[2, 0, 1], 2, None),
-        (&[4, 2, 2, 0, 0], 0, Some(&[3, 4, 1, 2, 0])),
-        (&[0, 4, 2, 2], 0, Some(&[0, 2, 3, 1])),
+        (&[2, 0, 1], 2, &[0, 1, 2]),
+        (&[4, 2, 2, 0, 0], 0, &[3, 4, 1, 2, 0]),
+        (&[0, 4, 2, 2], 0, &[0, 2, 3, 1]),
         // The correction also changes which glyphs must retain their tie order.
-        (&[4, 0, 3, 0, 4], 3, Some(&[1, 2, 3, 0, 4])),
+        (&[4, 0, 3, 0, 4], 3, &[1, 2, 3, 0, 4]),
     ];
     for &(clusters, leading_end, expected) in cases {
-        let infos: Vec<_> = clusters
-            .iter()
-            .map(|&cluster| {
-                let mut info = harfrust::GlyphInfo::default();
-                info.cluster = cluster;
-                info
-            })
-            .collect();
         assert_eq!(
-            glyph_order(&infos, leading_end).as_deref(),
+            ordered_indices(clusters, leading_end),
             expected,
             "clusters={clusters:?}, leading_end={leading_end}"
         );
+    }
+}
+
+#[test]
+fn glyph_traversal_matches_stable_order_for_short_cluster_sequences() {
+    for pattern in 0..1024u32 {
+        let clusters: [u32; 5] = std::array::from_fn(|i| (pattern >> (2 * i)) & 3);
+        for leading_end in 0..=3 {
+            let mut expected = [0, 1, 2, 3, 4];
+            let corrected = clusters.map(|c| c.max(leading_end));
+            expected.sort_by_key(|&i| corrected[i]);
+            GLYPH_ORDER_ALLOCATIONS.with(|count| count.set(0));
+            assert_eq!(
+                ordered_indices(&clusters, leading_end),
+                expected,
+                "clusters={clusters:?}, leading_end={leading_end}"
+            );
+            if corrected.is_sorted() || corrected.iter().rev().is_sorted() {
+                assert_eq!(GLYPH_ORDER_ALLOCATIONS.with(std::cell::Cell::get), 0);
+            }
+        }
     }
 }
 
@@ -114,19 +146,10 @@ fn descending_glyph_clusters_reverse_groups_without_stable_sorting() {
         // The correction merges the last three glyphs into one tie group.
         (&[8, 6, 2, 1][..], 4, &[2, 3, 1, 0][..]),
     ] {
-        let infos: Vec<_> = clusters
-            .iter()
-            .map(|&cluster| {
-                let mut info = harfrust::GlyphInfo::default();
-                info.cluster = cluster;
-                info
-            })
-            .collect();
         GLYPH_ORDER_STABLE_SORTS.with(|count| count.set(0));
-
         assert_eq!(
-            glyph_order(&infos, leading_end).as_deref(),
-            Some(expected),
+            ordered_indices(clusters, leading_end),
+            expected,
             "clusters={clusters:?}, leading_end={leading_end}"
         );
         assert_eq!(
