@@ -41,7 +41,8 @@ pub struct Limits {
     /// first-line styles' variable payload bytes, including array slots.
     /// Family slots are reserved before inspecting their name lengths.
     /// Construction also reserves the root/first-line payload before sizing
-    /// owned copies, even though only the root enters the initial hash.
+    /// owned copies. Only the root enters the initial key. Hash work is
+    /// reserved even if the builder never needs to build its lookup table.
     /// Ruby wrapper-style prediction reserves comparison and inherited-payload
     /// work before inspecting or generating its candidates as well.
     /// This bounds interning work, independently of retained style bytes;

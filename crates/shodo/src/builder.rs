@@ -213,7 +213,6 @@ impl ParagraphBuilder {
         if !builder.check(limits.max_style_bytes, LimitKind::StyleBytes, data) {
             return builder;
         }
-        let pair = (root, None);
         let bytes = style_key::BYTES;
         if !builder.check(
             limits.max_style_bytes,
@@ -222,14 +221,12 @@ impl ParagraphBuilder {
         ) {
             return builder;
         }
-        let hash = style_key::fingerprint(pair, builder.style_index.hasher());
         if let Some(style) = style {
             builder.style = style.clone();
         } else {
             builder.style.root = root.clone();
         }
         builder.styles.push(root.clone());
-        builder.style_index.insert(hash, vec![0]);
         builder.style_bytes = data.saturating_add(bytes);
         builder
     }
@@ -796,6 +793,20 @@ impl ParagraphBuilder {
         }
     }
 
+    // The root and first distinct pair were already charged for their keys.
+    // Build the buckets in insertion order only when the two hints can miss
+    // an existing style. This also preserves the order of collision checks.
+    fn index_initial_styles(&mut self) {
+        debug_assert!(self.styles.len() <= 2);
+        let root = style_key::fingerprint((&self.styles[0], None), self.style_index.hasher());
+        self.style_index.insert(root, vec![0]);
+        if let Some(style) = self.styles.get(1) {
+            let pair = (style, self.first_line_styles.get(&1));
+            let hash = style_key::fingerprint(pair, self.style_index.hasher());
+            self.style_index.entry(hash).or_default().push(1);
+        }
+    }
+
     pub(crate) fn intern_styles(
         &mut self,
         style: &InlineStyle,
@@ -827,9 +838,15 @@ impl ParagraphBuilder {
         if !self.reserve_style_work(pair) {
             return None;
         }
-        let hash = style_key::fingerprint(pair, self.style_index.hasher());
+        // With just the root, the enclosing-style comparison already
+        // established that this is a new pair. Keep the work charge above.
+        if self.style_index.is_empty() && self.styles.len() > 1 {
+            self.index_initial_styles();
+        }
+        let hash = (!self.style_index.is_empty())
+            .then(|| style_key::fingerprint(pair, self.style_index.hasher()));
         let key_bytes = style_key::BYTES;
-        if let Some(bucket) = self.style_index.get(&hash) {
+        if let Some(bucket) = hash.and_then(|key| self.style_index.get(&key)) {
             for index in bucket {
                 if let Err(error) = self.style_work.reserve(pair, self.limits.max_style_work) {
                     self.error = Some(error);
@@ -866,7 +883,9 @@ impl ParagraphBuilder {
         if let Some(first_line) = first_line {
             self.first_line_styles.insert(index, first_line.clone());
         }
-        self.style_index.entry(hash).or_default().push(index);
+        if let Some(hash) = hash {
+            self.style_index.entry(hash).or_default().push(index);
+        }
         self.style_bytes = self
             .style_bytes
             .saturating_add(data)
@@ -967,6 +986,9 @@ impl ParagraphBuilder {
         )?;
         builder.text = input.text.clone();
         builder.items = input.items.clone();
+        // Imported styles have their own indices and no key-work charge
+        // here. Only the original root belongs in this builder's index.
+        builder.index_initial_styles();
         builder.styles = input.styles.clone();
         builder.first_line_styles = input.first_line_styles.clone();
         builder.offset_mapping = input.offset_mapping;

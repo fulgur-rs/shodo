@@ -815,3 +815,24 @@ fn generated_annotation_style_copies_share_the_parent_byte_cap() {
     let error = b.build(&mut LayoutContext::new(), &fonts).err().unwrap();
     assert_eq!((error.kind, error.limit), (LimitKind::StyleBytes, 32_768));
 }
+
+#[test]
+fn deferred_index_recovers_both_styles_and_first_line_after_a_miss() {
+    let paragraph = ParagraphStyle::default();
+    let mut builder = ParagraphBuilder::new(&paragraph, &Limits::default());
+    let mut alternate = paragraph.root.clone();
+    alternate.font_size = 22.0;
+    let pair = (&paragraph.root, Some(&alternate));
+    assert!(builder.style_index.is_empty());
+    assert_eq!(builder.intern_styles(pair.0, pair.1), Some(1));
+    assert_eq!(builder.intern_styles(pair.0, pair.1), Some(1));
+    assert!(builder.style_index.is_empty());
+
+    let mut copy = builder.clone();
+    assert_eq!(copy.intern_styles(&alternate, None), Some(2));
+    assert_eq!(copy.intern_styles(pair.0, pair.1), Some(1));
+    copy.open_inline(NodeId(1), &alternate, InlineEdges::default());
+    assert_eq!(copy.intern_styles(&paragraph.root, None), Some(0));
+    assert_eq!(copy.styles.len(), 3);
+    assert!(builder.style_index.is_empty());
+}
