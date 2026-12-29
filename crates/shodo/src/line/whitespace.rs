@@ -1,7 +1,7 @@
 //! Shared trailing whitespace policy. Advances remain available to painting
 //! and selection even when excluded from line fitting or alignment.
 use crate::analysis::bidi::skips_bidi_controls;
-use crate::analysis::units::UnitKind;
+use crate::analysis::units::{TrailingSpace, UnitKind};
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::output::BreakReason;
 use crate::paragraph::ParagraphData;
@@ -12,10 +12,18 @@ std::thread_local! {
     pub(super) static OBSTRUCTION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(super) fn hangable(data: &ParagraphData, i: usize) -> bool {
-    if data.combine_at_text(data.units[i].text.start).is_some() {
-        return false;
+pub(crate) fn classify_trailing_space(data: &ParagraphData, i: usize) -> TrailingSpace {
+    TrailingSpace {
+        hangable: is_hangable(data, i),
+        transparent: is_transparent(data, i),
     }
+}
+
+pub(super) fn hangable(data: &ParagraphData, i: usize) -> bool {
+    data.units[i].trailing_space.hangable
+}
+
+fn is_hangable(data: &ParagraphData, i: usize) -> bool {
     let unit = &data.units[i];
     let eligible = match unit.kind {
         UnitKind::Cluster { space: true, .. } | UnitKind::Tab => true,
@@ -24,7 +32,7 @@ pub(super) fn hangable(data: &ParagraphData, i: usize) -> bool {
         }
         _ => false,
     };
-    if !eligible {
+    if !eligible || data.combine_at_text(unit.text.start).is_some() {
         return false;
     }
     let s = &data.styles[data.items[unit.item as usize].style as usize];
@@ -118,6 +126,10 @@ fn trailing_char(c: char) -> bool {
 }
 
 pub(crate) fn transparent(data: &ParagraphData, i: usize) -> bool {
+    data.units[i].trailing_space.transparent
+}
+
+fn is_transparent(data: &ParagraphData, i: usize) -> bool {
     match data.units[i].kind {
         UnitKind::Close { .. }
         | UnitKind::BidiControl
