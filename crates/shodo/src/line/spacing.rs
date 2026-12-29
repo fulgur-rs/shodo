@@ -569,7 +569,10 @@ pub(super) fn apply(
         .overlays
         .iter()
         .find_map(|w| w.hyphen.as_ref().map(|t| t.start));
-    let mut metadata = Vec::with_capacity(scan.end - start);
+    // Ordinary lines can read the paragraph summaries directly in both
+    // passes. Save visible hyphen summaries so resolving them only charges
+    // saturation once, in logical order.
+    let mut metadata = visible.map(|_| Vec::with_capacity(scan.end - start));
     if !data.internal_autospace_gaps.is_empty() {
         scan.autospace_gaps.extend_from_slice(internal_gaps(
             &data.internal_autospace_gaps,
@@ -586,10 +589,16 @@ pub(super) fn apply(
             scan.widths[k] = scan.widths[k].sub(after, sat);
             scan.widths[tail - start] = scan.widths[tail - start].add(after, sat);
         }
-        metadata.push(visible_summary(data, start + k, visible, sat));
-        scan.widths[k] =
-            scan.widths[k].add(super::spacing_summary::raw(metadata[k].cost, sat), sat);
-        if let Some(first) = metadata[k].first {
+        let (cost, first) = if let Some(metadata) = &mut metadata {
+            let summary = visible_summary(data, start + k, visible, sat);
+            metadata.push(summary);
+            (summary.cost, summary.first)
+        } else {
+            let summary = data.spacing_summaries.get(start + k);
+            (summary.cost, summary.first)
+        };
+        scan.widths[k] = scan.widths[k].add(super::spacing_summary::raw(cost, sat), sat);
+        if let Some(first) = first {
             let (left, right) = first.punctuation(data).own_blanks();
             leading[k] = leading[k].sub(if unit.level % 2 == 1 { right } else { left }, sat);
         }
@@ -612,7 +621,10 @@ pub(super) fn apply(
         }
     };
     for i in visual_indices(start..scan.end, bidi_start, data.base_level, level) {
-        let summary = metadata[i - start];
+        let summary = match &metadata {
+            Some(metadata) => metadata[i - start],
+            None => data.spacing_summaries.get(i),
+        };
         let reversed = level(i) % 2 != data.base_level % 2;
         let (first, last) = if reversed {
             (summary.last, summary.first)
