@@ -784,11 +784,17 @@ pub(super) fn positions(
     if leading.is_none() && !justified {
         return (None, None);
     }
-    let mut prefix = Vec::with_capacity(scan.widths.len() + 1);
-    prefix.push(LayoutUnit::ZERO);
-    for w in &scan.widths {
-        prefix.push(prefix.last().unwrap().add(*w, sat));
-    }
+    // Cluster starts advance in unit order. Include skipped inline markers
+    // and shared-cluster continuations in the same saturating sum.
+    let mut pen = LayoutUnit::ZERO;
+    let mut consumed = 0;
+    let mut advance_to = |end: usize, sat: &mut Saturation| {
+        while consumed < end {
+            pen = pen.add(scan.widths[consumed], sat);
+            consumed += 1;
+        }
+        pen
+    };
     // Selection indexes every text slice in unit order, including
     // continuations sharing one shaping cluster across inline markers.
     let clusters = line_clusters(&data.selectable_clusters, data.units.len(), start, scan.end);
@@ -802,6 +808,7 @@ pub(super) fn positions(
         a.start..b.end
     });
     let Some(range) = glyph_range else {
+        advance_to(scan.widths.len(), sat);
         return (None, None);
     };
     let mut points = vec![LayoutUnit::ZERO; (range.end - range.start) as usize];
@@ -827,9 +834,10 @@ pub(super) fn positions(
         let natural = glyphs.clone().fold(LayoutUnit::ZERO, |p, g| {
             p.add(data.glyphs.advance[g as usize], sat)
         });
+        let origin = advance_to(i - start, sat);
         for g in glyphs.clone() {
             let index = (g - range.start) as usize;
-            points[index] = prefix[i - start].add(
+            points[index] = origin.add(
                 data.glyphs.pen[g as usize].sub(data.glyphs.pen[glyphs.start as usize], sat),
                 sat,
             );
@@ -840,6 +848,8 @@ pub(super) fn positions(
         }
         cursor = end;
     }
+    // Count saturation on the remaining widths even without a later glyph.
+    advance_to(scan.widths.len(), sat);
     // Reconcile each owned cluster against the unit contributions produced by
     // the same window. Several source slices can share one actual glyph.
     for window in &mut scan.overlays {

@@ -122,3 +122,34 @@ fn overlay_ranges_match_per_glyph_ownership() {
         }
     }
 }
+
+#[test]
+fn positioning_counts_saturation_through_the_last_width() {
+    use crate::geometry::{LayoutUnit, Saturation};
+    let limits = crate::limits::Limits::default();
+    let style = crate::style::ParagraphStyle::default();
+    let mut cx = crate::LayoutContext::new();
+    let p = crate::RichText::with_limits(&style, &limits)
+        .push("abc", &style.root)
+        .build(&mut cx, &crate::font::FontCollection::new(&limits))
+        .unwrap();
+    let mut scan = crate::line::scan::scan(
+        &p.data,
+        0,
+        LayoutUnit::MAX,
+        LayoutUnit::ZERO,
+        LayoutUnit::ZERO,
+        p.start_token().flags,
+        &Default::default(),
+        &crate::AtomicSizes::EMPTY,
+        None,
+        None,
+        &mut cx,
+        &mut Saturation::default(),
+    );
+    assert_eq!(scan.widths.len(), 5); // Inline markers surround the three letters.
+    scan.widths.fill(LayoutUnit::MAX);
+    let mut sat = Saturation::default();
+    super::positions(&p.data, 0, &mut scan, true, &mut sat);
+    assert_eq!(sat.saturated, 4);
+}
