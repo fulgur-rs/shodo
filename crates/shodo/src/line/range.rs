@@ -141,6 +141,11 @@ impl RangeCache {
             data as *const ParagraphData as usize,
             atomics.revision,
         );
+        // Most line candidates revisit the root itself. Only a different
+        // dataset needs the nested annotation lookups below.
+        if self.caches.root == Some(root) {
+            return;
+        }
         // Retained nested annotation layout revisits datasets already indexed
         // as children of this root. Keep their scalar tables together, without
         // treating child materialization as a new independent paragraph. A new
@@ -152,9 +157,6 @@ impl RangeCache {
                 || self.caches.metrics.contains_key(&key)
                 || self.caches.neighbors.contains_key(&key))
         {
-            return;
-        }
-        if self.caches.root == Some(root) {
             return;
         }
         let same_dataset = self
