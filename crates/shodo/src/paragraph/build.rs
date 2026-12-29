@@ -911,7 +911,7 @@ fn build_data(
         needs_spacing: true,
         spacing_tree: Default::default(),
         glyphs,
-        clusters: Vec::new(),
+        separate_clusters: Vec::new(),
         glyph_clusters: Vec::new(),
         selectable_clusters: Vec::new(),
         shaping_barriers: Vec::new(),
@@ -984,7 +984,7 @@ fn finalize_data(
     ) = crate::line::spacing::build(data, sat);
     data.last_content_unit = crate::line::spacing::last_content(data);
     data.needs_spacing = crate::line::spacing::needed(data);
-    let mut clusters = Vec::new();
+    let mut separate_clusters = Vec::new();
     let mut glyph_clusters = vec![0; data.glyphs.len()];
     let mut floats = Vec::new();
     let mut selectable_clusters = Vec::new();
@@ -997,16 +997,26 @@ fn finalize_data(
         let u = &data.units[i];
         match &u.kind {
             crate::analysis::units::UnitKind::Cluster { glyphs, .. } => {
-                selectable_clusters.push(i as u32);
                 let same = previous_cluster
                     .is_some_and(|previous: usize| u.shares_cluster(&data.units[previous]));
                 previous_cluster = Some(i);
                 if same {
-                    continue;
+                    // The first repeated cluster has a nonempty prefix of
+                    // unique units. Copy it once, before adding this slice.
+                    if separate_clusters.is_empty() {
+                        separate_clusters = Vec::with_capacity(selectable_clusters.capacity());
+                        separate_clusters.extend_from_slice(&selectable_clusters);
+                    }
+                } else {
+                    let cluster = if separate_clusters.is_empty() {
+                        selectable_clusters.len()
+                    } else {
+                        separate_clusters.push(i as u32);
+                        separate_clusters.len() - 1
+                    };
+                    glyph_clusters[glyphs.start as usize..glyphs.end as usize].fill(cluster as u32);
                 }
-                let cluster = clusters.len() as u32;
-                clusters.push(i as u32);
-                glyph_clusters[glyphs.start as usize..glyphs.end as usize].fill(cluster);
+                selectable_clusters.push(i as u32);
             }
             crate::analysis::units::UnitKind::Float { node, .. } => floats.push((i as u32, *node)),
             crate::analysis::units::UnitKind::Atomic { .. }
@@ -1031,7 +1041,7 @@ fn finalize_data(
         }
     }
     data.shaping_barriers = shaping_barriers;
-    data.clusters = clusters;
+    data.separate_clusters = separate_clusters;
     data.selectable_clusters = selectable_clusters;
     data.glyph_clusters = glyph_clusters;
     data.floats = floats;

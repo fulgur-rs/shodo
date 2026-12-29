@@ -589,6 +589,10 @@ fn first_line_with_matching_ligatures_leaves_normal_ligatures_whole() {
         })
     };
     assert!(ligature(&p.data) && ligature(alternate));
+    for data in [&p.data, alternate] {
+        assert!(data.separate_clusters.is_empty());
+        assert_eq!(data.shaping_clusters(), data.selectable_clusters);
+    }
     // Neither set breaks inside "ffi", so no first line can end there.
     assert!(p.data.units.iter().all(|u| u.shared_cluster.is_none()));
 }
@@ -609,6 +613,21 @@ fn first_line_cluster_boundaries_still_slice_normal_ligatures() {
     // The uppercase first line has no ligature, so each grapheme inside
     // the normal "ffi" (bytes 1..4) is a cursor for a grapheme limit.
     assert_eq!(cursors, [2, 3, 9, 10]);
+    // Selection sees every slice, while glyphs still address whole ligatures.
+    let starts = |indices: &[u32]| {
+        indices
+            .iter()
+            .map(|&i| p.data.units[i as usize].text.start)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        starts(&p.data.selectable_clusters),
+        (0..13).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        starts(p.data.shaping_clusters()),
+        [0, 1, 4, 5, 6, 7, 8, 11, 12]
+    );
     let lines = p.break_all_with_grapheme_limit(
         &mut crate::LayoutContext::new(),
         &LineOptions::default(),

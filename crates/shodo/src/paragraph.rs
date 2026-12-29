@@ -142,8 +142,9 @@ pub(crate) struct ParagraphData {
     pub(crate) needs_spacing: bool,
     pub(crate) spacing_tree: crate::line::autospace::Tree,
     pub(crate) glyphs: GlyphStore,
-    /// Unit index for each shaping cluster and cluster index for each glyph.
-    pub(crate) clusters: Vec<u32>,
+    /// First unit of each shaping cluster, only stored separately when a
+    /// cluster spans multiple selectable units.
+    separate_clusters: Vec<u32>,
     pub(crate) selectable_clusters: Vec<u32>,
     pub(crate) shaping_barriers: Vec<u32>,
     pub(crate) glyph_clusters: Vec<u32>,
@@ -254,6 +255,14 @@ pub(crate) struct BlockStrut {
 }
 
 impl ParagraphData {
+    pub(crate) fn shaping_clusters(&self) -> &[u32] {
+        if self.separate_clusters.is_empty() {
+            &self.selectable_clusters
+        } else {
+            &self.separate_clusters
+        }
+    }
+
     /// The unit the paragraph's first formatted line starts at: after the
     /// start of a leading block whose lines are the paragraph's, or at the
     /// paragraph's start.
@@ -383,7 +392,7 @@ impl ParagraphData {
         trim(&mut self.unit_spacing);
         trim(&mut self.punctuation);
         trim(&mut self.internal_autospace_gaps);
-        trim(&mut self.clusters);
+        trim(&mut self.separate_clusters);
         trim(&mut self.selectable_clusters);
         trim(&mut self.shaping_barriers);
         trim(&mut self.glyph_clusters);
