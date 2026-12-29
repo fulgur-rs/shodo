@@ -245,10 +245,7 @@ impl Paragraph {
             let constraint = crate::sanitize::constraint(*constraint, &mut cx.warnings, &mut sat);
             let options = crate::sanitize::line_options(options, &mut cx.warnings, &mut sat);
             cx.warnings.record_saturation(&sat);
-            let alternate = Paragraph {
-                binding: None,
-                data: std::sync::Arc::clone(&first.data),
-            };
+            let alternate = Paragraph::from_full(std::sync::Arc::clone(&first.data));
             // The first line starts at the paragraph's start, or after the
             // start of a leading box whose lines are the paragraph's. Both
             // sets begin with the same units up to there, so the token's unit
@@ -403,7 +400,7 @@ impl Paragraph {
                 }
             })
         });
-        let eligible = self.binding.is_none()
+        let eligible = self.data.binding().is_none()
             && planned_end_override.is_none()
             && summary_scope
             && constraint.break_plan.is_none()
@@ -444,7 +441,7 @@ impl Paragraph {
             )
         } else {
             match cache::resolve(
-                self,
+                data,
                 token,
                 &options,
                 &constraint,

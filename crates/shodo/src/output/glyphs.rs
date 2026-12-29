@@ -1,5 +1,6 @@
 //! Glyph placement, transforms, and shaping-cluster iteration.
 
+use super::GlyphRunSource;
 use peniko::FontData;
 
 use super::{
@@ -70,7 +71,7 @@ impl<'a> GlyphRunView<'a> {
     /// Shared clusters are drawn once with this color; source decorations use
     /// separate source geometry. The accepted first-line style is retained.
     pub fn paint_style(&self) -> &'a crate::style::PaintStyle {
-        &self.data().styles[self.style_index() as usize].paint
+        &self.data().styles()[self.style_index() as usize].paint
     }
 
     /// The run's style; the root (line) style for an ellipsis run.
@@ -78,7 +79,7 @@ impl<'a> GlyphRunView<'a> {
         if self.is_ellipsis() {
             return 0;
         }
-        self.data().items[self.item as usize].style
+        self.data().owner(self.item).0
     }
 
     /// Whether this run is the ellipsis [`crate::Line::truncate_with_ellipsis`]
@@ -102,8 +103,9 @@ impl<'a> GlyphRunView<'a> {
         if self.is_ellipsis() {
             return None;
         }
-        self.data().items[self.item as usize]
-            .node
+        self.data()
+            .owner(self.item)
+            .1
             .map(|n| self.line.local_owner(n))
     }
 
@@ -138,7 +140,7 @@ impl<'a> GlyphRunView<'a> {
     fn run_data(&self) -> &'a crate::shape::ShapedRun {
         match self.source {
             GlyphSource::Overlay { run: Some(run), .. } => &self.line.overlay_runs[run as usize],
-            _ => &self.data().runs[self.run as usize],
+            _ => self.data().run(self.run),
         }
     }
 
@@ -159,7 +161,7 @@ impl<'a> GlyphRunView<'a> {
     pub fn glyph_transform(&self) -> GlyphTransform {
         use crate::GlyphOrientation as O;
         use crate::geometry::{Direction, WritingMode};
-        let mode = self.data().style.writing_mode;
+        let mode = self.data().style().writing_mode;
         let ltr = self.line.used_direction() == Direction::Ltr;
         let inline_sign = if mode == WritingMode::SidewaysLr {
             if ltr { -1.0 } else { 1.0 }
@@ -186,18 +188,12 @@ impl<'a> GlyphRunView<'a> {
                 block_x: block_sign,
                 block_y: 0.0,
             },
-            O::Combined => {
-                let index = self
-                    .data()
-                    .combine_spans
-                    .partition_point(|span| span.text.end <= self.text.0);
-                GlyphTransform {
-                    inline_x: 0.0,
-                    inline_y: inline_sign,
-                    block_x: block_sign * self.data().combine_geometry.scales[index],
-                    block_y: 0.0,
-                }
-            }
+            O::Combined => GlyphTransform {
+                inline_x: 0.0,
+                inline_y: inline_sign,
+                block_x: block_sign * self.data().combined_scale(self.text.0),
+                block_y: 0.0,
+            },
             O::SidewaysClockwise => GlyphTransform {
                 inline_x: inline_sign,
                 inline_y: 0.0,
@@ -222,10 +218,7 @@ impl<'a> GlyphRunView<'a> {
             return None;
         }
         let glyph = self.glyphs().get(index)?;
-        let store = match self.source {
-            GlyphSource::Shared => &self.data().glyphs,
-            GlyphSource::Overlay { .. } => self.line.overlay.as_deref()?,
-        };
+        let store = self.store();
         let ltr = self.line.used_direction() == crate::geometry::Direction::Ltr;
         let negative_inline = if self.orientation() == crate::GlyphOrientation::Combined {
             false
@@ -234,7 +227,7 @@ impl<'a> GlyphRunView<'a> {
         };
         let inline = glyph.inline_position
             + if negative_inline {
-                store.advance[gi].to_f32()
+                store.advance(gi).to_f32()
             } else {
                 0.0
             };
@@ -276,7 +269,7 @@ impl<'a> GlyphRunView<'a> {
         self.run_data()
             .instance
             .metrics
-            .unwrap_or_else(|| self.data().fonts.metrics(self.font(), self.font_size()))
+            .unwrap_or_else(|| self.data().fonts().metrics(self.font(), self.font_size()))
     }
 
     /// Ascent and descent of this run's em box as horizontal text, the edges
@@ -288,8 +281,8 @@ impl<'a> GlyphRunView<'a> {
     pub fn em_box_edges(&self) -> (f32, f32) {
         let data = self.data();
         crate::line::font_metrics::em_box_edges(
-            &data.fonts,
-            &data.style_metrics[self.style_index() as usize],
+            data.fonts(),
+            &data.style_metrics()[self.style_index() as usize],
             self.font(),
             self.font_size(),
         )
@@ -320,7 +313,7 @@ impl<'a> GlyphRunView<'a> {
             ""
         } else {
             self.data()
-                .text
+                .text()
                 .get(cluster.text_range.clone())
                 .unwrap_or_default()
         };
@@ -354,7 +347,7 @@ impl<'a> GlyphRunView<'a> {
     /// `text-emphasis`. See [`crate::EmphasisMark`] for placement.
     pub fn emphasis_mark(&self) -> Option<crate::EmphasisMark> {
         use crate::style::TextEmphasisShape as S;
-        let emphasis = self.data().styles[self.style_index() as usize].text_emphasis?;
+        let emphasis = self.data().styles()[self.style_index() as usize].text_emphasis?;
         let character = match (emphasis.shape, emphasis.filled) {
             (S::Dot, true) => '\u{2022}',
             (S::Dot, false) => '\u{25E6}',
@@ -368,12 +361,14 @@ impl<'a> GlyphRunView<'a> {
             (S::Sesame, false) => '\u{FE46}',
             (S::Custom(character), _) => character,
         };
-        let line_over =
-            crate::line::metrics::emphasis_over(emphasis.position, self.data().style.writing_mode);
+        let line_over = crate::line::metrics::emphasis_over(
+            emphasis.position,
+            self.data().style().writing_mode,
+        );
         // Marks rest on the edges the line reserves them past: the style's
         // primary-font edges trimmed toward the em box of the face that set
         // the run, as ruby annotations stack against them.
-        let metrics = self.data().style_metrics[self.style_index() as usize];
+        let metrics = self.data().style_metrics()[self.style_index() as usize];
         let half = metrics.size / 2.0;
         let (ascent, descent) = match self.orientation() {
             crate::GlyphOrientation::Combined => (half, half),
@@ -437,7 +432,7 @@ impl<'a> GlyphRunView<'a> {
     /// [`Self::font`]; the bytes are shared, not copied. `None` if the face
     /// cannot be found.
     pub fn font_data(&self) -> Option<FontData> {
-        self.data().fonts.font_data(self.font())
+        self.data().fonts().font_data(self.font())
     }
 
     /// Color glyph tables of this run's face; see
@@ -489,13 +484,12 @@ impl<'a> GlyphRunView<'a> {
 
     pub(super) fn cluster_parts(
         &self,
-    ) -> impl ExactSizeIterator<Item = (Range<u32>, Range<u32>, &'a crate::shape::GlyphStore)> + '_
-    {
+    ) -> impl ExactSizeIterator<Item = (Range<u32>, Range<u32>)> + '_ {
         let data = self.data();
         let (begin, count) = match self.source {
             GlyphSource::Shared if self.glyphs.0 < self.glyphs.1 => {
-                let begin = data.glyph_clusters[self.glyphs.0 as usize] as usize;
-                let end = data.glyph_clusters[(self.glyphs.1 - 1) as usize] as usize;
+                let begin = data.cluster_index(self.glyphs.0);
+                let end = data.cluster_index(self.glyphs.1 - 1);
                 (begin, end + 1 - begin)
             }
             GlyphSource::Shared => (0, 1),
@@ -504,37 +498,26 @@ impl<'a> GlyphRunView<'a> {
             }
         };
         (0..count).map(move |i| match self.source {
-            GlyphSource::Shared if self.glyphs.0 == self.glyphs.1 => (
-                self.glyphs.0..self.glyphs.1,
-                self.text.0..self.text.1,
-                &data.glyphs,
-            ),
-            GlyphSource::Shared => {
-                let u = &data.units[data.shaping_clusters()[begin + i] as usize];
-                let crate::analysis::units::UnitKind::Cluster { glyphs, .. } = &u.kind else {
-                    unreachable!()
-                };
-                (glyphs.clone(), u.shaping_text().clone(), &data.glyphs)
+            GlyphSource::Shared if self.glyphs.0 == self.glyphs.1 => {
+                (self.glyphs.0..self.glyphs.1, self.text.0..self.text.1)
             }
+            GlyphSource::Shared => data.cluster_ranges(begin + i),
             GlyphSource::Overlay { .. } => {
                 let c = &self.line.overlay_clusters[begin + i];
-                (
-                    c.glyphs.clone(),
-                    c.text.clone(),
-                    self.line.overlay.as_deref().expect("overlay store"),
-                )
+                (c.glyphs.clone(), c.text.clone())
             }
         })
     }
 
     pub fn clusters(&self) -> impl ExactSizeIterator<Item = Cluster> + '_ {
         let data = self.data();
-        self.cluster_parts().map(move |(glyphs, text, store)| {
+        let store = self.store();
+        self.cluster_parts().map(move |(glyphs, text)| {
             #[cfg(test)]
             data.cluster_queries
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let source = data
-                .text
+                .text()
                 .get(text.start as usize..text.end as usize)
                 .unwrap_or_default();
             let mut flags =
@@ -547,7 +530,7 @@ impl<'a> GlyphRunView<'a> {
                 flags,
                 text_range: text.start as usize..text.end as usize,
                 advance: glyphs.clone().map(|g| self.glyph(g).advance).sum(),
-                shaping_advance: glyphs.map(|g| store.advance[g as usize].to_f32()).sum(),
+                shaping_advance: glyphs.map(|g| store.advance(g as usize).to_f32()).sum(),
             }
         })
     }
@@ -555,9 +538,10 @@ impl<'a> GlyphRunView<'a> {
     pub(crate) fn geometry_clusters(
         &self,
     ) -> impl ExactSizeIterator<Item = crate::output::GeometryCluster> + '_ {
-        self.cluster_parts().map(move |(glyphs, text, store)| {
+        let store = self.store();
+        self.cluster_parts().map(move |(glyphs, text)| {
             let first_glyph_id = if glyphs.start < glyphs.end {
-                Some(store.id[glyphs.start as usize])
+                Some(store.id(glyphs.start as usize))
             } else {
                 None
             };
@@ -565,7 +549,7 @@ impl<'a> GlyphRunView<'a> {
             let mut shaping_advance = 0.0;
             for glyph in glyphs.clone() {
                 advance += self.glyph(glyph).advance;
-                shaping_advance += store.advance[glyph as usize].to_f32();
+                shaping_advance += store.advance(glyph as usize).to_f32();
             }
             crate::output::GeometryCluster {
                 text,
@@ -586,50 +570,37 @@ impl<'a> GlyphRunView<'a> {
         {
             return positions[(g - start) as usize] - positions[(self.glyphs.0 - start) as usize];
         }
-        let store = match self.source {
-            GlyphSource::Shared => &self.data().glyphs,
-            GlyphSource::Overlay { .. } => self.line.overlay.as_deref().expect("overlay store"),
-        };
-        store.pen[g as usize] - store.pen[self.glyphs.0 as usize]
+        let store = self.store();
+        store.pen(g as usize) - store.pen(self.glyphs.0 as usize)
     }
 
     pub(super) fn glyph(&self, g: u32) -> Glyph {
-        let store = match self.source {
-            GlyphSource::Shared => &self.data().glyphs,
-            GlyphSource::Overlay { .. } => self.line.overlay.as_deref().expect("overlay store"),
-        };
+        let store = self.store();
         let gi = g as usize;
+        let [inline_offset, block_offset] = store.offsets(gi);
         if matches!(self.source, GlyphSource::Shared)
-            && let Some(paint) = self
-                .data()
-                .combine_geometry
-                .glyphs
-                .get(gi)
-                .copied()
-                .flatten()
+            && let Some((paint, em, baseline)) = self.data().combination(gi)
         {
-            let span = &self.data().combine_spans[paint.span];
             // Convert the composition's internal horizontal x axis to the
             // square's block axis, independently of line-over font metrics.
-            let sign = if self.data().style.writing_mode == crate::geometry::WritingMode::VerticalRl
-            {
-                -1.0
-            } else {
-                1.0
-            };
-            let baseline = self.data().combine_geometry.baselines[paint.span]
-                + store.block_offset(gi).to_f32();
+            let sign =
+                if self.data().style().writing_mode == crate::geometry::WritingMode::VerticalRl {
+                    -1.0
+                } else {
+                    1.0
+                };
+            let baseline = baseline + block_offset.to_f32();
             return Glyph {
-                id: store.id[gi],
+                id: store.id(gi),
                 inline_position: self.record.inline_start.to_f32()
                     + if self.line.used_direction() == crate::geometry::Direction::Ltr {
                         baseline
                     } else {
-                        span.em - baseline
+                        em - baseline
                     },
-                block_offset: sign * (paint.x - span.em / 2.0),
-                advance: store.advance[gi].to_f32() + paint.extra,
-                cluster: store.cluster[gi],
+                block_offset: sign * (paint.x - em / 2.0),
+                advance: store.advance(gi).to_f32() + paint.extra,
+                cluster: store.cluster(gi),
             };
         }
         let first = self.glyphs.0 as usize;
@@ -651,46 +622,46 @@ impl<'a> GlyphRunView<'a> {
             };
             (
                 rel,
-                spacing.map_or(end - rel, |s| store.advance[gi] + s.extra),
+                spacing.map_or(end - rel, |s| store.advance(gi) + s.extra),
             )
         } else {
-            let rel = store.pen[gi] - store.pen[first]
-                + store.leading.as_ref().map_or(LayoutUnit::ZERO, |v| v[gi]);
-            let advance = if let Some(spacing) = &store.spacing {
-                store.advance[gi] + spacing[gi]
+            let (leading, extra) = store.spacing(gi);
+            let rel = store.pen(gi) - store.pen(first) + leading;
+            let advance = if let Some(spacing) = extra {
+                store.advance(gi) + spacing
             } else if matches!(self.source, GlyphSource::Overlay { .. })
                 && self.line.positions.is_some()
                 && g + 1 == self.glyphs.1
             {
                 self.record.inline_size - rel
             } else {
-                store.advance[gi]
+                store.advance(gi)
             };
             (rel, advance)
         };
         // Runs are stored in logical order and reversed for display here; a
         // real shaper that emits right-to-left runs in visual order must not
         // be reversed twice.
-        let reversed = self.record.level % 2 != self.line.data.base_level % 2;
+        let reversed = self.record.level % 2 != self.line.data.base_level() % 2;
         let pen = if reversed {
             // Layout spacing belongs between clusters; subtracting it from
             // a glyph's ink origin would detach a mark from its base.
-            self.record.inline_size - rel - store.advance[gi]
+            self.record.inline_size - rel - store.advance(gi)
         } else {
             rel
         };
         let offset = if reversed {
-            LayoutUnit::ZERO - store.inline_offset(gi)
+            LayoutUnit::ZERO - inline_offset
         } else {
-            store.inline_offset(gi)
+            inline_offset
         };
         let position = self.record.inline_start + pen + offset;
         Glyph {
-            id: store.id[gi],
+            id: store.id(gi),
             inline_position: position.to_f32(),
-            block_offset: store.block_offset(gi).to_f32(),
+            block_offset: block_offset.to_f32(),
             advance: advance.to_f32(),
-            cluster: store.cluster[gi],
+            cluster: store.cluster(gi),
         }
     }
 }

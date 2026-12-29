@@ -81,13 +81,14 @@ impl Line {
             self.annotation_geometry = Geometry::default();
             return;
         }
+        let data: &crate::paragraph::ParagraphData = &self.data;
         let mut content: Option<(LayoutUnit, LayoutUnit)> = None;
         for (index, record) in self.fragments.iter().enumerate() {
             #[cfg(test)]
             super::annotation_probe::record();
             if let RecordKind::Glyphs { text, .. } = &record.kind
                 && trimmed_trailing.is_some_and(|trailing| {
-                    crate::line::quirk::Struts::trimmed_at(&self.data, text, trailing)
+                    crate::line::quirk::Struts::trimmed_at(data, text, trailing)
                 })
             {
                 continue;
@@ -101,9 +102,9 @@ impl Line {
                         GlyphSource::Overlay { run: Some(run), .. } => {
                             &self.overlay_runs[*run as usize]
                         }
-                        _ => &self.data.runs[*run as usize],
+                        _ => &data.runs[*run as usize],
                     };
-                    let style = self.data.items[*item as usize].style;
+                    let style = data.items[*item as usize].style;
                     let size = run.font_size;
                     let (a, d) = match run.orientation {
                         // Upright content edges are the em box (see
@@ -115,9 +116,9 @@ impl Line {
                             let m = run
                                 .instance
                                 .metrics
-                                .unwrap_or_else(|| self.data.fonts.metrics(run.font, size));
+                                .unwrap_or_else(|| data.fonts.metrics(run.font, size));
                             crate::line::metrics::em_content_extents(
-                                &self.data,
+                                data,
                                 style,
                                 run.font,
                                 size,
@@ -126,16 +127,16 @@ impl Line {
                             )
                         }
                     };
-                    let extents = crate::ruby::geometry::fixed_extents(&self.data, a, d, sat);
+                    let extents = crate::ruby::geometry::fixed_extents(data, a, d, sat);
                     let marks = crate::ruby::geometry::record_emphasis(
-                        &self.data,
+                        data,
                         record,
                         &self.overlay_runs,
                         sat,
                     );
                     if marks.iter().any(Option::is_some) {
                         let (a, d) = crate::ruby::geometry::record_primary_extents(
-                            &self.data,
+                            data,
                             record,
                             &self.overlay_runs,
                             sat,
@@ -160,27 +161,19 @@ impl Line {
                 }
                 RecordKind::Atomic { unit, .. } => {
                     let extents = crate::ruby::geometry::record_extents(
-                        &self.data,
+                        data,
                         record,
                         &self.overlay_runs,
                         sat,
                     )
                     .expect("atomic edges");
-                    let style =
-                        self.data.items[self.data.units[*unit as usize].item as usize].style;
-                    if self.data.styles[style as usize]
-                        .text_emphasis
-                        .is_some_and(|e| {
-                            crate::line::metrics::emphasis_over(
-                                e.position,
-                                self.data.style.writing_mode,
-                            )
-                        })
-                    {
-                        let side =
-                            usize::from(self.data.style.writing_mode.line_over_is_block_end());
+                    let style = data.items[data.units[*unit as usize].item as usize].style;
+                    if data.styles[style as usize].text_emphasis.is_some_and(|e| {
+                        crate::line::metrics::emphasis_over(e.position, data.style.writing_mode)
+                    }) {
+                        let side = usize::from(data.style.writing_mode.line_over_is_block_end());
                         let mark = LayoutUnit::from_f32_round(
-                            self.data.style_metrics[style as usize].mark_height,
+                            data.style_metrics[style as usize].mark_height,
                             sat,
                         );
                         let edge = if side == 0 {
@@ -210,21 +203,16 @@ impl Line {
             let bottom = LayoutUnit::from_f32_round(square.block_start + square.block_size, sat);
             content =
                 Some(content.map_or((top, bottom), |old| (old.0.min(top), old.1.max(bottom))));
-            let index = self
-                .data
+            let index = data
                 .combine_spans
                 .partition_point(|span| span.text.end <= combination.text_range.start as u32);
-            let span = &self.data.combine_spans[index];
-            let style = self.data.items[span.item as usize].style;
-            if let Some(mark) = self.data.styles[style as usize].text_emphasis {
-                let before = crate::line::metrics::emphasis_before(
-                    mark.position,
-                    self.data.style.writing_mode,
-                );
-                let size = LayoutUnit::from_f32_round(
-                    self.data.style_metrics[style as usize].mark_height,
-                    sat,
-                );
+            let span = &data.combine_spans[index];
+            let style = data.items[span.item as usize].style;
+            if let Some(mark) = data.styles[style as usize].text_emphasis {
+                let before =
+                    crate::line::metrics::emphasis_before(mark.position, data.style.writing_mode);
+                let size =
+                    LayoutUnit::from_f32_round(data.style_metrics[style as usize].mark_height, sat);
                 let edge = if before {
                     top.sub(size, sat)
                 } else {
@@ -236,11 +224,7 @@ impl Line {
         if let Some(external) = external {
             let over = LayoutUnit::from_f32_round(external.line_over, sat);
             let under = LayoutUnit::from_f32_round(external.line_under, sat);
-            let (before, after) = self
-                .data
-                .style
-                .writing_mode
-                .over_under_to_block((over, under));
+            let (before, after) = data.style.writing_mode.over_under_to_block((over, under));
             // Ruby may have shifted the root baseline since metric measurement.
             let start = self.baseline.sub(before, sat);
             let end = self.baseline.add(after, sat);
@@ -254,7 +238,7 @@ impl Line {
         if let Some(edge) = annotation[1] {
             content.1 = content.1.max(edge);
         }
-        let size = LayoutUnit::from_f32_round(self.data.style_metrics[0].size, sat);
+        let size = LayoutUnit::from_f32_round(data.style_metrics[0].size, sat);
         if root_strut && content.1.sub(content.0, sat) < size {
             let leading = g.end.sub(g.start, sat).sub(size, sat).max(LayoutUnit::ZERO);
             let half = LayoutUnit::from_raw(leading.raw() / 2);
@@ -273,7 +257,7 @@ impl Line {
                 edge.sub(g.end, sat).max(LayoutUnit::ZERO)
             }),
         ];
-        let mode = self.data.style.writing_mode;
+        let mode = data.style.writing_mode;
         let (over, under) = mode.over_under_to_block((overflow[0], overflow[1]));
         g.overflow = [over, under];
         g.content = content;

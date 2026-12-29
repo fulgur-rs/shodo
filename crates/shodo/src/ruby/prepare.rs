@@ -330,10 +330,7 @@ pub(crate) fn prepare_alternate(
         for lane in &normal.lanes {
             let mut lane = lane.clone();
             if let Some(first) = &lane.paragraph.data.first_line {
-                lane.paragraph = Paragraph {
-                    binding: None,
-                    data: std::sync::Arc::clone(&first.data),
-                };
+                lane.paragraph = Paragraph::from_full(std::sync::Arc::clone(&first.data));
             }
             alternate.lanes.push(lane);
         }

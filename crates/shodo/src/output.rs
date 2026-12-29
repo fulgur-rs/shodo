@@ -4,6 +4,8 @@ mod annotations;
 mod ellipsis;
 mod glyphs;
 mod line;
+mod source;
+use source::GlyphRunSource;
 
 #[cfg(all(test, feature = "accesskit"))]
 std::thread_local! {
@@ -39,14 +41,13 @@ pub use paint::{DecorationRect, PaintSpan};
 pub use ruby::{RubyAnnotationView, RubyTransform};
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use crate::font::FontId;
 use crate::geometry::{LayoutUnit, LogicalRect};
 use crate::line::fragments::GlyphSource;
 use crate::line::fragments::{self, FragmentRecord};
 use crate::node::{NodeId, OutOfFlowKind};
-use crate::paragraph::{BreakToken, FloatCursor, ParagraphData};
+use crate::paragraph::{BreakToken, FloatCursor, ParagraphRepr};
 use crate::shape::GlyphStore;
 
 /// Why a line ended.
@@ -120,11 +121,10 @@ impl std::ops::DerefMut for Extras {
 pub struct Line {
     pub(crate) extras: Extras,
     pub(crate) tabs: Vec<fragments::TabSlot>,
-    pub(crate) binding: Option<Arc<crate::paragraph::Binding>>,
     #[cfg(test)]
     pub(crate) _clone_probe: clone_probe::CloneProbe,
     pub(crate) annotation_geometry: annotations::Geometry,
-    pub(crate) data: Arc<ParagraphData>,
+    pub(crate) data: ParagraphRepr,
     pub(crate) break_token: BreakToken,
     pub(crate) reason: BreakReason,
     pub(crate) units: Range<u32>,
@@ -397,13 +397,19 @@ pub struct Glyphs<'a> {
 
 impl<'a> GlyphRunView<'a> {
     fn natural_advance(&self, index: usize) -> f32 {
-        let store = match self.source {
-            GlyphSource::Shared => &self.data().glyphs,
-            _ => self.line.overlay.as_deref().expect("overlay store"),
-        };
-        store.advance[self.glyphs.0 as usize + index].to_f32()
+        self.store()
+            .advance(self.glyphs.0 as usize + index)
+            .to_f32()
     }
-    fn data(&self) -> &'a ParagraphData {
+    fn store(&self) -> source::GlyphBuffer<'a> {
+        match self.source {
+            GlyphSource::Shared => self.data().glyphs(),
+            GlyphSource::Overlay { .. } => {
+                source::GlyphBuffer(self.line.overlay.as_deref().expect("overlay store"))
+            }
+        }
+    }
+    fn data(&self) -> &'a ParagraphRepr {
         &self.line.data
     }
 }

@@ -313,7 +313,7 @@ fn many_dense_lanes_do_not_retain_column_metadata() {
         let paragraph = cursor_storage_fixture(7, 64, first_line)
             .build(&mut LayoutContext::new(), &fonts())
             .unwrap();
-        let tables = std::iter::once(&paragraph.data)
+        let tables = std::iter::once(&*paragraph.data)
             .chain(paragraph.data.first_line.iter().map(|first| &first.data));
         for data in tables {
             let ruby = &data.ruby.containers[0];
@@ -367,7 +367,7 @@ fn cursor_storage_diagnostic() {
             .build(&mut context, &fonts)
             .unwrap();
         assert!(context.take_warnings().is_empty());
-        let mut tables = vec![("normal", &paragraph.data)];
+        let mut tables = vec![("normal", &*paragraph.data)];
         if let Some(first) = &paragraph.data.first_line {
             tables.push(("first-line", &first.data));
         }

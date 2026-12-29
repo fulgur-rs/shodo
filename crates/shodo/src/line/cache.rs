@@ -385,7 +385,7 @@ impl PartialLine {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
-    para: &Paragraph,
+    data: &Arc<ParagraphData>,
     token: BreakToken,
     options: &LineOptions,
     constraint: &LineConstraint<'_>,
@@ -401,7 +401,7 @@ pub(super) fn resolve(
     if let Some(limit) = constraint.max_graphemes {
         cx.partial = None;
         return Ok(scan(
-            &para.data,
+            data,
             token.unit as usize,
             available,
             offset,
@@ -418,10 +418,10 @@ pub(super) fn resolve(
     let start = token.unit as usize;
     // Reset caller-dependent scalar state when the dataset/revision changes.
     // Retained cursors read immutable tables from their paragraph after shrink.
-    cx.ruby_ranges.begin(&para.data, atomics);
+    cx.ruby_ranges.begin(data, atomics);
     let valid = sat.is_clean()
         && cx.partial.as_ref().is_some_and(|p| {
-            Arc::ptr_eq(&p.data, &para.data)
+            Arc::ptr_eq(&p.data, data)
                 && p.token == token
                 && p.revision == atomics.revision
                 && p.options == *options
@@ -436,7 +436,7 @@ pub(super) fn resolve(
         cx.partial = None;
         let warning_checkpoint = cx.warnings.checkpoint();
         let scanned = scan(
-            &para.data,
+            data,
             start,
             available,
             offset,
@@ -450,7 +450,7 @@ pub(super) fn resolve(
             sat,
         );
         count!(cx.cache_visits += scanned.end - start);
-        let units = &para.data.units[start..scanned.end];
+        let units = &data.units[start..scanned.end];
         let safe = indent >= LayoutUnit::ZERO
             && scanned.widths.iter().all(|w| *w >= LayoutUnit::ZERO)
             && !units.iter().any(|u| matches!(u.kind, UnitKind::Tab))
@@ -462,16 +462,14 @@ pub(super) fn resolve(
         let has_float = units
             .iter()
             .any(|u| matches!(u.kind, UnitKind::Float { .. }));
-        if !has_float
-            && matches!(retention, Retention::LastLine)
-            && scanned.end < para.data.units.len()
+        if !has_float && matches!(retention, Retention::LastLine) && scanned.end < data.units.len()
         {
             // A fixed-width driver accepts this line and advances its token.
             // The next scan would discard this entry before it could be reused.
             return Ok(scanned);
         }
         let cached = PartialLine {
-            data: Arc::clone(&para.data),
+            data: Arc::clone(data),
             token,
             revision: atomics.revision,
             options: *options,
@@ -513,7 +511,7 @@ pub(super) fn resolve(
         // it cannot inflate the peak storage of the fresh path.
         drop(cached);
         return resolve(
-            para,
+            data,
             token,
             options,
             constraint,
@@ -529,7 +527,7 @@ pub(super) fn resolve(
     }
     if cached.prefix.is_empty() {
         if valid && cached.width == available {
-            if matches!(retention, Retention::LastLine) && cached.scan.end < para.data.units.len() {
+            if matches!(retention, Retention::LastLine) && cached.scan.end < data.units.len() {
                 return Ok(cached.scan);
             }
             cached.cursor = constraint.floats_placed_through;
@@ -556,7 +554,7 @@ pub(super) fn resolve(
             count!(cx.index_failures += 1);
             if valid {
                 return resolve(
-                    para,
+                    data,
                     token,
                     options,
                     constraint,
