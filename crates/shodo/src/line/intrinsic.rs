@@ -428,7 +428,7 @@ impl Paragraph {
         if let Some(data) = self.data.compact()
             && *options == LineOptions::default()
         {
-            cx.warnings.set_max(data.limits.max_warnings);
+            cx.warnings.set_max(data.root.limits.max_warnings);
             if let Some(sizes) = data.intrinsic_sizes(cx) {
                 return sizes;
             }

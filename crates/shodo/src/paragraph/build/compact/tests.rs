@@ -167,6 +167,138 @@ fn direct_and_expanded_match_the_builder() {
 }
 
 #[test]
+fn builder_preserves_mapping_limits_and_rebound_owners() {
+    let (style, fonts) = fonts_with(fonts::LATIN);
+    for source in [dom(), TextSource::Generated { node: NodeId(7) }] {
+        for enabled in [false, true] {
+            let bytes = crate::mapping::TRANSFORM_SPAN_BYTES
+                + if enabled {
+                    OffsetMapping::single_cost(source)
+                } else {
+                    0
+                };
+            for cap in [bytes - 1, bytes] {
+                let limits = Limits {
+                    max_mapping_bytes: Some(cap),
+                    ..Default::default()
+                };
+                let make = || {
+                    let mut b = ParagraphBuilder::new(&style, &limits);
+                    b.with_offset_mapping(enabled)
+                        .push_text(source, "Item name 00000");
+                    b
+                };
+                let mut cx = LayoutContext::new();
+                let p = make().build_compact(&mut cx, &fonts);
+                let r = make().build(&mut cx, &fonts);
+                if cap < bytes {
+                    assert_eq!(p.unwrap_err(), r.unwrap_err());
+                    continue;
+                }
+                let (p, r) = (p.unwrap(), r.unwrap());
+                assert_eq!(p.offset_mapping().is_some(), enabled);
+                layout::check_lines(&p, &r, &[300., 38., 0.]);
+                let shift = |_: NodeId| Some(NodeId(42));
+                let a = p.try_rebind_nodes(shift).unwrap();
+                let b = r.try_rebind_nodes(shift).unwrap();
+                assert_eq!(a.offset_mapping().is_some(), enabled);
+                layout::check_lines(&a, &b, &[38.]);
+                assert_eq!(p.offset_mapping(), r.offset_mapping());
+                assert_eq!(a.offset_mapping(), b.offset_mapping());
+                // source() lazily indexes the reference. Compare the
+                // promoted storage to a fresh, unindexed build.
+                check(&p, &make().build(&mut cx, &fonts).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn builder_preserves_recorded_errors_overrides_and_rich_inputs() {
+    let (style, fonts) = fonts_with(fonts::LATIN);
+    let mut cx = LayoutContext::new();
+    let limits = Limits {
+        max_items: Some(1),
+        ..Default::default()
+    };
+    let mut failed = ParagraphBuilder::new(&style, &limits);
+    failed
+        .push_text(dom(), "alpha beta")
+        .push_text(dom(), " gamma");
+    assert_eq!(
+        failed.clone().build_compact(&mut cx, &fonts).unwrap_err(),
+        failed.build(&mut cx, &fonts).unwrap_err()
+    );
+
+    let mut check_full = |input: &ParagraphBuilder| {
+        let p = input.clone().build_compact(&mut cx, &fonts).unwrap();
+        let r = input.clone().build(&mut cx, &fonts).unwrap();
+        assert!(matches!(p.data, ParagraphRepr::Full(_)));
+        assert_eq!(p.text(), r.text());
+        assert_eq!(p.warnings(), r.warnings());
+        assert_eq!(p.data.glyphs.id, r.data.glyphs.id);
+        assert_eq!(format!("{:?}", p.data.units), format!("{:?}", r.data.units));
+    };
+    let limits = Limits::default();
+    let mut plain = ParagraphBuilder::new(&style, &limits);
+    plain.push_text(dom(), "alpha beta");
+    check_full(plain.clone().push_text(dom(), " gamma"));
+    check_full(
+        plain
+            .clone()
+            .with_line_break_override(|_| crate::LineBreakOverride::Prohibit),
+    );
+    check_full(
+        plain
+            .clone()
+            .open_inline(NodeId(33), &style.root, Default::default()),
+    );
+    check_full(plain.close_inline());
+    let first = ParagraphStyle {
+        first_line: Some(style.root.clone()),
+        ..style
+    };
+    check_full(ParagraphBuilder::new(&first, &limits).push_text(dom(), "alpha beta"));
+}
+
+#[test]
+fn common_roots_are_weak_and_specific_to_the_layer_and_its_generation() {
+    let (style, fonts) = fonts_with(fonts::LATIN);
+    let limits = Limits::default();
+    let prepared = PreparedStyle::new(&style, &limits).unwrap();
+    let mut cx = LayoutContext::new();
+    let first = prepared.build(dom(), "12345", &mut cx, &fonts).unwrap();
+    let second = prepared.build(dom(), "A", &mut cx, &fonts).unwrap();
+    let root = &first.data.compact().unwrap().root;
+    assert!(Arc::ptr_eq(root, &second.data.compact().unwrap().root));
+    let ParagraphRepr::Compact(data) = &second.data else {
+        unreachable!()
+    };
+    let weak = Arc::downgrade(data);
+    drop(second);
+    assert!(weak.upgrade().is_none());
+
+    let doc = FontCollection::for_document(&fonts, &limits);
+    let third = prepared.build(dom(), "X", &mut cx, &doc).unwrap();
+    assert!(!Arc::ptr_eq(root, &third.data.compact().unwrap().root));
+    assert_eq!(third.font_layer_handle().id(), doc.layer_handle().id());
+    let doc_layer = third.font_layer_handle();
+    drop((doc, third));
+    assert!(!doc_layer.is_alive());
+
+    fonts.register(fonts::CJK.to_vec()).unwrap();
+    let fresh = prepared.build(dom(), "A", &mut cx, &fonts).unwrap();
+    assert!(first.font_is_stale());
+    assert!(!fresh.font_is_stale());
+    assert!(!Arc::ptr_eq(root, &fresh.data.compact().unwrap().root));
+    let weak = Arc::downgrade(&fresh.data.compact().unwrap().root);
+    drop(fresh);
+    assert!(weak.upgrade().is_none());
+    cx.shrink_to(0);
+    assert!(first.data.compact().unwrap().full.get().is_none());
+}
+
+#[test]
 fn adding_a_preferred_face_cannot_change_an_existing_paragraph() {
     let (mut style, fonts) = fonts_with(fonts::LATIN);
     style
@@ -343,6 +475,10 @@ fn unsupported_inputs_keep_the_original_path() {
         "ا",
         "a\u{a0}b",
         "ffi",
+        // The extra glyphs at a combining sequence and the missing
+        // starts inside a ligature can cancel in the final glyph count.
+        "x\u{301}\u{308}ffi",
+        "ffix\u{301}\u{308}",
         "a。",
         &"X".repeat(MAX_BYTES + 1),
     ] {
@@ -377,6 +513,30 @@ fn unsupported_inputs_keep_the_original_path() {
 }
 
 #[test]
+fn direct_clusters_keep_the_last_byte_and_script_boundary() {
+    let (style, fonts) = fonts_with(fonts::CJK);
+    for text in [
+        format!("{}A", "日".repeat(7)),
+        format!("{}AB", "日".repeat(7)),
+        format!("{}A", "日".repeat(85)),
+    ] {
+        let (p, reference) = pair(&style, &fonts, dom(), &text);
+        let data = p.data.compact().unwrap();
+        assert!(matches!(data.clusters, Clusters::Direct(_)));
+        assert!(matches!(data.runs, Runs::Many(_)));
+        assert_eq!(data.text.len(), text.len());
+        assert_eq!(
+            usize::from(data.glyphs.last().unwrap().cluster),
+            text.len() - 1
+        );
+        assert_eq!(data.cluster(data.clusters.len() - 1).run, 1);
+        layout::check_lines(&p, &reference, &[45., 4000.]);
+        let (_, fresh) = pair(&style, &fonts, dom(), &text);
+        check(&p, &fresh);
+    }
+}
+
+#[test]
 fn independent_text_and_glyph_indexes() {
     let (style, fonts) = fonts_with(fonts::LATIN);
     let (p, reference) = pair(
@@ -390,8 +550,9 @@ fn independent_text_and_glyph_indexes() {
     );
     let data = p.data.compact().unwrap();
     assert_eq!(data.clusters.len(), 2);
+    assert!(matches!(data.clusters, Clusters::Indexed(_)));
     assert_eq!(data.glyphs.len(), 3);
-    assert_eq!(data.clusters[1].first, 2);
+    assert_eq!(data.cluster(1).first, 2);
     assert!(!data.offsets.is_empty());
     check(&p, &reference);
 }

@@ -215,7 +215,7 @@ impl Line {
         if always {
             // Tabs are not pieces. A block ellipsis follows a tab that is
             // part of the content and fits, and drops only hanging ones.
-            for tab in self.tabs.iter() {
+            for tab in self.fragments.tabs() {
                 let tab_end = tab.start.add(tab.width, &mut sat);
                 if tab.start < hidden_from && tab.start < content_end && tab_end <= cut {
                     end = end.max(tab_end);
@@ -230,7 +230,8 @@ impl Line {
         // Tabs are not pieces, so a dropped tab is not in `hidden_text`; the
         // ellipsis still starts at the first hidden offset.
         let dropped_tab = self
-            .tabs
+            .fragments
+            .tabs()
             .iter()
             .filter(|tab| tab.start >= end)
             .map(|tab| self.data.units[tab.unit as usize].text.start)
@@ -253,7 +254,19 @@ impl Line {
         } else {
             Vec::new()
         };
-        let records_in = std::mem::take(&mut self.fragments);
+        let (records_in, mut tabs, mut visible_hyphen) = match &mut self.fragments {
+            super::Records::Single(record) => (vec![record.clone()], Vec::new(), None),
+            super::Records::List {
+                records,
+                tabs,
+                visible_hyphen,
+                ..
+            } => (
+                std::mem::take(records),
+                std::mem::take(tabs),
+                *visible_hyphen,
+            ),
+        };
         for (index, mut record) in records_in.into_iter().enumerate() {
             let own = by_record[index].clone();
             let kept_count = own.clone().filter(|&i| kept[i]).count();
@@ -310,15 +323,12 @@ impl Line {
         self.extras.combinations.retain(|square| {
             !hidden_text.intersects(square.text_range.start as u32..square.text_range.end as u32)
         });
-        self.tabs.retain_mut(|tab| {
+        tabs.retain_mut(|tab| {
             tab.width = tab.width.min(end.sub(tab.start, &mut sat));
             tab.start < end
         });
-        if self
-            .visible_hyphen
-            .is_some_and(|h| hidden_text.intersects(h..h + 1))
-        {
-            self.visible_hyphen = None;
+        if visible_hyphen.is_some_and(|h| hidden_text.intersects(h..h + 1)) {
+            visible_hyphen = None;
         }
 
         // Append the ellipsis glyphs to the line's overlay store.
@@ -371,8 +381,13 @@ impl Line {
         self.overlay_clusters = overlay_clusters.into_boxed_slice();
         self.overlay_runs = overlay_runs.into_boxed_slice();
         let last_index = records.len();
-        self.fragments = records;
-        self.block_shifts = shifts;
+        self.fragments = super::Records::List {
+            records,
+            tabs,
+            visible_hyphen,
+            pending: Vec::new(),
+        };
+        self.block_shifts = shifts.into();
         self.extras.emphasis_offsets = emphasis_offsets;
         self.extras.ellipsis = Some(first_index as u32..last_index as u32);
         let inline_size = position.sub(self.origin, &mut sat);

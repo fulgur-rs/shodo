@@ -7,6 +7,54 @@ use shodo::{
 };
 
 #[test]
+fn compact_builder_returns_a_paragraph_and_preserves_input_policies() {
+    let limits = Limits::default();
+    let fonts = FontCollection::with_options(
+        &limits,
+        FontOptions {
+            system_fonts: false,
+            ..Default::default()
+        },
+    );
+    let mut cx = LayoutContext::new();
+    let source = TextSource::Dom {
+        node: NodeId(42),
+        offset: 19,
+    };
+    for enabled in [false, true] {
+        let mut builder = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+        builder
+            .with_offset_mapping(enabled)
+            .push_text(source, "123");
+        let reference = builder.clone().build(&mut cx, &fonts).unwrap();
+        let p: shodo::Paragraph = builder.build_compact(&mut cx, &fonts).unwrap();
+        assert_eq!(p.text(), "123");
+        assert_eq!(p.warnings(), reference.warnings());
+        assert_eq!(p.offset_mapping().is_some(), enabled);
+        assert_eq!(p.offset_mapping(), reference.offset_mapping());
+        let lines = p.break_all(&mut cx, &Default::default(), 200., &Default::default());
+        assert_eq!(lines.len(), 1);
+        let owners: Vec<_> = lines[0].owners().collect();
+        if enabled {
+            assert_eq!(owners, [(NodeId(42), 19..22)]);
+        } else {
+            assert!(owners.is_empty());
+        }
+    }
+    let limits = Limits {
+        max_text_bytes: Some(2),
+        ..limits
+    };
+    let mut builder = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+    builder.push_text(source, "123");
+    let expected = builder.error().unwrap();
+    assert_eq!(
+        builder.build_compact(&mut cx, &fonts).unwrap_err(),
+        expected
+    );
+}
+
+#[test]
 fn prepared_text_replays_limits_and_warnings_after_failures() {
     let mut cx = LayoutContext::new();
     let fonts = FontCollection::with_options(

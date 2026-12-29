@@ -122,7 +122,7 @@ impl<'a> GlyphRunView<'a> {
         use crate::node::TextSource;
         let node = self.node()?;
         if let Some(c) = self.data().compact() {
-            return Some(c.source_at(node, self.text.0));
+            return c.mapping_enabled.then(|| c.source_at(node, self.text.0));
         }
         match self
             .line
@@ -525,8 +525,10 @@ impl<'a> GlyphRunView<'a> {
                 .text()
                 .get(text.start as usize..text.end as usize)
                 .unwrap_or_default();
-            let mut flags =
-                ClusterFlags::from_source(source, self.line.visible_hyphen == Some(text.start));
+            let mut flags = ClusterFlags::from_source(
+                source,
+                self.line.fragments.visible_hyphen() == Some(text.start),
+            );
             if self.orientation() == crate::GlyphOrientation::Combined {
                 flags.emphasis_excluded = true;
             }

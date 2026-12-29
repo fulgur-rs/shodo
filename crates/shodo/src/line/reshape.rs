@@ -533,7 +533,10 @@ fn cluster_span(
 }
 
 pub(super) fn apply(line: &mut Line, sat: &mut Saturation) {
-    let windows = std::mem::take(&mut line.pending_overlays);
+    let crate::output::Records::List { pending, .. } = &mut line.fragments else {
+        return;
+    };
+    let windows = std::mem::take(pending);
     if windows.is_empty() {
         return;
     }
@@ -771,7 +774,13 @@ pub(super) fn apply(line: &mut Line, sat: &mut Saturation) {
             *parent = index_map[*parent as usize];
         }
     }
-    line.fragments = records;
+    let crate::output::Records::List {
+        records: current, ..
+    } = &mut line.fragments
+    else {
+        unreachable!()
+    };
+    *current = records;
     line.overlay_clusters = overlay_clusters.into_boxed_slice();
     line.overlay_runs = overlay_runs.into_boxed_slice();
     line.overlay = Some(Box::new(overlay));

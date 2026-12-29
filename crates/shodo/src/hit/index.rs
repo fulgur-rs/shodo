@@ -235,7 +235,7 @@ impl LineGeometry {
                 _ => {}
             }
         }
-        for tab in &line.tabs {
+        for tab in line.fragments.tabs() {
             let unit = &line.data.units[tab.unit as usize];
             let tabs = &line.data.combine_geometry.tabs;
             let index = tabs.partition_point(|(text, _)| text.end <= unit.text.start);

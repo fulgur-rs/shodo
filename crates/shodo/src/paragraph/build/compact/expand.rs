@@ -63,11 +63,11 @@ impl CompactParagraph {
             own_break_style: false,
         }];
         let shape_items: Vec<_> = self.runs.iter().map(|r| self.shape_item(r)).collect();
-        let shape_features = crate::shape::FeatureSets::new(&shape_items, &self.styles);
+        let shape_features = crate::shape::FeatureSets::new(&shape_items, &self.root.styles);
         let breaks = BreakAnalysis::simple(
             (0..=self.clusters.len())
                 .map(|i| {
-                    let allowed = i != 0 && self.clusters[i - 1].flags & ALLOWED != 0;
+                    let allowed = i != 0 && self.cluster(i - 1).flags & ALLOWED != 0;
                     BreakOpportunity {
                         offset: self.byte(i),
                         class: if allowed {
@@ -93,16 +93,16 @@ impl CompactParagraph {
         let mut data = Shaped {
             source_spans: Vec::new(),
             id: self.id,
-            style: self.style.clone(),
-            limits: self.limits.clone(),
+            style: self.root.style.clone(),
+            limits: self.root.limits.clone(),
             text: self.text.to_string(),
             items,
-            styles: self.styles.clone(),
+            styles: self.root.styles.clone(),
             combine_spans: Vec::new(),
             combine_geometry: Default::default(),
-            style_metrics: vec![self.metrics],
-            root_font_extents: self.root_font_extents,
-            root_line_extents: self.root_line_extents,
+            style_metrics: vec![self.root.metrics],
+            root_font_extents: self.root.font_extents,
+            root_line_extents: self.root.line_extents,
             block_struts: Vec::new(),
             glyphs,
             runs: self.runs.to_vec(),
@@ -118,16 +118,18 @@ impl CompactParagraph {
                 base_level: 0,
                 inline_level: 0,
             }],
-            mapping: Some(OffsetMapping::single(self.source, len)),
-            fonts: self.fonts.clone(),
-            generations: self.generations,
-            font_layer: self.font_layer.clone(),
+            mapping: self
+                .mapping_enabled
+                .then(|| OffsetMapping::single(self.source, len)),
+            fonts: self.root.fonts.clone(),
+            generations: self.root.generations,
+            font_layer: self.root.font_layer.clone(),
             baselines: HashMap::new(),
         }
         .into_data();
         // Exactly one shaping cluster per grapheme, no first-line cuts,
         // French spacing or hyphens. Finalization cannot need a shape.
-        let mut warnings = WarningSink::new(self.limits.max_warnings);
+        let mut warnings = WarningSink::new(self.root.limits.max_warnings);
         let mut sat = Saturation::default();
         finalize_data(
             &mut data,

@@ -169,7 +169,8 @@ impl Line {
             })
             .collect();
         let tab_parents: FastMap<_, _> = self
-            .tabs
+            .fragments
+            .tabs()
             .iter()
             .map(|tab| {
                 let unit = &self.data.units[tab.unit as usize];

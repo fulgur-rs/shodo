@@ -35,27 +35,30 @@ impl GlyphRunSource for ParagraphRepr {
     }
 
     fn style(&self) -> &ParagraphStyle {
-        self.compact().map_or_else(|| &self.style, |c| &c.style)
+        self.compact()
+            .map_or_else(|| &self.style, |c| &c.root.style)
     }
 
     fn styles(&self) -> &[InlineStyle] {
-        self.compact().map_or_else(|| &self.styles, |c| &c.styles)
+        self.compact()
+            .map_or_else(|| &self.styles, |c| &c.root.styles)
     }
 
     fn style_metrics(&self) -> &[StyleMetrics] {
         self.compact().map_or_else(
             || self.style_metrics.as_slice(),
-            |c| std::slice::from_ref(&c.metrics),
+            |c| std::slice::from_ref(&c.root.metrics),
         )
     }
 
     fn font_extents(&self, unit: usize) -> (f32, f32) {
         self.compact()
-            .map_or_else(|| self.root_font_extents_at(unit), |c| c.root_font_extents)
+            .map_or_else(|| self.root_font_extents_at(unit), |c| c.root.font_extents)
     }
 
     fn fonts(&self) -> &FontCollection {
-        self.compact().map_or_else(|| &self.fonts, |c| &c.fonts)
+        self.compact()
+            .map_or_else(|| &self.fonts, |c| &c.root.fonts)
     }
 
     fn base_level(&self) -> u8 {

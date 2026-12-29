@@ -6,6 +6,8 @@ use crate::line::{
     metrics, reshape,
     spacing::GlyphSpacing,
 };
+use crate::output::Records;
+use crate::paragraph::compact::MAX_BYTES;
 use crate::style::LineHeight;
 use crate::{BreakReason, BreakToken, Line, LineConstraint, LineResult, Paragraph};
 
@@ -18,7 +20,7 @@ impl CompactParagraph {
         constraint: &LineConstraint<'_>,
     ) -> Option<LineResult> {
         cx.completed = None;
-        cx.warnings.set_max(self.limits.max_warnings);
+        cx.warnings.set_max(self.root.limits.max_warnings);
         let start = token.unit as usize;
         if token.para != paragraph.id() || start > self.clusters.len() {
             return Some(LineResult::InvalidToken);
@@ -74,12 +76,11 @@ impl CompactParagraph {
 
         let selected = start..end;
         let gaps = self.autospace != LayoutUnit::ZERO
-            && self.clusters[start..end - 1]
-                .iter()
-                .any(|c| c.flags & AUTOSPACE != 0);
+            && (start..end - 1).any(|i| self.cluster(i).flags & AUTOSPACE != 0);
         let widths = self.widths(selected.clone(), gaps, &mut overlays, sat);
-        let (records, width) = self.records(selected.clone(), &widths, origin, sat);
-        let last = self.clusters[end - 1];
+        let has_overlays = !overlays.is_empty();
+        let (records, width) = self.records(selected.clone(), &widths, origin, overlays, sat);
+        let last = self.cluster(end - 1);
         let hanging = if last.flags & SPACE != 0 {
             widths.last().copied().unwrap_or(last.advance)
         } else {
@@ -109,8 +110,7 @@ impl CompactParagraph {
         if gaps {
             self.positions(&mut line, selected, &widths, sat);
         }
-        if !overlays.is_empty() {
-            line.pending_overlays = overlays;
+        if has_overlays {
             reshape::apply(&mut line, sat);
         }
         self.metrics(&mut line, sat);
@@ -127,7 +127,7 @@ impl CompactParagraph {
 
     /// The gap belongs to the left cluster and disappears at a cut.
     fn gap(&self, i: usize) -> LayoutUnit {
-        if self.clusters[i].flags & AUTOSPACE != 0 {
+        if self.cluster(i).flags & AUTOSPACE != 0 {
             self.autospace
         } else {
             LayoutUnit::ZERO
@@ -148,7 +148,7 @@ impl CompactParagraph {
         let mut last = None;
         let mut width = LayoutUnit::ZERO;
         for i in start..self.clusters.len() {
-            let c = self.clusters[i];
+            let c = self.cluster(i);
             if i > start {
                 width = width.add(self.gap(i - 1), sat);
             }
@@ -168,9 +168,8 @@ impl CompactParagraph {
                 let Some(verified) = last else {
                     // A word that cannot fit consumes up to the next allowed
                     // opportunity, even when this line overflows.
-                    let cut = self.clusters[i..]
-                        .iter()
-                        .position(|c| c.flags & ALLOWED != 0)
+                    let cut = (i..self.clusters.len())
+                        .position(|k| self.cluster(k).flags & ALLOWED != 0)
                         .map_or(self.clusters.len(), |at| end + at);
                     if end != cut && self.any_unsafe {
                         // The overflow cut is still a measured candidate.
@@ -181,9 +180,9 @@ impl CompactParagraph {
                 };
                 for cut in (verified + 1..end).rev() {
                     width = width
-                        .sub(self.clusters[cut].advance, sat)
+                        .sub(self.cluster(cut).advance, sat)
                         .sub(self.gap(cut - 1), sat);
-                    let prev = self.clusters[cut - 1];
+                    let prev = self.cluster(cut - 1);
                     if prev.flags & ALLOWED == 0 {
                         continue;
                     }
@@ -217,10 +216,7 @@ impl CompactParagraph {
         if !gaps && overlays.is_empty() {
             return Vec::new();
         }
-        let mut widths: Vec<_> = self.clusters[range.clone()]
-            .iter()
-            .map(|c| c.advance)
-            .collect();
+        let mut widths: Vec<_> = range.clone().map(|i| self.cluster(i).advance).collect();
         for w in overlays {
             let first = usize::from(self.glyphs[w.glyphs.start as usize].ordinal);
             let end = usize::from(self.glyphs[w.glyphs.end as usize - 1].ordinal) + 1;
@@ -262,11 +258,13 @@ impl CompactParagraph {
         range: Range<usize>,
         widths: &[LayoutUnit],
         origin: LayoutUnit,
+        pending: Vec<EdgeOverlay>,
         sat: &mut Saturation,
-    ) -> (Vec<FragmentRecord>, LayoutUnit) {
-        let first = self.clusters[range.start].run as usize;
-        let last = self.clusters[range.end - 1].run as usize;
-        let mut records = Vec::with_capacity(last - first + 1);
+    ) -> (Records, LayoutUnit) {
+        let first = self.cluster(range.start).run as usize;
+        let last = self.cluster(range.end - 1).run as usize;
+        let single = first == last && pending.is_empty();
+        let mut records = Vec::with_capacity(if single { 0 } else { last - first + 1 });
         let mut total = LayoutUnit::ZERO;
         let mut start = range.start;
         for index in first..=last {
@@ -286,7 +284,7 @@ impl CompactParagraph {
                     .iter()
                     .fold(LayoutUnit::ZERO, |p, &w| p.add(w, sat))
             };
-            records.push(FragmentRecord {
+            let record = FragmentRecord {
                 kind: RecordKind::Glyphs {
                     source: GlyphSource::Shared,
                     run: index as u32,
@@ -297,11 +295,23 @@ impl CompactParagraph {
                 inline_start: origin.add(total, sat),
                 inline_size: width,
                 level: 0,
-            });
+            };
+            if single {
+                return (Records::Single(record), width);
+            }
+            records.push(record);
             total = total.add(width, sat);
             start = end;
         }
-        (records, total)
+        (
+            Records::List {
+                records,
+                tabs: Vec::new(),
+                pending,
+                visible_hyphen: None,
+            },
+            total,
+        )
     }
 
     fn positions(
@@ -323,7 +333,7 @@ impl CompactParagraph {
             for g in &self.glyphs[start..end] {
                 points.push(origin.add(g.pen.sub(pen, sat), sat));
             }
-            adjustments[points.len() - 1].extra = width.sub(self.clusters[i].advance, sat);
+            adjustments[points.len() - 1].extra = width.sub(self.cluster(i).advance, sat);
             origin = origin.add(width, sat);
         }
         line.positions = Some((first, points));
@@ -331,7 +341,7 @@ impl CompactParagraph {
     }
 
     fn metrics(&self, line: &mut Line, sat: &mut Saturation) {
-        let (mut above, mut below) = self.root_line_extents;
+        let (mut above, mut below) = self.root.line_extents;
         let mut content = (LayoutUnit::MIN, LayoutUnit::MIN);
         for record in &line.fragments {
             let RecordKind::Glyphs { run, .. } = &record.kind else {
@@ -342,18 +352,22 @@ impl CompactParagraph {
             let m = run
                 .instance
                 .metrics
-                .unwrap_or_else(|| self.fonts.metrics(run.font, size));
-            if self.style.root.line_height == LineHeight::Normal {
-                let (a, d) =
-                    metrics::extents(&self.style.root, m, run.instance.vertical_metrics, false);
+                .unwrap_or_else(|| self.root.fonts.metrics(run.font, size));
+            if self.root.style.root.line_height == LineHeight::Normal {
+                let (a, d) = metrics::extents(
+                    &self.root.style.root,
+                    m,
+                    run.instance.vertical_metrics,
+                    false,
+                );
                 above = above.max(a);
                 below = below.max(d);
             }
-            let em = if size == self.metrics.size {
-                self.metrics.em_ascent
+            let em = if size == self.root.metrics.size {
+                self.root.metrics.em_ascent
             } else {
-                crate::line::font_metrics::em_ascent(&self.fonts, run.font, size)
-                    .unwrap_or(self.metrics.em_ascent)
+                crate::line::font_metrics::em_ascent(&self.root.fonts, run.font, size)
+                    .unwrap_or(self.root.metrics.em_ascent)
             };
             let (a, d) = metrics::trim_to_em((m.ascent, m.descent), size, em);
             content.0 = content.0.max(LayoutUnit::from_f32_round(a, sat));
@@ -365,13 +379,16 @@ impl CompactParagraph {
         }
         line.block_size = LayoutUnit::from_f32_ceil(height, sat);
         line.baseline = LayoutUnit::from_f32_round(above, sat);
-        line.block_shifts = vec![LayoutUnit::ZERO; line.fragments.len()];
+        // Every fragment, including an edge replacement, owns at least
+        // one cluster. All runs share the horizontal root baseline.
+        const ZERO: [LayoutUnit; MAX_BYTES] = [LayoutUnit::ZERO; MAX_BYTES];
+        line.block_shifts = std::borrow::Cow::Borrowed(&ZERO[..line.fragments.len()]);
         line.annotation_geometry.end = line.block_size;
         let edges = (
             line.baseline.sub(content.0, sat),
             line.baseline.add(content.1, sat),
         );
-        let size = LayoutUnit::from_f32_round(self.metrics.size, sat);
+        let size = LayoutUnit::from_f32_round(self.root.metrics.size, sat);
         line.finish_annotations(Some(edges), [None, None], true, size, sat);
     }
 }
