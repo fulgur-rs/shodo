@@ -205,6 +205,24 @@ fn reference_summary(cursor: &Cursor) -> Summary {
 }
 
 #[test]
+fn transparent_level_changes_do_not_refold_the_entire_stack() {
+    let mut cursor = Cursor::default();
+    cursor.push(0, Summary::leaf(edge(64, 0), None), None);
+    for level in (1..=126).chain((0..=126).rev()) {
+        let summary = if level == 126 {
+            Summary::leaf(edge(32, 1), None)
+        } else {
+            Summary::default()
+        };
+        cursor.push(level, summary, None);
+        assert_eq!(cursor.summary(None), reference_summary(&cursor));
+    }
+    let visits = cursor.visits.get();
+    eprintln!("transparent level changes: {visits} frame visits");
+    assert!(visits < 1024);
+}
+
+#[test]
 fn unchanged_deep_cursor_summary_does_not_repeat_frame_work() {
     let mut cursor = Cursor::default();
     for level in 0..=126 {
@@ -347,6 +365,10 @@ fn summary_cache_distinguishes_paragraph_contexts() {
         assert_eq!(cursor.summary(data).cost, want);
         assert_eq!(cursor.summary(data).cost, want);
     }
+    // Closing a frame with a transparent marker still commits its
+    // autospace gap in the new context. The old cached cost must expire.
+    cursor.push(0, Summary::default(), Some(&b.data));
+    assert_eq!(cursor.summary(Some(&a.data)).cost, 512);
 }
 
 #[test]

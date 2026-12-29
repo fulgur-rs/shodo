@@ -279,7 +279,13 @@ impl<'a> Cursor<'a> {
     }
 
     pub(super) fn push(&mut self, level: u8, summary: Summary, data: Option<&ParagraphData>) {
-        self.cached.set(None);
+        // A transparent marker can open or close embedding levels, but
+        // folding those frames in the same context gives the same result.
+        // Keep the levels for later text and reuse the current summary.
+        let empty = summary == Summary::default();
+        if !empty || self.cached_for(data).is_none() {
+            self.cached.set(None);
+        }
         #[cfg(test)]
         self.visits.set(self.visits.get() + 1);
         let mut carry = None;
@@ -302,27 +308,31 @@ impl<'a> Cursor<'a> {
         if let Some(summary) = carry {
             Self::append(frame, summary, data);
         }
-        Self::append(
-            frame,
-            if level.is_multiple_of(2) {
-                summary
-            } else {
-                summary.reverse()
-            },
-            data,
-        );
+        if !empty {
+            Self::append(
+                frame,
+                if level.is_multiple_of(2) {
+                    summary
+                } else {
+                    summary.reverse()
+                },
+                data,
+            );
+        }
+    }
+
+    fn cached_for(&self, data: Option<&ParagraphData>) -> Option<Summary> {
+        let (cached_data, value) = self.cached.get()?;
+        match (cached_data, data) {
+            (None, None) => Some(value),
+            (Some(a), Some(b)) if std::ptr::eq(a, b) => Some(value),
+            _ => None,
+        }
     }
 
     pub(super) fn summary(&self, data: Option<&'a ParagraphData>) -> Summary {
-        if let Some((cached_data, value)) = self.cached.get() {
-            let same_context = match (cached_data, data) {
-                (None, None) => true,
-                (Some(a), Some(b)) => std::ptr::eq(a, b),
-                _ => false,
-            };
-            if same_context {
-                return value;
-            }
+        if let Some(value) = self.cached_for(data) {
+            return value;
         }
         // Folding the innermost frame into an empty carry returns that
         // frame's summary unchanged (for either direction), so start from it.
