@@ -7,6 +7,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.66](https://github.com/fulgur-rs/shodo/compare/v0.0.65...v0.0.66) - 2026-12-29
+
+### Other
+
+- *(line)* reuse paragraph spacing summaries on unhyphenated lines
+- Merge pull request #508 from fulgur-rs/perf/unit-capacity
+- *(analysis)* size and emit text units by cluster
+- Merge pull request #507 from fulgur-rs/test/deep-ruby-probe-budgets
+- Merge pull request #506 from fulgur-rs/perf/spacing-order
+- *(perf)* keep deep ruby probes within explicit work budgets
+- *(line)* skip bidi reorder vectors for base-level spacing
+- Merge pull request #505 from fulgur-rs/perf/compact-hanging-prefix
+- Merge pull request #504 from fulgur-rs/perf/descending-glyph-order
+- *(line)* store one hanging-space stop per boundary
+- *(shape)* traverse descending glyph clusters in place
+- Merge pull request #503 from fulgur-rs/perf/nested-text-windows
+- Merge pull request #502 from fulgur-rs/perf/first-line-root
+- *(limits)* bind nested text and run windows at base entry
+- Merge pull request #501 from fulgur-rs/perf/metric-ancestors
+- *(paragraph)* avoid cloning discarded first-line style fields
+- Merge pull request #499 from fulgur-rs/perf/spacing-language
+- *(line)* reuse enclosing box metrics across clipped ruby ranges
+- Merge pull request #500 from fulgur-rs/perf/index-hyphen-ends
+- *(line)* keep small spacing language tables on the stack
+- *(line)* precompute discretionary hyphen cuts across closing controls
+- Merge pull request #498 from fulgur-rs/perf/nested-scope-charges
+- Merge pull request #497 from fulgur-rs/perf/autospace-properties
+- Merge pull request #496 from fulgur-rs/perf/ruby-completed-subtrees
+- Merge pull request #495 from fulgur-rs/perf/nested-ruby-cuts
+- *(limits)* group the nested charge guard with the scan metrics
+- *(limits)* batch nested ruby charges within shared headroom
+- Merge pull request #494 from fulgur-rs/perf/shaper-cache-eviction
+- *(line)* reuse Unicode categories and skip redundant ASCII spacing lookups
+- Merge pull request #492 from fulgur-rs/perf/style-work-reuse
+- Merge pull request #493 from fulgur-rs/perf/ruby-spacing-ranges
+- *(ruby)* reuse completed subtree summaries on accepted lines
+- Merge pull request #491 from fulgur-rs/perf/accesskit-ruby-bounds
+- Merge pull request #490 from fulgur-rs/perf/preserved-space-boundaries
+- *(ruby)* coordinate nested breaks from completed child cuts
+- *(font)* share lazy LRU eviction and speed up shaper lookups
+- *(line)* reuse spacing summaries through empty embedding edges
+- *(builder)* reuse style work charges within one lookup
+- *(accesskit)* measure nested ruby overflow once per annotation
+- *(line)* share precomputed whitespace obstructions across layout
+- *(builder)* construct the admitted root style directly
+- *(analysis)* resolve bidi levels in the unit flags pass
+- Merge pull request #487 from fulgur-rs/perf/cluster-index
+- Merge pull request #486 from fulgur-rs/perf/nested-isolate-spacing
+- *(paragraph)* reuse the selectable index for unsplit shaping clusters
+- *(line)* cover repeated isolate nodes and spacing context changes
+- *(font)* use rustc-hash for 64-bit match keys
+- *(font)* store child maps only for branching fallback prefixes
+- *(font)* avoid full LRU scans in large match caches
+- *(font)* intern match queries by hash and track live shared slots
+- *(font)* index fallback families by script and language subtags
+- *(line)* reuse scanned spacing across transparent bidi markers
+- *(bidi)* merge reissued isolates and cloned start edges in one pass
+- *(unicode)* skip property lookups outside relevant ranges
+- *(limits)* initialize paragraph frames once and reserve only needed slots
+- Merge pull request #482 from fulgur-rs/perf/ledger-root-charge
+- Merge pull request #481 from fulgur-rs/perf/ogham-bidi-walks
+- *(limits)* apply simple root charges in one scope visit
+- *(bidi)* compare open box indices when placing isolate initiators
+- *(ruby)* merge trailing Ogham removals and index overlapping ranges
+- *(analysis)* skip whitespace removal flags without segment breaks
+- Merge pull request #479 from fulgur-rs/perf/unit-whitespace
+- Merge pull request #478 from fulgur-rs/perf/bounded-layout-walks
+- *(line)* classify hanging and transparent units once after slicing
+- *(shape)* reuse the variation index to clamp design coordinates
+- *(ruby)* read the outer base endpoints for ellipsis
+- *(line)* reuse the common box path in both bidi passes
+- Merge pull request #477 from fulgur-rs/perf/bracket-prefilter
+- Merge pull request #476 from fulgur-rs/perf/generated-source-ranges
+- *(analysis)* skip bracket pair scans for non-brackets
+- *(accessibility)* bound generated source lookups to each line
+- Merge pull request #475 from fulgur-rs/perf/line-gap-storage
+- Merge pull request #474 from fulgur-rs/docs/rustdoc-usage
+- *(spacing)* select internal autospace gaps once per line
+- *(builder)* defer style indexing until a lookup needs it
+- clarify paragraph measurement, text offsets and Cargo features
+- Merge pull request #471 from fulgur-rs/perf/inline-label-itemization
+- *(itemize)* reuse single-text paths inside inline boxes
+
 ## [0.0.65](https://github.com/fulgur-rs/shodo/compare/v0.0.64...v0.0.65) - 2026-12-28
 
 ### Fixed
