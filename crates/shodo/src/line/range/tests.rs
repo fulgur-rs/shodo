@@ -1140,3 +1140,66 @@ fn tab_width_queries_match_the_golden_record() {
         "the huge tab size must saturate"
     );
 }
+
+#[test]
+fn hanging_stops_match_backward_scans_with_and_without_end_edges() {
+    use crate::line::whitespace::{scan_obstruction, trailing};
+
+    let fonts = fonts();
+    for mode in [BoxDecorationBreak::Slice, BoxDecorationBreak::Clone] {
+        for inline_end in [0.0, 2.0] {
+            let style = ParagraphStyle {
+                root: InlineStyle {
+                    white_space_collapse: WhiteSpaceCollapse::Preserve,
+                    box_decoration_break: mode,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut b = ParagraphBuilder::new(&style, &Limits::default());
+            let mut edges = InlineEdges::default();
+            edges.padding.inline_start = 1.0;
+            edges.border.inline_end = inline_end;
+            b.open_inline(NodeId(1), &style.root, edges);
+            b.open_inline(NodeId(2), &style.root, InlineEdges::default());
+            b.push_text(
+                TextSource::Generated { node: NodeId(3) },
+                "中 \t文 \u{200b}",
+            );
+            b.close_inline();
+            b.close_inline();
+            b.push_text(TextSource::Generated { node: NodeId(4) }, "  中 ");
+            let p = b.build(&mut LayoutContext::new(), &fonts).unwrap();
+            let data = &p.data;
+            let index = data.width_index.as_ref().unwrap();
+            assert_eq!(index.obstructed.is_some(), inline_end != 0.0);
+            assert_eq!(index.hanging_stop.len(), data.units.len() + 1);
+            let mut cx = LayoutContext::new();
+            // The suffix's start is independent of the advances supplied to trailing.
+            let widths = vec![LayoutUnit::ZERO; data.units.len()];
+            for end in 0..=data.units.len() {
+                assert_eq!(index.obstructed(end), scan_obstruction(data, end));
+                for start in 0..end {
+                    let (measured, _) = natural(
+                        data,
+                        start..end,
+                        &AtomicSizes::EMPTY,
+                        &mut cx,
+                        &mut Saturation::default(),
+                    );
+                    let (expected, _) = trailing(
+                        data,
+                        start,
+                        end,
+                        &widths[start..end],
+                        &mut Saturation::default(),
+                    );
+                    assert_eq!(
+                        measured.hang_start, expected,
+                        "{mode:?} {inline_end} at {start}..{end}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -349,11 +349,11 @@ pub(crate) struct Index {
     spacing: SpacingIndex,
     hanging_advances: Vec<i64>,
     hanging_units: Vec<usize>,
-    last_content: Vec<usize>,
-    last_preserved: Vec<usize>,
-    last_blocked_preserved: Vec<usize>,
+    /// Lower bound for the hanging suffix at each possible line end.
+    hanging_stop: Vec<usize>,
     atomics: Vec<usize>,
-    pub(super) obstructed: Vec<bool>,
+    /// Absent when no inline box can obstruct preserved spaces.
+    obstructed: Option<Box<[bool]>>,
     /// Units whose width saturated while the costs were built, with the
     /// running (wrapping) saturation through each: a query charges those of
     /// its own range. Empty for ordinary paragraphs.
@@ -387,6 +387,10 @@ impl Costs {
 }
 
 impl Index {
+    pub(super) fn obstructed(&self, end: usize) -> bool {
+        self.obstructed.as_ref().is_some_and(|table| table[end])
+    }
+
     /// Saturation of building the units of `range`.
     fn saturation(&self, range: &Range<usize>) -> Saturation {
         let through = |end: usize| match self.saturated.partition_point(|(i, _)| *i < end) {
@@ -490,20 +494,19 @@ fn build(data: &ParagraphData, atomics: &AtomicSizes, cx: &mut LayoutContext) ->
 
 fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
     count!(cx.ruby_range_build_units += data.units.len());
-    // These five prefix arrays contain a sentinel and one entry per unit.
+    // Each prefix array contains a sentinel and one entry per unit.
     // Keep sparse lists lazy.
     let len = data.units.len() + 1;
     let mut advances = Vec::with_capacity(len);
     let mut hanging_advances = Vec::with_capacity(len);
     let mut hanging_units = Vec::new();
-    let mut last_content = Vec::with_capacity(len);
-    let mut last_preserved = Vec::with_capacity(len);
-    let mut last_blocked_preserved = Vec::with_capacity(len);
+    let obstructed = obstruction_index(data);
+    let mut hanging_stop = Vec::with_capacity(len);
+    let mut fixed_stop = 0;
+    let mut last_preserved = 0;
     advances.push(0_i64);
     hanging_advances.push(0_i64);
-    last_content.push(0);
-    last_preserved.push(0);
-    last_blocked_preserved.push(0);
+    hanging_stop.push(0);
     let mut atomics = Vec::new();
     let mut saturated = Vec::new();
     let mut running = Saturation::default();
@@ -539,26 +542,28 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
         );
         if hanging {
             hanging_units.push(i);
+        } else if !super::whitespace::transparent(data, i) {
+            fixed_stop = i + 1;
         }
-        last_content.push(if !hanging && !super::whitespace::transparent(data, i) {
-            i + 1
+        // Content and crossed end edges constrain every later end. A cloned
+        // or following edge at this cut only constrains this particular end.
+        let stop = if let Some(table) = &obstructed {
+            if hanging && super::whitespace::preserved(data, i) {
+                last_preserved = i + 1;
+            } else if let UnitKind::Close { box_index } = unit.kind
+                && super::quirk::end_edge(data, box_index)
+            {
+                fixed_stop = fixed_stop.max(last_preserved);
+            }
+            if table[i + 1] {
+                fixed_stop.max(last_preserved)
+            } else {
+                fixed_stop
+            }
         } else {
-            *last_content.last().unwrap()
-        });
-        last_preserved.push(if hanging && super::whitespace::preserved(data, i) {
-            i + 1
-        } else {
-            *last_preserved.last().unwrap()
-        });
-        let blocks = matches!(
-            unit.kind,
-            UnitKind::Close { box_index } if super::quirk::end_edge(data, box_index)
-        );
-        last_blocked_preserved.push(if blocks {
-            *last_preserved.last().unwrap()
-        } else {
-            *last_blocked_preserved.last().unwrap()
-        });
+            fixed_stop
+        };
+        hanging_stop.push(stop);
     }
     let spacing = SpacingIndex::new(data);
     Index {
@@ -566,11 +571,9 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
         spacing,
         hanging_advances,
         hanging_units,
-        last_content,
-        last_preserved,
-        last_blocked_preserved,
+        hanging_stop,
         atomics,
-        obstructed: obstruction_index(data),
+        obstructed,
         saturated,
         tabs,
     }
@@ -865,8 +868,11 @@ fn natural(
 
 /// End-edge barriers at every boundary, built in linear time. A candidate
 /// must not rescan the rest of a long transparent suffix or all its ancestors.
-fn obstruction_index(data: &ParagraphData) -> Vec<bool> {
+fn obstruction_index(data: &ParagraphData) -> Option<Box<[bool]>> {
     use super::quirk::end_edge;
+    if !(0..data.boxes.len()).any(|i| end_edge(data, i as u32)) {
+        return None;
+    }
     let mut cloned = vec![false; data.boxes.len()];
     for (i, b) in data.boxes.iter().enumerate() {
         cloned[i] = b.parent.is_some_and(|parent| cloned[parent as usize])
@@ -887,7 +893,7 @@ fn obstruction_index(data: &ParagraphData) -> Vec<bool> {
         };
         obstruction[i] = following || boundary.is_some_and(|b| cloned[b as usize]);
     }
-    obstruction
+    Some(obstruction.into_boxed_slice())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -901,13 +907,7 @@ fn geometry(
     spacing: impl FnOnce(Range<usize>) -> super::spacing_summary::Summary,
     sat: &mut Saturation,
 ) -> Natural {
-    let mut stop = range
-        .start
-        .max(costs.last_content[range.end])
-        .max(costs.last_blocked_preserved[range.end]);
-    if costs.obstructed[range.end] {
-        stop = stop.max(costs.last_preserved[range.end]);
-    }
+    let stop = range.start.max(costs.hanging_stop[range.end]);
     let next = costs.hanging_units.partition_point(|u| *u < stop);
     let hang = costs
         .hanging_units

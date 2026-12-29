@@ -149,7 +149,7 @@ pub(super) fn obstructed(data: &ParagraphData, end: usize) -> bool {
     // The width index belongs to this exact set of units and resolved edges.
     // Use the same boundary for line fitting, intrinsic widths and quirks.
     if let Some(index) = &data.width_index {
-        return index.obstructed[end];
+        return index.obstructed(end);
     }
     scan_obstruction(data, end)
 }
