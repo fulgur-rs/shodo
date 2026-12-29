@@ -983,7 +983,7 @@ fn finalize_data(
 ) {
     data.spacing_tree = crate::line::autospace::Tree::build(data);
     crate::line::autospace::initialize(data, warnings);
-    crate::line::reshape::initialize_slices(data, first_line_cuts, cx, warnings, sat);
+    let counts = crate::line::reshape::initialize_slices(data, first_line_cuts, cx, warnings, sat);
     data.punctuation = crate::line::punctuation::build(data, sat, &mut cx.punctuation_geometry);
     (
         data.unit_spacing,
@@ -992,12 +992,16 @@ fn finalize_data(
     ) = crate::line::spacing::build(data, sat);
     data.last_content_unit = crate::line::spacing::last_content(data);
     data.needs_spacing = crate::line::spacing::needed(data);
-    let mut separate_clusters = Vec::new();
+    let split = counts.shaping != counts.selectable;
+    let mut separate_clusters = if split {
+        Vec::with_capacity(counts.shaping)
+    } else {
+        Vec::new()
+    };
     let mut glyph_clusters = vec![0; data.glyphs.len()];
     let mut floats = Vec::new();
-    let mut selectable_clusters = Vec::new();
+    let mut selectable_clusters = Vec::with_capacity(counts.selectable);
     let mut shaping_barriers = Vec::new();
-    let mut previous_cluster = None;
     for i in 0..data.units.len() {
         // Reshaping can split clusters. Classify the resulting slices once
         // before preparing the width index and scanning candidate lines.
@@ -1005,22 +1009,18 @@ fn finalize_data(
         let u = &data.units[i];
         match &u.kind {
             crate::analysis::units::UnitKind::Cluster { glyphs, .. } => {
-                let same = previous_cluster
-                    .is_some_and(|previous: usize| u.shares_cluster(&data.units[previous]));
-                previous_cluster = Some(i);
-                if same {
-                    // The first repeated cluster has a nonempty prefix of
-                    // unique units. Copy it once, before adding this slice.
-                    if separate_clusters.is_empty() {
-                        separate_clusters = Vec::with_capacity(selectable_clusters.capacity());
-                        separate_clusters.extend_from_slice(&selectable_clusters);
-                    }
-                } else {
-                    let cluster = if separate_clusters.is_empty() {
-                        selectable_clusters.len()
-                    } else {
+                // Every slice is selectable. Only the first slice of a
+                // shared cluster maps its glyphs to a shaping index.
+                if !split
+                    || u.shared_cluster
+                        .as_ref()
+                        .is_none_or(|shared| shared.units.start == i)
+                {
+                    let cluster = if split {
                         separate_clusters.push(i as u32);
                         separate_clusters.len() - 1
+                    } else {
+                        selectable_clusters.len()
                     };
                     glyph_clusters[glyphs.start as usize..glyphs.end as usize].fill(cluster as u32);
                 }
@@ -1048,9 +1048,11 @@ fn finalize_data(
             _ => {}
         }
     }
+    debug_assert_eq!(selectable_clusters.len(), counts.selectable);
     data.shaping_barriers = shaping_barriers;
     data.separate_clusters = separate_clusters;
     data.selectable_clusters = selectable_clusters;
+    debug_assert_eq!(data.shaping_clusters().len(), counts.shaping);
     data.glyph_clusters = glyph_clusters;
     data.floats = floats;
     crate::line::range::prepare(data, cx);

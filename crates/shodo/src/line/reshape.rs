@@ -84,6 +84,13 @@ fn scalar_clusters_exclude_interior_character_boundaries() {
     }
 }
 
+/// Sizes of the cluster indexes before and after splitting ligatures.
+/// Inline markers are excluded from both counts.
+pub(crate) struct ClusterCounts {
+    pub(crate) shaping: usize,
+    pub(crate) selectable: usize,
+}
+
 /// Expose real grapheme opportunities inside a ligature without replacing
 /// its shared glyphs. Prefix differences come from actual bounded shapes.
 pub(crate) fn initialize_slices(
@@ -92,7 +99,7 @@ pub(crate) fn initialize_slices(
     cx: &mut LayoutContext,
     warnings: &mut crate::limits::WarningSink,
     sat: &mut Saturation,
-) {
+) -> ClusterCounts {
     use crate::analysis::units::BreakClass;
     // Markers, first-line cuts and break opportunities are UTF-8 boundaries.
     // None can fall inside a single scalar, regardless of its byte length.
@@ -115,10 +122,15 @@ pub(crate) fn initialize_slices(
             data.units.shrink_to_fit();
         }
         let mut stack = Vec::new();
+        let mut clusters = 0;
         for unit in &mut data.units {
             assign_parent_box(unit, &mut stack);
+            clusters += usize::from(matches!(unit.kind, UnitKind::Cluster { .. }));
         }
-        return;
+        return ClusterCounts {
+            shaping: clusters,
+            selectable: clusters,
+        };
     }
     let original = std::mem::take(&mut data.units);
     let mut units = Vec::with_capacity(original.len());
@@ -129,6 +141,7 @@ pub(crate) fn initialize_slices(
             markers.push((i, unit.clone()));
         }
     }
+    let shaping = original.len() - markers.len();
     let mut offsets: Vec<_> = markers.iter().map(|(_, u)| u.text.start).collect();
     let marker_offsets = first_line_cuts.map(|_| offsets.clone());
     if let Some(cuts) = first_line_cuts {
@@ -277,6 +290,7 @@ pub(crate) fn initialize_slices(
     // Merge text slices and original markers in source order. A marker at
     // a continuation's start precedes that continuation, even though the
     // original ligature owner came from an earlier item.
+    let selectable = units.len();
     let mut merged = Vec::with_capacity(units.len() + markers.len());
     let mut markers = markers.into_iter().peekable();
     let mut parent_stack = Vec::new();
@@ -319,6 +333,10 @@ pub(crate) fn initialize_slices(
     }
     finish_split_group(&mut group, group_source, &mut merged);
     data.units = merged;
+    ClusterCounts {
+        shaping,
+        selectable,
+    }
 }
 
 /// Materialize selected edge shapes before alignment reads their widths.
