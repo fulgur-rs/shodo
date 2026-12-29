@@ -747,6 +747,17 @@ pub(crate) struct GlyphSpacing {
 pub(super) type Positions = (u32, Vec<LayoutUnit>);
 pub(super) type Adjustments = (u32, Vec<GlyphSpacing>);
 
+fn line_clusters(clusters: &[u32], units: usize, start: usize, end: usize) -> &[u32] {
+    // Each non-cluster unit shifts the index by at most one. Bound
+    // both searches by the number of omitted units, even on long lines.
+    let omitted = units - clusters.len();
+    let cut = |at: usize| {
+        let low = at.saturating_sub(omitted);
+        low + clusters[low..at.min(clusters.len())].partition_point(|&i| (i as usize) < at)
+    };
+    &clusters[cut(start)..cut(end)]
+}
+
 /// Build pens once after tracking and justification, from the final advances.
 pub(super) fn positions(
     data: &ParagraphData,
@@ -759,18 +770,19 @@ pub(super) fn positions(
     if leading.is_none() && !justified {
         return (None, None);
     }
-    let mut prefix = vec![LayoutUnit::ZERO];
+    let mut prefix = Vec::with_capacity(scan.widths.len() + 1);
+    prefix.push(LayoutUnit::ZERO);
     for w in &scan.widths {
         prefix.push(prefix.last().unwrap().add(*w, sat));
     }
-    let clusters: Vec<_> = (start..scan.end)
-        .filter(|i| matches!(data.units[*i].kind, UnitKind::Cluster { .. }))
-        .collect();
+    // Selection indexes every text slice in unit order, including
+    // continuations sharing one shaping cluster across inline markers.
+    let clusters = line_clusters(&data.selectable_clusters, data.units.len(), start, scan.end);
     let glyph_range = clusters.first().zip(clusters.last()).map(|(a, b)| {
-        let UnitKind::Cluster { glyphs: a, .. } = &data.units[*a].kind else {
+        let UnitKind::Cluster { glyphs: a, .. } = &data.units[*a as usize].kind else {
             unreachable!()
         };
-        let UnitKind::Cluster { glyphs: b, .. } = &data.units[*b].kind else {
+        let UnitKind::Cluster { glyphs: b, .. } = &data.units[*b as usize].kind else {
             unreachable!()
         };
         a.start..b.end
@@ -782,20 +794,21 @@ pub(super) fn positions(
     let mut adjustments = vec![GlyphSpacing::default(); points.len()];
     let mut cursor = 0;
     while cursor < clusters.len() {
-        let i = clusters[cursor];
+        let i = clusters[cursor] as usize;
         let unit = &data.units[i];
         let UnitKind::Cluster { glyphs, .. } = &unit.kind else {
             unreachable!()
         };
         let mut end = cursor + 1;
-        while end < clusters.len() && unit.shares_cluster(&data.units[clusters[end]]) {
+        while end < clusters.len() && unit.shares_cluster(&data.units[clusters[end] as usize]) {
             end += 1;
         }
         let mut width = LayoutUnit::ZERO;
         let mut before = LayoutUnit::ZERO;
-        for index in &clusters[cursor..end] {
-            width = width.add(scan.widths[*index - start], sat);
-            before = before.add(leading.map_or(LayoutUnit::ZERO, |v| v[*index - start]), sat);
+        for &index in &clusters[cursor..end] {
+            let index = index as usize;
+            width = width.add(scan.widths[index - start], sat);
+            before = before.add(leading.map_or(LayoutUnit::ZERO, |v| v[index - start]), sat);
         }
         let natural = glyphs.clone().fold(LayoutUnit::ZERO, |p, g| {
             p.add(data.glyphs.advance[g as usize], sat)
@@ -818,7 +831,7 @@ pub(super) fn positions(
     for window in &mut scan.overlays {
         let owners: Vec<_> = clusters
             .iter()
-            .copied()
+            .map(|&i| i as usize)
             .filter(|i| {
                 window.text.start <= data.units[*i].text.start
                     && data.units[*i].text.start < window.text.end
