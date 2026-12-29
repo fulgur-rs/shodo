@@ -42,3 +42,17 @@ fn internal_gaps_keep_all_owners_on_their_logical_line() {
         }
     }
 }
+
+#[test]
+fn line_clusters_match_unit_filter_across_marker_gaps() {
+    for mask in 0..256 {
+        let clusters: Vec<u32> = (0..8).filter(|i| mask & (1 << i) != 0).collect();
+        for start in 0..=8 {
+            for end in start..=8 {
+                let expected = (start..end).filter(|i| mask & (1 << i) != 0);
+                let actual = line_clusters(&clusters, 8, start, end);
+                assert!(actual.iter().map(|&i| i as usize).eq(expected));
+            }
+        }
+    }
+}
