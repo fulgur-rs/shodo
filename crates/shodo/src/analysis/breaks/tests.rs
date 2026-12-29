@@ -1022,3 +1022,24 @@ fn fast_line_properties_match_icu_for_all_scalars() {
         );
     }
 }
+
+#[test]
+fn active_profiles_preserve_sorted_unique_order() {
+    let mut expected = std::collections::BTreeSet::new();
+    let mut bits = 0;
+    assert!(super::Profile::active(bits).next().is_none());
+    for strict in (0..4).rev() {
+        for word in 0..=super::PHRASE {
+            for ja_zh in [true, false] {
+                let profile = super::Profile {
+                    strict,
+                    word,
+                    ja_zh,
+                };
+                expected.insert(profile);
+                bits |= profile.bit();
+                assert!(super::Profile::active(bits).eq(expected.iter().copied()));
+            }
+        }
+    }
+}
