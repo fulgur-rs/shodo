@@ -157,8 +157,14 @@ fn deep_builder(limits: &Limits) -> ParagraphBuilder {
         root: cjk_style.clone(),
         ..Default::default()
     };
-    let base_limits = Limits::default();
-    let mut content = ParagraphBuilder::new(&paragraph_style, &base_limits);
+    // This 250-level fixture reserves about 167M units for bidi controls
+    // and just over 348 MiB of analysis. Imported bases enforce their own limits.
+    let limits = &Limits {
+        max_decoration_work: Some(1 << 28),
+        max_analysis_bytes: Some(512 << 20),
+        ..limits.clone()
+    };
+    let mut content = ParagraphBuilder::new(&paragraph_style, limits);
     for group in 0..DEEP_GROUPS as u64 {
         let separator = NodeId(100_000 + 2 * group);
         let text = NodeId(100_001 + 2 * group);
@@ -182,12 +188,9 @@ fn deep_builder(limits: &Limits) -> ParagraphBuilder {
             )
             .close_inline();
     }
-    for level in (0..DEEP_DEPTH).rev() {
+    for _ in 0..DEEP_DEPTH {
         let ruby = ruby(RubyContent::from_builder(content), &cjk_style, limits);
-        content = ParagraphBuilder::new(
-            &paragraph_style,
-            if level == 0 { limits } else { &base_limits },
-        );
+        content = ParagraphBuilder::new(&paragraph_style, limits);
         content.push_ruby(NodeId(1), &cjk_style, ruby);
     }
     content
