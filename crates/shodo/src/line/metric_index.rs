@@ -490,7 +490,11 @@ impl MetricIndex {
     ) -> Selection {
         // First unit of the trailing run that a quirks-mode line trims.
         let trailing = self.quirk.as_ref().map(|q| {
-            super::whitespace::trim_start(data, q.trailing_start(range.start, range.end), range.end)
+            super::whitespace::trim_start(
+                data,
+                q.trailing_start(data, range.start, range.end),
+                range.end,
+            )
         });
         let mut removed: Vec<Range<usize>> = Vec::new();
         if self.ogham {
