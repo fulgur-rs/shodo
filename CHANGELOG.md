@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.67](https://github.com/fulgur-rs/shodo/compare/v0.0.66...v0.0.67) - 2026-12-29
+
+### Other
+
+- *(line)* check the range cache root before nested datasets
+- *(line)* keep the active spacing frame in the cursor
+- *(line)* skip ancestor tables for flat inline boxes
+- *(line)* store inline spacing tree properties together per node
+- *(line)* inline punctuation boundary checks during spacing
+- *(line)* skip source decoding for ordinary glyphs in punctuation geometry
+- *(analysis)* prefilter bidi control scans in break projections
+- *(analysis)* keep identity break projections inline
+- *(font)* skip redundant remainder for full thread cache slots
+- *(analysis)* avoid temporary allocations for common line break profiles
+- *(paragraph)* avoid recloning the unchanged root style
+- *(analysis)* resolve scripts during lookup and skip the settled suffix
+- *(line)* skip the second punctuation lookup after ordinary characters
+- *(line)* accumulate glyph origins without a prefix vector
+- *(line)* walk overlay glyph owners without per-unit vectors
+- *(line)* reuse selectable cluster slices for glyph positioning
+- *(line)* avoid temporary ancestor vectors on continuation lines
+- *(shape)* reserve exact glyph columns for complete windows
+- *(paragraph)* reserve cluster indexes from slice counts
+- *(line)* skip slice reconstruction for single-scalar clusters
+- *(shape)* carry corrected cluster boundaries across glyph groups
+- Merge pull request #510 from fulgur-rs/perf/tracking-conversion
+- *(line)* reuse warning-free letter spacing conversions
+
 ## [0.0.66](https://github.com/fulgur-rs/shodo/compare/v0.0.65...v0.0.66) - 2026-12-29
 
 ### Other
