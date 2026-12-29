@@ -61,11 +61,19 @@ pub(crate) fn build(
     let mut summaries = Summaries::with_capacity(data.units.len());
     let mut previous_text = None;
     let mut gaps = Vec::new();
-    let chinese: Vec<bool> = data
-        .styles
-        .iter()
-        .map(|s| super::autospace::chinese(s.lang.as_deref()))
-        .collect();
+    // Resolve each language tag once. Keep small style tables on the stack
+    // and use the same indexed lookup for paragraphs with more styles.
+    let mut inline = [false; 16];
+    let mut heap;
+    let chinese = if let Some(flags) = inline.get_mut(..data.styles.len()) {
+        flags
+    } else {
+        heap = vec![false; data.styles.len()];
+        &mut heap[..]
+    };
+    for (flag, style) in chinese.iter_mut().zip(&data.styles) {
+        *flag = super::autospace::chinese(style.lang.as_deref());
+    }
     // `data.units` and each unit's `typographic_starts` sub-range advance
     // `offset` monotonically, so `item_cursor` tracks
     // `partition_point(|item| item.text.end <= offset)` instead of

@@ -248,3 +248,45 @@ fn ascii_spacing_matches_unicode_classification_in_both_orientations() {
         }
     }
 }
+
+#[test]
+fn conditional_punctuation_uses_each_source_language() {
+    let limits = crate::limits::Limits::default();
+    let cases = [
+        (None, Class::Other),
+        (Some("zh-Hans"), Class::Letter),
+        (Some("ja"), Class::Other),
+        (Some("YUE-hk"), Class::Letter),
+    ];
+    // Exercise both stack and heap storage with distinct styles.
+    for count in [4, 32] {
+        let mut b = crate::ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+        let mut expected = Vec::new();
+        for (i, (lang, class)) in cases.into_iter().cycle().take(count).enumerate() {
+            expected.push(class);
+            let style = InlineStyle {
+                lang: lang.map(str::to_owned),
+                font_size: 14.0 + i as f32 * 0.25,
+                ..Default::default()
+            };
+            b.open_inline(NodeId(2 * i as u64 + 1), &style, InlineEdges::default())
+                .push_text(
+                    TextSource::Generated {
+                        node: NodeId(2 * i as u64 + 2),
+                    },
+                    ",",
+                )
+                .close_inline();
+        }
+        let p = b
+            .build(
+                &mut crate::LayoutContext::new(),
+                &crate::font::FontCollection::new(&limits),
+            )
+            .unwrap();
+        let classes = (0..p.data.units.len())
+            .filter_map(|i| p.data.spacing_summaries.get(i).first.map(|edge| edge.class))
+            .collect::<Vec<_>>();
+        assert_eq!(classes, expected);
+    }
+}
