@@ -154,14 +154,16 @@ pub(crate) enum ByteBasis {
 }
 
 impl GlyphStore {
-    fn reserve_glyphs(&mut self, additional: usize) {
-        self.id.reserve(additional);
-        self.advance.reserve(additional);
-        self.pen.reserve(additional);
-        self.offset_inline.reserve(additional);
-        self.offset_block.reserve(additional);
-        self.cluster.reserve(additional);
-        self.flags.reserve(additional);
+    // The entire output count is known here. Avoid the minimum growth
+    // capacity and a later shrink for each column of a short run.
+    fn reserve_glyphs_exact(&mut self, additional: usize) {
+        self.id.reserve_exact(additional);
+        self.advance.reserve_exact(additional);
+        self.pen.reserve_exact(additional);
+        self.offset_inline.reserve_exact(additional);
+        self.offset_block.reserve_exact(additional);
+        self.cluster.reserve_exact(additional);
+        self.flags.reserve_exact(additional);
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -1146,7 +1148,7 @@ fn shape_inputs<'a>(
             // A later window could double a tightly reserved column for one glyph.
             // Keep geometric growth unless this window covers the entire input stream.
             if single_input && start == 0 && cursor == input.scalars.len() {
-                store.reserve_glyphs(shaped.len());
+                store.reserve_glyphs_exact(shaped.len());
             }
             let scale = font_size / shaper.units_per_em() as f32;
             // Sort clusters into logical order while preserving the shaper's
