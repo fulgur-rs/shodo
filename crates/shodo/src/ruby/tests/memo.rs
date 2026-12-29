@@ -2109,3 +2109,16 @@ fn exact_probes_replay_look_ahead_entries() {
         assert_eq!(cx.ruby_memo_hits, 13 * r, "r {r}");
     }
 }
+
+#[test]
+fn nested_base_charge_visits_scale_with_the_paragraph() {
+    use crate::limits::ledger::take_scope_visits;
+    let counts = [8, 16, 32, 64].map(|depth| {
+        take_scope_visits();
+        let _paragraph = nested(depth, &Limits::default(), "日", &style(24.0));
+        take_scope_visits()
+    });
+    for pair in counts.windows(2) {
+        assert!(pair[1] <= pair[0] * 21 / 10, "scope visits {counts:?}");
+    }
+}

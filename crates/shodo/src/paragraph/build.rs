@@ -662,7 +662,11 @@ fn build_data(
         used_direction,
         analysis_cost: _,
     } = prepared;
-    ledger.begin_shaping();
+    // Only combined text can start reversible width trials. Ordinary
+    // shaping has no use for a snapshot of each ancestor's glyph count.
+    if !combine_spans.is_empty() {
+        ledger.begin_shaping_trials();
+    }
     let (shape_items_input, glyphs, runs, shape_features) = if let Some(normal) = reusable_shape {
         (
             normal.shape_items.clone(),
