@@ -223,7 +223,7 @@ impl<'a, F: FnMut() -> types::NodeId> NodeBuilder<'a, F> {
                     height: frame.height,
                 },
             );
-            let id = self.reading(a, transform, converter, frame, false)?;
+            let (id, _) = self.reading(a, transform, converter, frame, false)?;
             for index in paired {
                 self.nodes[index].1.push_detail(id);
             }
@@ -239,7 +239,7 @@ impl<'a, F: FnMut() -> types::NodeId> NodeBuilder<'a, F> {
         converter: PhysicalConverter,
         frame: PhysicalRect,
         parent_hidden: bool,
-    ) -> Result<types::NodeId, AccessKitError> {
+    ) -> Result<(types::NodeId, LogicalRect), AccessKitError> {
         let start = a
             .line()
             .fragments()
@@ -270,21 +270,25 @@ impl<'a, F: FnMut() -> types::NodeId> NodeBuilder<'a, F> {
         let mut node = types::Node::new(types::Role::RubyAnnotation);
         let range = a.line().text_range();
         node.set_value(&a.line().text()[range]);
-        node.set_bounds(bounds(
-            converter,
-            frame,
-            transformed(transform, a.line().overflow_rect()),
-        ));
         if hidden {
             node.set_hidden();
         }
+        let mut overflow = a.line().non_ruby_overflow();
         let mut children = Vec::new();
         for child in a.line().ruby_annotations() {
-            children.push(self.reading(child, transform, converter, frame, hidden)?);
+            let (child_id, local) = self.reading(child, transform, converter, frame, hidden)?;
+            children.push(child_id);
+            // A hidden child still owns a node. Only visible ink contributes
+            // to its parent, in the same local coordinates as Line::overflow_rect.
+            if child.visibility() == crate::RubyVisibility::Visible {
+                overflow.include_ruby(child.transform(), local);
+            }
         }
+        let local = overflow.rect();
+        node.set_bounds(bounds(converter, frame, transformed(transform, local)));
         node.set_children(children);
         self.nodes.push((id, node));
-        Ok(id)
+        Ok((id, local))
     }
 }
 

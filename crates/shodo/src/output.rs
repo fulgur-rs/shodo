@@ -4,6 +4,12 @@ mod annotations;
 mod ellipsis;
 mod glyphs;
 mod line;
+
+#[cfg(all(test, feature = "accesskit"))]
+std::thread_local! {
+    pub(crate) static OVERFLOW_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[cfg(test)]
 mod outline_tests;
 mod owned_bytes;
