@@ -984,7 +984,11 @@ fn accesskit_nested_ruby_keeps_ownership_visibility_and_composed_bounds() {
         WritingMode::VerticalRl,
         WritingMode::VerticalLr,
     ] {
-        for visibility in [RubyVisibility::Visible, RubyVisibility::Hidden] {
+        for (visibility, child_visibility) in [
+            (RubyVisibility::Visible, RubyVisibility::Visible),
+            (RubyVisibility::Hidden, RubyVisibility::Visible),
+            (RubyVisibility::Visible, RubyVisibility::Hidden),
+        ] {
             // The base and both annotation datasets deliberately share the same
             // DOM anchor. They must still own distinct SDK nodes.
             let mut child = builder(mode);
@@ -995,7 +999,7 @@ fn accesskit_nested_ruby_keeps_ownership_visibility_and_composed_bounds() {
                     "本",
                     content(10, 40, "にほん", 12.0),
                     10,
-                    RubyVisibility::Visible,
+                    child_visibility,
                     RubyStyle {
                         overhang: RubyOverhang::None,
                         ..Default::default()
@@ -1064,7 +1068,10 @@ fn accesskit_nested_ruby_keeps_ownership_visibility_and_composed_bounds() {
             assert_eq!(outer.1.children(), [inner.0]);
             assert_ne!(outer.0, inner.0);
             assert_eq!(outer.1.is_hidden(), visibility == RubyVisibility::Hidden);
-            assert_eq!(inner.1.is_hidden(), visibility == RubyVisibility::Hidden);
+            assert_eq!(
+                inner.1.is_hidden(),
+                visibility == RubyVisibility::Hidden || child_visibility == RubyVisibility::Hidden
+            );
             for reading in &readings {
                 assert!(
                     adapter
@@ -1093,6 +1100,33 @@ fn accesskit_nested_ruby_keeps_ownership_visibility_and_composed_bounds() {
                     height: frame.height,
                 },
             );
+            // The outer node includes the child's ink exactly when the child
+            // is visible. Compare to a separate traversal of the retained line.
+            let local = outside.line().overflow_rect();
+            let start = parent_point(outside, local.inline_start, local.block_start);
+            let end = parent_point(
+                outside,
+                local.inline_start + local.inline_size,
+                local.block_start + local.block_size,
+            );
+            let physical = converter.rect(shodo::geometry::LogicalRect {
+                inline_start: start.0.min(end.0),
+                block_start: start.1.min(end.1) + lines[1].block_offset(),
+                inline_size: (end.0 - start.0).abs(),
+                block_size: (end.1 - start.1).abs(),
+            });
+            let actual = outer.1.bounds().unwrap();
+            for (got, expected) in [
+                (actual.x0, frame.x + physical.x),
+                (actual.y0, frame.y + physical.y),
+                (actual.width(), physical.width),
+                (actual.height(), physical.height),
+            ] {
+                assert!(
+                    (got - f64::from(expected)).abs() < 0.001,
+                    "{mode:?}/{visibility:?}/{child_visibility:?}: {got} vs {expected}"
+                );
+            }
             let point = converter.point(point.0, point.1 + lines[1].block_offset());
             let rect = inner.1.bounds().unwrap();
             assert!(

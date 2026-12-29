@@ -25,6 +25,58 @@ impl fmt::Debug for Line {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct OverflowBounds(Option<LogicalRect>);
+
+impl OverflowBounds {
+    pub(crate) fn rect(self) -> LogicalRect {
+        self.0.unwrap_or_default()
+    }
+
+    fn include(&mut self, rect: LogicalRect) {
+        if rect.inline_size <= 0.0 || rect.block_size <= 0.0 {
+            return;
+        }
+        self.0 = Some(self.0.map_or(rect, |previous| {
+            let left = previous.inline_start.min(rect.inline_start);
+            let top = previous.block_start.min(rect.block_start);
+            LogicalRect {
+                inline_start: left,
+                block_start: top,
+                inline_size: (previous.inline_start + previous.inline_size)
+                    .max(rect.inline_start + rect.inline_size)
+                    - left,
+                block_size: (previous.block_start + previous.block_size)
+                    .max(rect.block_start + rect.block_size)
+                    - top,
+            }
+        }));
+    }
+
+    pub(crate) fn include_ruby(&mut self, t: crate::RubyTransform, r: LogicalRect) {
+        let mut left = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for i in [r.inline_start, r.inline_start + r.inline_size] {
+            for b in [r.block_start, r.block_start + r.block_size] {
+                let x = t.inline_inline * i + t.inline_block * b + t.inline_offset;
+                let y = t.block_inline * i + t.block_block * b + t.block_offset;
+                left = left.min(x);
+                right = right.max(x);
+                top = top.min(y);
+                bottom = bottom.max(y);
+            }
+        }
+        self.include(LogicalRect {
+            inline_start: left,
+            block_start: top,
+            inline_size: right - left,
+            block_size: bottom - top,
+        });
+    }
+}
+
 impl Line {
     /// Metadata of the forced break at the end of this line, or `None` when
     /// the ending unit is not a break, including the terminal empty line
@@ -127,60 +179,30 @@ impl Line {
     /// line's top. Renderer-added stroke, antialiasing and decorations can
     /// extend these bounds; block_offset is applied by the caller.
     pub fn overflow_rect(&self) -> LogicalRect {
+        let mut bounds = self.non_ruby_overflow();
+        for a in self.ruby_annotations() {
+            if a.visibility() == crate::RubyVisibility::Visible {
+                bounds.include_ruby(a.transform(), a.line().overflow_rect());
+            }
+        }
+        bounds.rect()
+    }
+
+    /// Accumulate the line's own ink first. A consumer walking the annotation
+    /// tree can then contribute each child's local bounds as it returns.
+    pub(crate) fn non_ruby_overflow(&self) -> OverflowBounds {
+        #[cfg(all(test, feature = "accesskit"))]
+        super::OVERFLOW_VISITS.with(|visits| visits.set(visits.get() + 1));
         use skrifa::{
             MetadataProvider,
             instance::{LocationRef, Size},
             raw::types::GlyphId,
         };
-        let mut bounds: Option<LogicalRect> = None;
-        let mut include = |rect: LogicalRect| {
-            if rect.inline_size <= 0.0 || rect.block_size <= 0.0 {
-                return;
-            }
-            bounds = Some(bounds.map_or(rect, |previous| {
-                let left = previous.inline_start.min(rect.inline_start);
-                let top = previous.block_start.min(rect.block_start);
-                LogicalRect {
-                    inline_start: left,
-                    block_start: top,
-                    inline_size: (previous.inline_start + previous.inline_size)
-                        .max(rect.inline_start + rect.inline_size)
-                        - left,
-                    block_size: (previous.block_start + previous.block_size)
-                        .max(rect.block_start + rect.block_size)
-                        - top,
-                }
-            }));
-        };
+        let mut bounds = OverflowBounds::default();
+        // Ruby annotations form a suffix, in ruby_annotations() order.
         for fragment in self.fragments() {
             match fragment {
-                Fragment::RubyAnnotation(a) => {
-                    if a.visibility() != crate::RubyVisibility::Visible {
-                        continue;
-                    }
-                    let r = a.line().overflow_rect();
-                    let t = a.transform();
-                    let mut left = f32::INFINITY;
-                    let mut right = f32::NEG_INFINITY;
-                    let mut top = f32::INFINITY;
-                    let mut bottom = f32::NEG_INFINITY;
-                    for i in [r.inline_start, r.inline_start + r.inline_size] {
-                        for b in [r.block_start, r.block_start + r.block_size] {
-                            let x = t.inline_inline * i + t.inline_block * b + t.inline_offset;
-                            let y = t.block_inline * i + t.block_block * b + t.block_offset;
-                            left = left.min(x);
-                            right = right.max(x);
-                            top = top.min(y);
-                            bottom = bottom.max(y);
-                        }
-                    }
-                    include(LogicalRect {
-                        inline_start: left,
-                        block_start: top,
-                        inline_size: right - left,
-                        block_size: bottom - top,
-                    });
-                }
+                Fragment::RubyAnnotation(_) => break,
                 Fragment::GlyphRun(run) => {
                     if let Some(mark) = run.emphasis_mark() {
                         let before = mark.line_over != self.writing_mode().line_over_is_block_end();
@@ -197,7 +219,7 @@ impl Line {
                                 if let Some(square) = self.combination_at(text.start)
                                     && square.text_range.start == text.start as usize
                                 {
-                                    include(LogicalRect {
+                                    bounds.include(LogicalRect {
                                         inline_start: square.square.inline_start
                                             + (square.square.inline_size - mark.font_size) / 2.0,
                                         block_start,
@@ -223,7 +245,7 @@ impl Line {
                                 } else {
                                     slot.index
                                 };
-                                include(LogicalRect {
+                                bounds.include(LogicalRect {
                                     inline_start: cluster_start + step * (index as f32 + 0.5)
                                         - mark.font_size / 2.0,
                                     block_start,
@@ -268,14 +290,14 @@ impl Line {
                                         let natural = run.natural_advance(index);
                                         (left, right) = (natural - right, natural - left);
                                     }
-                                    include(LogicalRect {
+                                    bounds.include(LogicalRect {
                                         inline_start: glyph.inline_position + left,
                                         inline_size: right - left,
                                         block_start: run.baseline() + glyph.block_offset - b.y_max,
                                         block_size: b.y_max - b.y_min,
                                     });
                                 } else if let Some(m) = fallback_metrics {
-                                    include(LogicalRect {
+                                    bounds.include(LogicalRect {
                                         inline_start: glyph.inline_position,
                                         inline_size: run.natural_advance(index),
                                         block_start: run.baseline() + glyph.block_offset - m.ascent,
@@ -286,12 +308,12 @@ impl Line {
                         },
                     );
                 }
-                Fragment::Atomic(a) => include(a.border_rect),
-                Fragment::InlineBox(b) => include(b.rect),
+                Fragment::Atomic(a) => bounds.include(a.border_rect),
+                Fragment::InlineBox(b) => bounds.include(b.rect),
                 Fragment::OutOfFlowAnchor(_) => {}
             }
         }
-        bounds.unwrap_or_default()
+        bounds
     }
     pub(crate) fn new(
         para: &Paragraph,

@@ -200,3 +200,62 @@ fn exporting_word_boundaries_visits_only_each_chunks_range() {
         }
     }
 }
+
+#[test]
+fn nested_readings_measure_each_annotation_once_per_update() {
+    mod fixture {
+        use crate as shodo;
+        include!("../../../../../dev/bench/examples/support/ruby_hit_fixture.rs");
+    }
+    use crate::output::OVERFLOW_VISITS;
+
+    for depth in [1, 4, 8, 16] {
+        let (lines, _) = fixture::fixture(depth, &Limits::default()).unwrap();
+        assert_eq!(fixture::actual_depth(&lines), depth);
+        fixture::assert_real_glyphs(&lines);
+        let layout = AccessibleLayout::new(&lines);
+        let mut adapter = AccessKitAdapter::new(types::NodeId(1));
+        let mut next = 1;
+        let mut previous = None;
+        for _ in 0..2 {
+            OVERFLOW_VISITS.with(|visits| visits.set(0));
+            let update = adapter
+                .update(
+                    &layout,
+                    types::Node::new(types::Role::Document),
+                    PhysicalRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1000.0,
+                        height: 1000.0,
+                    },
+                    None,
+                    |_| NodeSemantics::default(),
+                    || {
+                        next += 1;
+                        types::NodeId(next)
+                    },
+                )
+                .unwrap();
+            let readings: Vec<_> = update
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == types::Role::RubyAnnotation)
+                .map(|(id, n)| (*id, n.bounds().unwrap(), n.children().to_vec()))
+                .collect();
+            assert_eq!(readings.len(), depth);
+            assert!(readings[0].2.is_empty());
+            for pair in readings.windows(2) {
+                let (child, _, _) = &pair[0];
+                let (parent, _, children) = &pair[1];
+                assert_eq!(children, &[*child]);
+                assert!(parent.0 < child.0, "IDs are allocated parent first");
+            }
+            if let Some(expected) = &previous {
+                assert_eq!(&readings, expected);
+            }
+            previous = Some(readings);
+            assert_eq!(OVERFLOW_VISITS.with(std::cell::Cell::get), depth);
+        }
+    }
+}
