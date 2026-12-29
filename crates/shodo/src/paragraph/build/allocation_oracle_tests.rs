@@ -62,10 +62,10 @@ fn run(case: &str, unit: &str, root: InlineStyle, mode: WritingMode) -> Oracle {
     let analysis_limits = limits.clone();
     let (prepared, analysis_peak) = measure_peak(|| {
         analyze_data(
-            style,
+            Input::Owned(style),
             analysis_limits,
             processed,
-            styles,
+            Input::Owned(styles),
             1,
             &mut warnings,
             true,

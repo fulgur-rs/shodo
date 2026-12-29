@@ -198,6 +198,6 @@ pub use output::{
 pub use paragraph::{
     AtomicIntrinsic, AtomicIntrinsics, AtomicSize, AtomicSizes, BreakPlan, BreakToken, CellGlyph,
     ExternalLineMetrics, FloatClear, FloatCursor, FloatIntrinsic, FloatSide, IntrinsicSizes,
-    LineConstraint, LineResult, Paragraph, ParagraphAnalysis, ShapedCell,
+    LineConstraint, LineResult, Paragraph, ParagraphAnalysis, PreparedStyle, ShapedCell,
 };
 pub use shape::orientation::GlyphOrientation;
