@@ -4450,3 +4450,31 @@ fn whole_paragraphs_reuse_instances_until_shrink() {
     ));
     println!("instance builds cold={cold} warm={warm} resized={resized} restarted={restarted}");
 }
+
+#[test]
+fn glyph_window_keeps_distinct_offsets_around_a_multi_glyph_cluster() {
+    let limits = Limits::default();
+    let fonts = width_probe_fonts(&limits);
+    let style = crate::style::ParagraphStyle {
+        root: width_probe_style("Width Latin", crate::geometry::Direction::Ltr),
+        ..Default::default()
+    };
+    let mut builder = crate::ParagraphBuilder::new(&style, &limits);
+    builder.push_text(
+        crate::node::TextSource::Generated {
+            node: crate::node::NodeId(1),
+        },
+        "\u{ad}abx\u{301}\u{308}cd",
+    );
+    let paragraph = builder
+        .build(&mut crate::LayoutContext::new(), &fonts)
+        .unwrap();
+    let data = &paragraph.data;
+    assert!(data.runs[0].glyphs.is_empty());
+    assert_eq!(data.runs[0].text, 0..2);
+    let mut offsets = data.glyphs.cluster.clone();
+    assert!(offsets.iter().filter(|&&offset| offset == 4).count() > 1);
+    offsets.dedup();
+    assert_eq!(offsets, [2, 3, 4, 9, 10]);
+    assert_eq!(data.runs.last().unwrap().text.end, 11);
+}
