@@ -1,0 +1,27 @@
+name: Bounded verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/verification.yml'
+      - 'dev/verification/**'
+      - 'crates/shodo/src/ruby/**'
+      - 'crates/shodo/src/analysis/units.rs'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ruby-cuts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo install --locked kani-verifier --version 0.69.0
+      - run: cargo kani setup
+      - run: dev/verification/check.sh

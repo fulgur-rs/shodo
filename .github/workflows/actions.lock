@@ -19,6 +19,8 @@ workflows:
         - 'actions/create-github-app-token@v3.3.0'
         - 'release-plz/git-config@v0.1.2'
         - 'taiki-e/install-action@v2.87.28'
+    '.github/workflows/verification.yml':
+        - 'actions/checkout@v4.4.0'
     '.github/workflows/verify-lockfile.yml':
         - 'actions/checkout@v4.4.0'
 dependencies:
