@@ -508,6 +508,8 @@ fn isolating_box(data: &ParagraphData, unit: &Unit) -> Option<u32> {
 
 fn inside(data: &ParagraphData, mut b: Option<u32>, target: u32) -> bool {
     while let Some(x) = b {
+        #[cfg(test)]
+        ANCESTOR_VISITS.with(|n| n.set(n.get() + 1));
         if x == target {
             return true;
         }
@@ -745,11 +747,14 @@ fn build_bidi(
                 // Before the start edges of the isolating box and its
                 // descendants just pushed: its own `Open`, or the cloned
                 // edges that start a line after a forced break.
+                // Before visual reordering, consecutive start edges belong
+                // to one open ancestor chain. Their indices increase inward,
+                // even if some ancestors have no cloned edge. The scope is
+                // also open, so compare indices instead of walking parents
+                // again for each edge.
                 let mut at = pieces.len();
                 if let Some(b) = scope {
-                    while at > 0
-                        && matches!(pieces[at - 1].edge, Some((x, true)) if inside(data, Some(x), b))
-                    {
+                    while at > 0 && matches!(pieces[at - 1].edge, Some((x, true)) if x >= b) {
                         at -= 1;
                     }
                 }
@@ -1279,5 +1284,61 @@ fn box_transitions_match_full_paths_in_both_directions() {
             assert_eq!(keep, common);
             assert_eq!(entering, next[common..]);
         }
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static ANCESTOR_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn cloned_edges_after_forced_break_have_bounded_ancestor_work() {
+    use crate::{
+        LayoutContext, ParagraphBuilder,
+        limits::Limits,
+        node::{InlineEdges, TextSource},
+        style::{BoxDecorationBreak, InlineStyle, ParagraphStyle, UnicodeBidi},
+    };
+    let limits = Limits::default();
+    let fonts = crate::test_support::fonts::collection(&limits);
+    for depth in [16, 32, 64, 128] {
+        let mut b = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+        for i in 0..depth {
+            let style = InlineStyle {
+                box_decoration_break: BoxDecorationBreak::Clone,
+                unicode_bidi: if i == 0 {
+                    UnicodeBidi::Isolate
+                } else {
+                    UnicodeBidi::Normal
+                },
+                ..Default::default()
+            };
+            b.open_inline(NodeId(i as u64 + 1), &style, InlineEdges::default());
+        }
+        let source = TextSource::Generated { node: NodeId(300) };
+        b.push_text(source, "אב")
+            .push_forced_break(NodeId(301))
+            .push_text(source, "אב");
+        for _ in 0..depth {
+            b.close_inline();
+        }
+        let mut cx = LayoutContext::new();
+        let p = b.build(&mut cx, &fonts).unwrap();
+        ANCESTOR_VISITS.with(|c| c.set(0));
+        let lines = p.break_all(&mut cx, &Default::default(), 1000.0, &AtomicSizes::EMPTY);
+        assert_eq!(lines.len(), 2);
+        for line in lines {
+            assert_eq!(
+                line.fragments
+                    .iter()
+                    .filter(|r| matches!(r.kind, RecordKind::InlineBox { .. }))
+                    .count(),
+                depth
+            );
+        }
+        let visits = ANCESTOR_VISITS.with(|c| c.get());
+        eprintln!("depth={depth} ancestor visits={visits}");
+        assert!(visits <= 2 * depth);
     }
 }
