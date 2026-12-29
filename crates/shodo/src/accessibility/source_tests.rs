@@ -326,3 +326,44 @@ fn saturated_and_empty_dom_ranges_match_linear_normalization() {
         }
     }
 }
+
+thread_local! {
+    pub(super) static RANGE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn generated_inverse_visits_only_ranges_touching_each_line() {
+    let limits = Limits::default();
+    let fonts = fonts(&limits);
+    let style = style();
+    let mut b = ParagraphBuilder::new(&style, &limits);
+    b.with_offset_mapping(true);
+    let node = NodeId(7);
+    for i in 0..256 {
+        if i > 0 {
+            b.push_forced_break(NodeId(10));
+        }
+        b.push_text(dom(8, i * 2), "a")
+            .push_text(TextSource::Generated { node }, "X")
+            .push_text(dom(8, i * 2 + 1), "b");
+    }
+    let lines = finish(b, &fonts, 1000.0);
+    assert_eq!(lines.len(), 256);
+    // The first X spans 1..2. A caret can touch either endpoint.
+    let mapping = lines[0].offset_mapping().unwrap();
+    for offset in [1, 2] {
+        let ranges = mapping.generated_source_ranges(node, &(offset..offset));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0].start..ranges[0].end, 1..2);
+    }
+    let layout = AccessibleLayout::new(&lines);
+    for affinity in [Affinity::Upstream, Affinity::Downstream] {
+        let source = SourcePosition {
+            origin: TextOrigin::Generated { node },
+            affinity,
+        };
+        RANGE_VISITS.with(|n| n.set(0));
+        assert_eq!(layout.from_source(source), linear(&layout, source));
+        assert_eq!(RANGE_VISITS.with(|n| n.get()), lines.len());
+    }
+}
