@@ -7,12 +7,17 @@ std::thread_local! {
     static INFO_READS: Cell<usize> = const { Cell::new(0) };
     static FONT_READS: Cell<usize> = const { Cell::new(0) };
     static KEY_COMPARISONS: Cell<usize> = const { Cell::new(0) };
+    static INTERN_PROBES: Cell<usize> = const { Cell::new(0) };
     static FALLBACK_PROBES: Cell<usize> = const { Cell::new(0) };
     static SHARED_LOOKUPS: Cell<usize> = const { Cell::new(0) };
 static REGISTERED_FACE_VISITS: Cell<usize> = const { Cell::new(0) };
     static NATIVE_FACE_ID_LOOKUPS: Cell<usize> = const { Cell::new(0) };
     static PREPARED_RANKS: Cell<usize> = const { Cell::new(0) };
     static RANK_SCANS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn record_intern_probe() {
+    INTERN_PROBES.with(|n| n.set(n.get() + 1));
 }
 
 pub(super) fn record_fallback_probe() {
@@ -115,6 +120,54 @@ fn fallback_prefixes_observe_subtag_boundaries_and_shared_replacements() {
     fonts.set_fallback_families(*b"Latn", None, vec!["Other".into()]);
     assert_eq!(lookup(Some("")), other);
     assert_eq!(lookup(Some("-x")), web);
+}
+
+#[test]
+fn interning_distinct_queries_does_not_scan_the_cache() {
+    for cap in [16, 64, 256, 1024] {
+        let (fonts, mut query) = web_fonts(cap);
+        INTERN_PROBES.with(|c| c.set(0));
+        for i in 0..cap {
+            query.language = Some(format!("en-x-{i}"));
+            assert!(fonts.match_cluster(&query, "a").is_some());
+        }
+        let probes = INTERN_PROBES.with(|c| c.get());
+        eprintln!("{cap} queries: {probes} intern probes");
+        assert!(probes <= cap);
+    }
+}
+
+#[test]
+fn interned_queries_track_shared_slots_even_when_evicted_entries_stay_live() {
+    let (fonts, mut query) = web_fonts(2);
+    fonts.match_cluster(&query, "a");
+    fonts.match_cluster(&query, "b");
+    let pinned = fonts.caches().matches.slots.clone();
+    assert!(std::sync::Arc::ptr_eq(&pinned[0].query, &pinned[1].query));
+    for i in 0..8 {
+        query.language = Some(format!("en-x-{i}"));
+        fonts.match_cluster(&query, "a");
+        let caches = fonts.caches();
+        assert_eq!(caches.matches.queries.len(), 2);
+    }
+    fonts.set_fallback_families(*b"Latn", None, vec![]);
+    fonts.match_cluster(&query, "a");
+    assert_eq!(fonts.caches().matches.queries.len(), 1);
+}
+
+#[test]
+fn hash_collisions_do_not_alias_queries_or_release_another_query() {
+    let mut cache = MatchCache::default();
+    let mut query = FontQuery::default();
+    let hashes = |entry| KeyHashes { query: 7, entry };
+    let first = cache.insert(2, (0, None), query.clone(), "a", hashes(1), None);
+    query.script = *b"Hani";
+    let other = cache.insert(2, (0, None), query.clone(), "b", hashes(2), None);
+    assert!(!std::sync::Arc::ptr_eq(&first.query, &other.query));
+    assert!(other.matches_key(&query, *b"Hani", "b"));
+    let again = cache.insert(2, (0, None), FontQuery::default(), "c", hashes(2), None);
+    assert!(std::sync::Arc::ptr_eq(&first.query, &again.query));
+    assert_eq!(cache.queries[&7].1, 2);
 }
 
 #[test]
@@ -1087,7 +1140,7 @@ fn the_thread_cache_keeps_no_more_entries_of_a_collection_than_its_cap() {
 fn two_clusters_colliding_in_the_thread_cache_stay_local() {
     let (fonts, query) = web_fonts(2);
     let query = query.normalized();
-    let slot = |text: &str| (finish_key(query_hash(&query), query.script, text) >> 56) % 2;
+    let slot = |text: &str| (finish_key(query_hash(&query), query.script, text).entry >> 56) % 2;
     let other = ('b'..='z')
         .map(|c| c.to_string())
         .find(|text| slot(text) == slot("a"))

@@ -104,8 +104,13 @@ impl Clone for FontMatch {
     }
 }
 
+struct CachedQuery {
+    value: FontQuery,
+    hash: u64,
+}
+
 pub(super) struct CacheEntry {
-    query: std::sync::Arc<FontQuery>,
+    query: std::sync::Arc<CachedQuery>,
     cluster: Box<str>,
     result: Option<std::sync::Arc<FontMatch>>,
     hash: u64,
@@ -117,7 +122,7 @@ impl CacheEntry {
     fn matches_key(&self, query: &FontQuery, script: [u8; 4], cluster: &str) -> bool {
         #[cfg(test)]
         matching_tests::record_key_comparison();
-        let own = &*self.query;
+        let own = &self.query.value;
         *self.cluster == *cluster
             && own.script == script
             && own.families == query.families
@@ -134,7 +139,7 @@ impl CacheEntry {
 /// comparison; hits only bump a recency counter and never move entries.
 ///
 /// Memory is what a cache like this is easy to waste, so entries stay small:
-/// every entry of one style shares a single `Arc<FontQuery>` (a document
+/// every entry of one style shares a single `Arc<CachedQuery>` (a document
 /// typically uses a handful of distinct queries but caches hundreds of
 /// clusters), the cluster is a `Box<str>`, and the font generation lives once
 /// on the cache instead of on each entry. A generation change drops every
@@ -145,11 +150,14 @@ impl CacheEntry {
 #[derive(Default)]
 pub(super) struct MatchCache {
     slots: Vec<std::sync::Arc<CacheEntry>>,
-    index: std::collections::HashMap<u64, u32, std::hash::BuildHasherDefault<PreHashed>>,
+    index: CacheIndex<u32>,
     clock: std::sync::atomic::AtomicU64,
     generations: Option<(u64, Option<u64>)>,
-    queries: Vec<std::sync::Weak<FontQuery>>,
+    // Count shared slots only. A thread can keep an evicted entry alive.
+    queries: CacheIndex<(std::sync::Arc<CachedQuery>, usize)>,
 }
+
+type CacheIndex<T> = HashMap<u64, T, std::hash::BuildHasherDefault<PreHashed>>;
 
 /// The index keys are already well-mixed 64-bit hashes.
 #[derive(Default)]
@@ -196,13 +204,27 @@ fn query_hash(query: &FontQuery) -> foldhash::fast::FoldHasher<'static> {
     h
 }
 
-fn finish_key(mut h: foldhash::fast::FoldHasher<'static>, script: [u8; 4], cluster: &str) -> u64 {
+#[derive(Clone, Copy)]
+struct KeyHashes {
+    query: u64,
+    entry: u64,
+}
+
+fn finish_key(
+    mut h: foldhash::fast::FoldHasher<'static>,
+    script: [u8; 4],
+    cluster: &str,
+) -> KeyHashes {
     use std::hash::{Hash, Hasher};
     #[cfg(test)]
     work_tests::record_hash(cluster.len());
     script.hash(&mut h);
+    let query = h.finish();
     cluster.hash(&mut h);
-    h.finish()
+    KeyHashes {
+        query,
+        entry: h.finish(),
+    }
 }
 
 impl MatchCache {
@@ -218,7 +240,7 @@ impl MatchCache {
         if self.generations != Some(generations) {
             self.slots = Vec::new();
             self.index = Default::default();
-            self.queries = Vec::new();
+            self.queries = Default::default();
             self.generations = Some(generations);
         }
     }
@@ -250,33 +272,50 @@ impl MatchCache {
             .fetch_max(stamp, std::sync::atomic::Ordering::Relaxed);
         Some(entry.clone())
     }
-    /// Reuse the shared query when an equal one is already retained by a live
-    /// entry; dead references are pruned as we look, so the list never
-    /// outgrows the number of live entries.
-    fn intern(&mut self, query: FontQuery) -> std::sync::Arc<FontQuery> {
-        let mut found = None;
-        self.queries.retain(|weak| match weak.upgrade() {
-            Some(shared) => {
-                if found.is_none() && *shared == query {
-                    found = Some(shared);
+
+    fn intern(&mut self, hash: u64, query: FontQuery) -> std::sync::Arc<CachedQuery> {
+        use std::collections::hash_map::Entry;
+        #[cfg(test)]
+        matching_tests::record_intern_probe();
+        match self.queries.entry(hash) {
+            Entry::Occupied(mut entry) => {
+                let (shared, count) = entry.get_mut();
+                if shared.value == query {
+                    *count += 1;
+                    shared.clone()
+                } else {
+                    // A different query with this hash gets its own allocation.
+                    std::sync::Arc::new(CachedQuery { value: query, hash })
                 }
-                true
             }
-            None => false,
-        });
-        found.unwrap_or_else(|| {
-            let shared = std::sync::Arc::new(query);
-            self.queries.push(std::sync::Arc::downgrade(&shared));
-            shared
-        })
+            Entry::Vacant(entry) => {
+                let shared = std::sync::Arc::new(CachedQuery { value: query, hash });
+                entry.insert((shared.clone(), 1));
+                shared
+            }
+        }
     }
+
+    fn replace(&mut self, slot: usize, entry: std::sync::Arc<CacheEntry>) {
+        let old = &self.slots[slot].query;
+        if let Some((shared, count)) = self.queries.get_mut(&old.hash)
+            && std::sync::Arc::ptr_eq(old, shared)
+        {
+            *count -= 1;
+            if *count == 0 {
+                self.queries.remove(&old.hash);
+            }
+        }
+        self.slots[slot] = entry;
+    }
+
     fn insert(
         &mut self,
         cap: usize,
         generations: (u64, Option<u64>),
         query: FontQuery,
         cluster: &str,
-        hash: u64,
+        hashes: KeyHashes,
         result: Option<std::sync::Arc<FontMatch>>,
     ) -> std::sync::Arc<CacheEntry> {
         self.sync(generations);
@@ -285,16 +324,16 @@ impl MatchCache {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .wrapping_add(1);
         let entry = std::sync::Arc::new(CacheEntry {
-            query: self.intern(query),
+            query: self.intern(hashes.query, query),
             cluster: cluster.into(),
             result,
-            hash,
+            hash: hashes.entry,
             used: std::sync::atomic::AtomicU64::new(stamp),
         });
         if let Some(&slot) = self.index.get(&entry.hash) {
             // Same hash: an equal key was concurrently inserted, or a
             // 64-bit collision. Either way keep exactly one entry.
-            self.slots[slot as usize] = entry.clone();
+            self.replace(slot as usize, entry.clone());
             return entry;
         }
         if self.slots.len() >= cap {
@@ -308,7 +347,7 @@ impl MatchCache {
             };
             self.index.remove(&self.slots[victim].hash);
             self.index.insert(entry.hash, victim as u32);
-            self.slots[victim] = entry.clone();
+            self.replace(victim, entry.clone());
         } else {
             self.index.insert(entry.hash, self.slots.len() as u32);
             self.slots.push(entry.clone());
@@ -725,14 +764,14 @@ impl FontCollection {
         let mut prefix = None;
         move |script, cluster| {
             let text = cluster.as_str();
-            let hash = limit.filter(|max| text.len() <= *max).map(|_| {
+            let hashes = limit.filter(|max| text.len() <= *max).map(|_| {
                 finish_key(
                     prefix.get_or_insert_with(|| query_hash(base)).clone(),
                     script,
                     text,
                 )
             });
-            self.match_with_key(base, script, cluster, hash)
+            self.match_with_key(base, script, cluster, hashes)
         }
     }
 
@@ -741,12 +780,12 @@ impl FontCollection {
         base: &FontQuery,
         script: [u8; 4],
         cluster: &mut FontCluster<'_>,
-        hash: Option<u64>,
+        hashes: Option<KeyHashes>,
     ) -> Option<std::sync::Arc<FontMatch>> {
         let generations = self.generations();
         let cap = self.layer.match_cache_entries;
         let layer = self.layer.id;
-        if let Some(hash) = hash {
+        if let Some(KeyHashes { entry: hash, .. }) = hashes {
             if let Some(result) = thread_cache::get(
                 cap,
                 layer,
@@ -771,13 +810,13 @@ impl FontCollection {
             ..base.clone()
         };
         let result = self.find_cluster(&query, cluster).map(std::sync::Arc::new);
-        if let Some(hash) = hash {
+        if let Some(hashes) = hashes {
             let entry = self.write_caches().matches.insert(
                 cap,
                 generations,
                 query,
                 cluster.as_str(),
-                hash,
+                hashes,
                 result.clone(),
             );
             return thread_cache::insert(cap, layer, generations, entry);
