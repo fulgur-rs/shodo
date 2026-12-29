@@ -359,11 +359,7 @@ impl QuirkIndex {
         if range.is_empty() {
             return Side::default();
         }
-        let Some(r) = removed
-            .iter()
-            .filter(|r| r.start < range.end && range.start < r.end)
-            .min_by_key(|r| r.start)
-        else {
+        let Some(r) = super::first_overlap(removed, &range) else {
             return self.query(&range, |l| l.all, cx);
         };
         let inside = intersect(&range, r);
