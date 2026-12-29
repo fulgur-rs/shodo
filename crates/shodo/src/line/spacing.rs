@@ -17,7 +17,6 @@ pub(crate) struct UnitSpacing {
     /// Last storage piece of the same source grapheme. Mark-only pieces may
     /// be split into another run when a shaping resource budget is small.
     pub(crate) tail: usize,
-    pub(crate) gaps: (usize, usize),
 }
 
 pub(crate) fn word_separator(ch: char) -> bool {
@@ -80,7 +79,6 @@ pub(crate) fn build(
             let mut summary = Summary::default();
             let mut value = UnitSpacing {
                 tail: index,
-                gaps: (gaps.len(), gaps.len()),
                 ..Default::default()
             };
             if let Some(combine) = unit.combine {
@@ -98,12 +96,14 @@ pub(crate) fn build(
                     );
                 }
                 previous_text = Some(unit.text.clone());
-                return (value, summary);
+                summaries.push(summary);
+                return value;
             }
             match unit.kind {
                 UnitKind::Cluster { .. } => {
                     if previous_text.as_ref() == Some(&unit.text) {
-                        return (value, summary);
+                        summaries.push(summary);
+                        return value;
                     }
                     previous_text = Some(unit.text.clone());
                     let start = partition(starts, &mut cursor, |g| g < unit.text.start);
@@ -253,10 +253,6 @@ pub(crate) fn build(
                 }
                 _ => {}
             }
-            value.gaps.1 = gaps.len();
-            (value, summary)
-        })
-        .map(|(value, summary)| {
             summaries.push(summary);
             value
         })
@@ -504,6 +500,18 @@ pub(super) fn width(
     cursor.summary(Some(data)).width(sat)
 }
 
+// Build appends internal gaps in unit order, including multiple gaps for
+// a single cluster. Select the logical line before visual reordering.
+fn internal_gaps(
+    gaps: &[super::autospace::Gap],
+    start: usize,
+    end: usize,
+) -> &[super::autospace::Gap] {
+    let first = gaps.partition_point(|gap| (gap.assigned as usize) < start);
+    let rest = &gaps[first..];
+    &rest[..rest.partition_point(|gap| (gap.assigned as usize) < end)]
+}
+
 /// Allocate gaps only after one visual reorder of the selected line.
 /// Before-pens belong to RTL clusters so added advance never moves their ink
 /// away from attached marks or introduces spacing at the visual line edge.
@@ -525,11 +533,14 @@ pub(super) fn apply(
         .iter()
         .find_map(|w| w.hyphen.as_ref().map(|t| t.start));
     let mut metadata = Vec::with_capacity(scan.end - start);
+    if !data.internal_autospace_gaps.is_empty() {
+        scan.autospace_gaps.extend_from_slice(internal_gaps(
+            &data.internal_autospace_gaps,
+            start,
+            scan.end,
+        ));
+    }
     for (k, unit) in data.units[start..scan.end].iter().enumerate() {
-        let unit_spacing = &data.unit_spacing[start + k];
-        scan.autospace_gaps.extend_from_slice(
-            &data.internal_autospace_gaps[unit_spacing.gaps.0..unit_spacing.gaps.1],
-        );
         let tail = data.unit_spacing[start + k].tail.min(scan.end - 1);
         if tail > start + k {
             let after = data.unit_spacing[start + k].word.sub(leading[k], sat);
