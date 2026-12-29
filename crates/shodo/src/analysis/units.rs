@@ -383,6 +383,8 @@ pub(crate) fn build_units(
         }
     }
     let glyphs_store_flags = |g: u32| glyphs.flags[g as usize];
+    let level_at = |pos: u32| levels.get(pos as usize).copied();
+
     let mut previous_cluster: Option<usize> = None;
     for i in 0..units.len() {
         if let UnitKind::Cluster { ref glyphs, .. } = units[i].kind {
@@ -409,27 +411,26 @@ pub(crate) fn build_units(
         ) {
             previous_cluster = None;
         }
-    }
-    let level_at = |pos: u32| levels.get(pos as usize).copied();
 
-    // An opening or closing box's own unit sits at the text position of an
-    // injected bidi control (LRE/RLE/LRI/RLI/FSI on open, PDF/PDI on
-    // close), which UAX #9 gives the level in effect *outside* the isolate
-    // or embedding, not the level established just inside it (X5a-c, X6a).
-    // Skip past bidi controls (and the box's own matching edge, which
-    // means it has no content) to the next unit and use its level instead:
-    // a following unit's control, if any, sits at the position of *its
-    // own* boundary character, which UAX #9 gives the level in effect just
-    // outside it — exactly the level established inside this box. A box
-    // with no content of its own falls back to the level at the control's
-    // text position, as before.
-    //
-    // A found unit that is itself a nested box's `Close` needs its
-    // boundary character's position, one byte before its marker (built
-    // after the character, unlike `Open`'s marker, built before) — the
-    // same adjustment the fallback below makes for this box's own `Close`.
-    let mut resolved: Vec<u8> = Vec::with_capacity(units.len());
-    for (i, unit) in units.iter().enumerate() {
+        // An opening or closing box's own unit sits at the text position of an
+        // injected bidi control (LRE/RLE/LRI/RLI/FSI on open, PDF/PDI on
+        // close), which UAX #9 gives the level in effect *outside* the isolate
+        // or embedding, not the level established just inside it (X5a-c, X6a).
+        // Skip past bidi controls (and the box's own matching edge, which
+        // means it has no content) to the next unit and use its level instead:
+        // a following unit's control, if any, sits at the position of *its
+        // own* boundary character, which UAX #9 gives the level in effect just
+        // outside it — exactly the level established inside this box. A box
+        // with no content of its own falls back to the level at the control's
+        // text position, as before.
+        //
+        // A found unit that is itself a nested box's `Close` needs its
+        // boundary character's position, one byte before its marker (built
+        // after the character, unlike `Open`'s marker, built before) — the
+        // same adjustment the fallback below makes for this box's own `Close`.
+        // Neighbors contribute only their kind, position and ancestry. No
+        // lookup reads a previously assigned unit level.
+        let unit = &units[i];
         let level = match unit.kind {
             UnitKind::Open { box_index } => {
                 let mut content = None;
@@ -471,10 +472,7 @@ pub(crate) fn build_units(
             }
             _ => level_at(unit.text.start),
         };
-        resolved.push(level.unwrap_or(base_level));
-    }
-    for (unit, level) in units.iter_mut().zip(resolved) {
-        unit.level = level;
+        units[i].level = level.unwrap_or(base_level);
     }
     UnitList { units, boxes }
 }
@@ -486,6 +484,44 @@ mod tests {
     use crate::limits::Limits;
     use crate::node::TextSource;
     use crate::style::{FontFamily, InlineStyle, ParagraphStyle};
+
+    #[test]
+    fn nested_isolate_edges_use_control_levels_outside_the_inner_box() {
+        let limits = Limits::default();
+        let fonts = crate::test_support::fonts::collection(&limits);
+        let mut builder = crate::ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+        let isolate = |direction| InlineStyle {
+            direction,
+            unicode_bidi: crate::style::UnicodeBidi::Isolate,
+            ..Default::default()
+        };
+        builder
+            .open_inline(
+                NodeId(1),
+                &isolate(crate::geometry::Direction::Rtl),
+                InlineEdges::default(),
+            )
+            .open_inline(
+                NodeId(2),
+                &isolate(crate::geometry::Direction::Ltr),
+                InlineEdges::default(),
+            )
+            .push_text(TextSource::Generated { node: NodeId(3) }, "a")
+            .close_inline()
+            .close_inline();
+        let p = builder
+            .build(&mut crate::LayoutContext::new(), &fonts)
+            .unwrap();
+        // Outer edges see the inner isolate's controls, not its resolved edges.
+        let levels = p
+            .data
+            .units
+            .iter()
+            .filter(|u| !matches!(u.kind, UnitKind::BidiControl))
+            .map(|u| u.level)
+            .collect::<Vec<_>>();
+        assert_eq!(levels, [1, 2, 2, 2, 1]);
+    }
 
     #[test]
     fn cluster_end_lookahead_preserves_matched_and_missing_font_graphemes() {
