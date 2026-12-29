@@ -1203,3 +1203,45 @@ fn hanging_stops_match_backward_scans_with_and_without_end_edges() {
         }
     }
 }
+
+#[test]
+fn hanging_tables_start_at_the_first_hangable_unit() {
+    let fonts = fonts();
+    let limits = Limits::default();
+    let mut style = ParagraphStyle::default();
+    style.root.white_space_collapse = WhiteSpaceCollapse::Preserve;
+    for text in ["明細", "明細 数量 ", " 明細"] {
+        let mut b = ParagraphBuilder::new(&style, &limits);
+        b.push_text(TextSource::Generated { node: NodeId(1) }, text);
+        let p = b.build(&mut LayoutContext::new(), &fonts).unwrap();
+        let data = &p.data;
+        let index = data.width_index.as_ref().unwrap();
+        if !text.contains(' ') {
+            assert_eq!(index.hanging_advances.capacity(), 0);
+            assert_eq!(index.hanging_stop.capacity(), 0);
+            continue;
+        }
+        assert!(!index.hanging_units.is_empty());
+        let widths = vec![LayoutUnit::ZERO; data.units.len()];
+        let mut cx = LayoutContext::new();
+        for end in 1..=data.units.len() {
+            for start in 0..end {
+                let (measured, _) = natural(
+                    data,
+                    start..end,
+                    &AtomicSizes::EMPTY,
+                    &mut cx,
+                    &mut Saturation::default(),
+                );
+                let (expected, _) = super::super::whitespace::trailing(
+                    data,
+                    start,
+                    end,
+                    &widths[start..end],
+                    &mut Saturation::default(),
+                );
+                assert_eq!(measured.hang_start, expected);
+            }
+        }
+    }
+}

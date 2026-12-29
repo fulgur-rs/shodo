@@ -510,17 +510,15 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
     // Keep sparse lists lazy.
     let len = data.units.len() + 1;
     let mut advances = Vec::with_capacity(len);
-    let mut hanging_advances = Vec::with_capacity(len);
+    let mut hanging_advances = Vec::new();
     let mut hanging_units = Vec::new();
     let obstructed = obstruction_index(data);
-    let mut hanging_stop = Vec::with_capacity(len);
+    let mut hanging_stop = Vec::new();
     let mut whole =
         !data.needs_spacing && data.clone_widths.is_empty() && data.ruby.containers.is_empty();
     let mut fixed_stop = 0;
     let mut last_preserved = 0;
     advances.push(0_i64);
-    hanging_advances.push(0_i64);
-    hanging_stop.push(0);
     let mut atomics = Vec::new();
     let mut saturated = Vec::new();
     let mut running = Saturation::default();
@@ -563,6 +561,17 @@ fn build_index(data: &ParagraphData, cx: &mut LayoutContext) -> Index {
             );
         advances.push(advances.last().unwrap() + i64::from(width.raw()));
         let hanging = super::whitespace::hangable(data, i);
+        if hanging_units.is_empty() {
+            if !hanging {
+                continue;
+            }
+            // No earlier end can contain a hanging unit. A stop of zero
+            // is sufficient until a later unit can exclude this first one.
+            hanging_advances.reserve_exact(len);
+            hanging_advances.resize(i + 1, 0_i64);
+            hanging_stop.reserve_exact(len);
+            hanging_stop.resize(i + 1, 0);
+        }
         hanging_advances.push(
             hanging_advances.last().unwrap() + if hanging { i64::from(width.raw()) } else { 0 },
         );
@@ -942,16 +951,22 @@ fn geometry(
     spacing: impl FnOnce(Range<usize>) -> super::spacing_summary::Summary,
     sat: &mut Saturation,
 ) -> Natural {
-    let stop = range.start.max(costs.hanging_stop[range.end]);
-    let next = costs.hanging_units.partition_point(|u| *u < stop);
-    let hang = costs
-        .hanging_units
-        .get(next)
-        .copied()
-        .filter(|i| *i < range.end)
-        .unwrap_or(range.end);
-    let trailing_tabs = tabs_before(range.end) - tabs_before(hang);
-    let trailing = costs.hanging_advances[range.end] - costs.hanging_advances[hang] + trailing_tabs;
+    let (hang, trailing) = if costs.hanging_units.is_empty() {
+        (range.end, 0)
+    } else {
+        let stop = range.start.max(costs.hanging_stop[range.end]);
+        let next = costs.hanging_units.partition_point(|u| *u < stop);
+        let hang = costs
+            .hanging_units
+            .get(next)
+            .copied()
+            .filter(|i| *i < range.end)
+            .unwrap_or(range.end);
+        let trailing_tabs = tabs_before(range.end) - tabs_before(hang);
+        let trailing =
+            costs.hanging_advances[range.end] - costs.hanging_advances[hang] + trailing_tabs;
+        (hang, trailing)
+    };
     let natural = raw(
         advances_before(range.end) - advances_before(range.start) + tabs_before(range.end)
             - trailing,
