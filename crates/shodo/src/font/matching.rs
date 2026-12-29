@@ -7,6 +7,7 @@ use crate::style::{FontFamily, FontStyle, FontSynthesis, FontVariation, GenericF
 use crate::unicode::default_ignorable as ignored;
 use fontique::{FontInfo, SourceId, SourceInfo, SourceKind};
 use skrifa::{FontRef, MetadataProvider};
+use std::collections::HashMap;
 
 mod cluster;
 pub(super) mod prepared;
@@ -437,11 +438,73 @@ pub(super) mod thread_cache {
     }
 }
 
-pub(super) struct FallbackEntry {
-    script: [u8; 4],
-    language: Option<String>,
-    families: Vec<String>,
+/// Each script starts a tree of language subtags. Walking it visits each
+/// subtag at most once, even for a long tag with many hyphens. Keep nodes in
+/// a flat arena so dropping caller-supplied tags does not recurse.
+#[derive(Default)]
+pub(super) struct Fallbacks {
+    scripts: HashMap<[u8; 4], usize>,
+    prefixes: Vec<FallbackPrefix>,
 }
+
+#[derive(Default)]
+struct FallbackPrefix {
+    families: Option<Box<[String]>>,
+    // Most prefixes are leaves, with no map to allocate.
+    children: Option<Box<HashMap<Box<str>, usize>>>,
+}
+
+impl Fallbacks {
+    fn set(&mut self, script: [u8; 4], language: Option<&str>, families: Vec<String>) {
+        #[cfg(test)]
+        matching_tests::record_fallback_probe();
+        let mut at = *self.scripts.entry(script).or_insert_with(|| {
+            self.prefixes.push(FallbackPrefix::default());
+            self.prefixes.len() - 1
+        });
+        if let Some(language) = language {
+            for subtag in language.split('-') {
+                #[cfg(test)]
+                matching_tests::record_fallback_probe();
+                let next = self.prefixes.len();
+                let children = self.prefixes[at]
+                    .children
+                    .get_or_insert_with(Default::default);
+                at = *children.entry(subtag.into()).or_insert(next);
+                if at == next {
+                    self.prefixes.push(FallbackPrefix::default());
+                }
+            }
+        } else if let Some(children) = &self.prefixes[at].children
+            && let Some(&empty) = children.get("")
+        {
+            // An empty tag ties with the default. The newer default wins
+            // every such tie, but longer tags beginning with '-' still apply.
+            self.prefixes[empty].families = None;
+        }
+        self.prefixes[at].families = Some(families.into_boxed_slice());
+    }
+
+    fn get(&self, query: &FontQuery) -> Option<&[String]> {
+        #[cfg(test)]
+        matching_tests::record_fallback_probe();
+        let mut prefix = &self.prefixes[*self.scripts.get(&query.script)?];
+        let mut best = prefix.families.as_deref();
+        if let Some(language) = &query.language {
+            for subtag in language.split('-') {
+                #[cfg(test)]
+                matching_tests::record_fallback_probe();
+                let Some(&next) = prefix.children.as_ref().and_then(|map| map.get(subtag)) else {
+                    break;
+                };
+                prefix = &self.prefixes[next];
+                best = prefix.families.as_deref().or(best);
+            }
+        }
+        best
+    }
+}
+
 struct Candidate {
     id: FontId,
     /// Explicit registration order, or in-memory catalog source/face identity.
@@ -504,20 +567,15 @@ impl FontCollection {
     pub fn set_fallback_families(
         &self,
         script: [u8; 4],
-        language: Option<String>,
+        mut language: Option<String>,
         families: Vec<String>,
     ) {
         let root = self.root();
-        let language = language.map(|s| s.to_ascii_lowercase());
+        if let Some(tag) = &mut language {
+            tag.make_ascii_lowercase();
+        }
         let mut state = root.state();
-        state
-            .fallbacks
-            .retain(|entry| entry.script != script || entry.language != language);
-        state.fallbacks.push(FallbackEntry {
-            script,
-            language,
-            families,
-        });
+        state.fallbacks.set(script, language.as_deref(), families);
         root.layer
             .generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -743,24 +801,8 @@ impl FontCollection {
         let fallback_names = {
             let mut state = self.root().state();
             self.root().ensure_system(&mut state);
-            let configured = state
-                .fallbacks
-                .iter()
-                .filter(|entry| {
-                    entry.script == query.script
-                        && match &entry.language {
-                            None => true,
-                            Some(lang) => query.language.as_ref().is_some_and(|requested| {
-                                requested == lang
-                                    || requested
-                                        .strip_prefix(lang)
-                                        .is_some_and(|tail| tail.starts_with('-'))
-                            }),
-                        }
-                })
-                .max_by_key(|entry| entry.language.as_ref().map_or(0, String::len));
-            if let Some(entry) = configured {
-                entry.families.clone()
+            if let Some(families) = state.fallbacks.get(query) {
+                families.to_vec()
             } else {
                 let lang = query
                     .language

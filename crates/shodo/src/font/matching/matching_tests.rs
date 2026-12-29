@@ -7,11 +7,16 @@ std::thread_local! {
     static INFO_READS: Cell<usize> = const { Cell::new(0) };
     static FONT_READS: Cell<usize> = const { Cell::new(0) };
     static KEY_COMPARISONS: Cell<usize> = const { Cell::new(0) };
+    static FALLBACK_PROBES: Cell<usize> = const { Cell::new(0) };
     static SHARED_LOOKUPS: Cell<usize> = const { Cell::new(0) };
 static REGISTERED_FACE_VISITS: Cell<usize> = const { Cell::new(0) };
     static NATIVE_FACE_ID_LOOKUPS: Cell<usize> = const { Cell::new(0) };
     static PREPARED_RANKS: Cell<usize> = const { Cell::new(0) };
     static RANK_SCANS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn record_fallback_probe() {
+    FALLBACK_PROBES.with(|n| n.set(n.get() + 1));
 }
 
 pub(super) fn record_prepared_rank() {
@@ -47,6 +52,69 @@ fn fonts_without_match_cache() -> FontCollection {
             ..Default::default()
         },
     )
+}
+
+#[test]
+fn fallback_registration_and_lookup_scale_with_subtags() {
+    for n in [128, 256, 512, 1024] {
+        let (fonts, _) = web_fonts(0);
+        FALLBACK_PROBES.with(|c| c.set(0));
+        for i in 0..n {
+            fonts.set_fallback_families(*b"Latn", Some(format!("en-x-{i}")), vec!["Web".into()]);
+        }
+        let registrations = FALLBACK_PROBES.with(|c| c.replace(0));
+        for i in 0..n {
+            let query = FontQuery {
+                families: vec![],
+                language: Some(format!("en-x-{i}-US")),
+                ..Default::default()
+            };
+            assert!(fonts.match_cluster(&query, "a").is_some());
+        }
+        let lookups = FALLBACK_PROBES.with(|c| c.get());
+        eprintln!("{n} fallbacks: {registrations} registration probes, {lookups} lookup probes");
+        assert!(registrations <= 4 * n && lookups <= 5 * n);
+    }
+}
+
+#[test]
+fn fallback_prefixes_observe_subtag_boundaries_and_shared_replacements() {
+    let (fonts, named) = web_fonts(16);
+    let web = fonts.match_cluster(&named, "a").unwrap().id;
+    let other = fonts
+        .register(super::super::browser_tests::test_font("Other", &['a'], 600))
+        .unwrap();
+    let doc = FontCollection::for_document(&fonts, &Limits::default());
+    let last_resort = doc
+        .register(super::super::browser_tests::test_font("Local", &['a'], 600))
+        .unwrap();
+    let lookup = |language: Option<&str>| {
+        let query = FontQuery {
+            families: vec![],
+            language: language.map(str::to_owned),
+            ..Default::default()
+        };
+        doc.match_cluster(&query, "a").unwrap().id
+    };
+    fonts.set_fallback_families(*b"Latn", Some("zh-Hant".into()), vec!["Web".into()]);
+    fonts.set_fallback_families(*b"Latn", Some("zh".into()), vec!["Other".into()]);
+    fonts.set_fallback_families(*b"Hani", Some("zh-Hant-TW".into()), vec!["Other".into()]);
+    fonts.set_fallback_families(*b"Latn", None, vec![]);
+    assert_eq!(lookup(Some("ZH-hant-TW")), web);
+    assert_eq!(lookup(Some("zh-Hantx")), other);
+    assert_eq!(lookup(Some("zho")), last_resort);
+    doc.set_fallback_families(*b"Latn", Some("ZH-HANT".into()), vec![]);
+    assert_eq!(lookup(Some("zh-Hant-TW")), last_resort);
+
+    // A supplied empty prefix and the default tie, so the last update wins.
+    fonts.set_fallback_families(*b"Latn", Some("-x".into()), vec!["Web".into()]);
+    fonts.set_fallback_families(*b"Latn", Some("".into()), vec!["Web".into()]);
+    assert_eq!(lookup(None), last_resort);
+    assert_eq!(lookup(Some("")), web);
+    assert_eq!(lookup(Some("-y")), web);
+    fonts.set_fallback_families(*b"Latn", None, vec!["Other".into()]);
+    assert_eq!(lookup(Some("")), other);
+    assert_eq!(lookup(Some("-x")), web);
 }
 
 #[test]
