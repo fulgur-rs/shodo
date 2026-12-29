@@ -224,11 +224,11 @@ pub(crate) enum Dirty {
     Ancestor = 6,
 }
 
-/// Running sums of a sequence of adjustments: the total and the extremes
-/// over its nonempty prefixes, in `i64`.
+/// Running sums of a sequence of adjustments, including the empty prefix.
+/// The initial width already fits, so including zero preserves the saturation
+/// test and makes the all-zero summary the identity for concatenation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Prefix {
-    len: u32,
     sum: i64,
     min: i64,
     max: i64,
@@ -236,7 +236,6 @@ pub(crate) struct Prefix {
 
 impl Prefix {
     pub(crate) const EMPTY: Self = Self {
-        len: 0,
         sum: 0,
         min: 0,
         max: 0,
@@ -245,23 +244,15 @@ impl Prefix {
     pub(crate) fn leaf(value: LayoutUnit) -> Self {
         let v = i64::from(value.raw());
         Self {
-            len: 1,
             sum: v,
-            min: v,
-            max: v,
+            min: v.min(0),
+            max: v.max(0),
         }
     }
 
     /// `self` followed by `next`.
     pub(crate) fn then(self, next: Self) -> Self {
-        if self.len == 0 {
-            return next;
-        }
-        if next.len == 0 {
-            return self;
-        }
         Self {
-            len: self.len + next.len,
             sum: self.sum + next.sum,
             min: self.min.min(self.sum + next.min),
             max: self.max.max(self.sum + next.max),
@@ -272,8 +263,7 @@ impl Prefix {
     /// `LayoutUnit::add` never saturates: every running sum is an `i32`.
     pub(crate) fn fits(self, start: LayoutUnit) -> bool {
         let s = i64::from(start.raw());
-        self.len == 0
-            || (s + self.min >= i64::from(i32::MIN) && s + self.max <= i64::from(i32::MAX))
+        s + self.min >= i64::from(i32::MIN) && s + self.max <= i64::from(i32::MAX)
     }
 
     /// The sequential sum from `start`; exact only when `fits(start)`.
