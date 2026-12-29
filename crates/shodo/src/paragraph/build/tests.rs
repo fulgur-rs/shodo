@@ -701,3 +701,33 @@ fn long_first_line_ligatures_size_both_cluster_indexes_exactly() {
         );
     }
 }
+
+#[test]
+fn sanitized_root_stays_in_sync_when_warnings_are_suppressed() {
+    let (fonts, _) = fonts();
+    for max_warnings in [Some(0), Some(1), None] {
+        let limits = Limits {
+            max_warnings,
+            ..Default::default()
+        };
+        let style = ParagraphStyle {
+            root: InlineStyle {
+                font_size: -1.0,
+                letter_spacing: f32::INFINITY,
+                word_spacing: -0.0,
+                ..font_style("Latin")
+            },
+            ..Default::default()
+        };
+        let mut builder = crate::ParagraphBuilder::new(&style, &limits);
+        builder.push_text(TextSource::Generated { node: NodeId(1) }, "a");
+        let p = builder
+            .build(&mut crate::LayoutContext::new(), &fonts)
+            .unwrap();
+        let root = &p.data.style.root;
+        assert_eq!(root, &p.data.styles[0]);
+        assert_eq!(root.font_size, 0.0);
+        assert_eq!(root.letter_spacing, 0.0);
+        assert!(root.word_spacing.is_sign_negative());
+    }
+}
