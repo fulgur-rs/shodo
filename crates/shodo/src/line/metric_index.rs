@@ -3,6 +3,7 @@
 //! fresh range query. Every other group reuses its cached complete height.
 use crate::context::count;
 use crate::range::intersect;
+mod boxes;
 mod breaks;
 mod content;
 mod ghost;
@@ -11,7 +12,7 @@ mod scalar;
 
 #[cfg(test)]
 pub(crate) use content::content;
-use content::{ContentBounds, ContentSummary, content_bounds, record_content_bounds};
+use content::{ContentSummary, record_content_bounds};
 pub(crate) use content::{ProfileShare, SelectionDigest, content_shared};
 use ghost::Ghost;
 use scalar::{Bounds, Summary, union};
@@ -31,6 +32,8 @@ use std::ops::Range;
 
 #[cfg(test)]
 std::thread_local! {
+    static PROFILE_ANCESTORS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PAINT_ANCESTORS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static REMOVAL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -108,8 +111,7 @@ pub(super) struct MetricIndex {
     break_groups: Vec<usize>,
     contents: Vec<ContentSummary>,
     nonglyph_contents: Vec<ContentSummary>,
-    box_contents: Vec<ContentBounds>,
-    box_paints: Vec<ContentBounds>,
+    box_geometry: Vec<boxes::BoxGeometry>,
     groups: Vec<Group>,
     group_keys: crate::hashing::FastMap<u64, usize>,
     group_at: Vec<Option<u64>>,
@@ -420,38 +422,7 @@ impl MetricIndex {
             contents[i] = contents[i * 2].join(contents[i * 2 + 1]);
             nonglyph_contents[i] = nonglyph_contents[i * 2].join(nonglyph_contents[i * 2 + 1]);
         }
-        let box_contents = boxes
-            .iter()
-            .enumerate()
-            .map(|(b, p)| {
-                let (a, d) =
-                    crate::ruby::geometry::font_extents(data, data.boxes[b].style, &mut sat);
-                content_bounds(data, *p, a, d)
-            })
-            .collect();
-        let box_paints = boxes
-            .iter()
-            .enumerate()
-            .map(|(b, p)| {
-                let b = &data.boxes[b];
-                let (a, d) = crate::ruby::geometry::font_extents(data, b.style, &mut sat);
-                let a = a.add(
-                    LayoutUnit::from_f32_round(
-                        b.edges.padding.block_start + b.edges.border.block_start,
-                        &mut sat,
-                    ),
-                    &mut sat,
-                );
-                let d = d.add(
-                    LayoutUnit::from_f32_round(
-                        b.edges.padding.block_end + b.edges.border.block_end,
-                        &mut sat,
-                    ),
-                    &mut sat,
-                );
-                content_bounds(data, *p, a, d)
-            })
-            .collect();
+        let box_geometry = boxes::prepare(data, &boxes, &mut sat);
         let _ = cx;
         Self {
             tree,
@@ -461,8 +432,7 @@ impl MetricIndex {
             break_groups,
             contents,
             nonglyph_contents,
-            box_contents,
-            box_paints,
+            box_geometry,
             groups,
             group_keys,
             group_at,
@@ -709,57 +679,38 @@ impl MetricIndex {
             }
         }
         let mut ghost_extra = crate::hashing::FastMap::default();
-        let mut ancestors = crate::hashing::FastSet::default();
+        // Both paths can share ancestors. Bounds and the active flag are
+        // idempotent, so visiting a shared summary twice is harmless. Each
+        // endpoint has at most one aligned group and one ungrouped path.
         for unit in [range.start, range.end - 1] {
             let mut cursor = data.units[unit].parent_box;
             while let Some(b) = cursor {
-                if !ancestors.insert(b) {
-                    break;
-                }
                 count!(cx.ruby_measure_visits += 1);
-                let p = self.boxes[b as usize];
-                let e = data.boxes[b as usize].edges;
-                let active = (e.padding.block_start + e.padding.block_end) != 0.0
-                    || (e.border.block_start + e.border.block_end) != 0.0;
+                #[cfg(test)]
+                PROFILE_ANCESTORS.set(PROFILE_ANCESTORS.get() + 1);
+                let path = &self.box_geometry[b as usize];
+                let group = self.boxes[b as usize].group;
+                cursor = group.and_then(|g| data.boxes[g as usize].parent);
+                extra.active |= path.active;
+                let bounds = Some(path.bounds);
+                if self.quirk.is_none() {
+                    extra.raw = union(extra.raw, bounds);
+                    if group.is_none() {
+                        extra.normal = union(extra.normal, bounds);
+                    }
+                }
+                let Some(group) = group else { continue };
+                let i = self.group_keys[&u64::from(group)];
                 if self.quirk.is_some() {
-                    // Ancestors size the line only through `side` credits.
-                    extra.active |= active;
-                    if !self.ghosts.is_empty()
-                        && let Some(group) = p.group
-                    {
-                        let i = self.group_keys[&u64::from(group)];
-                        let bounds = Some(Bounds {
-                            top: p.top,
-                            bottom: p.bottom,
-                        });
+                    // Under the quirk only side credits size the line.
+                    if !self.ghosts.is_empty() {
                         let entry = ghost_extra.entry(i).or_insert(None);
                         *entry = union(*entry, bounds);
                     }
-                    cursor = data.boxes[b as usize].parent;
-                    continue;
+                } else if affected.contains(&i) {
+                    let entry = group_extra.entry(i).or_insert(None);
+                    *entry = union(*entry, bounds);
                 }
-                extra = extra.join(Summary::profile(p, active));
-                if let Some(group) = p.group {
-                    let i = self.group_keys[&u64::from(group)];
-                    if affected.contains(&i) {
-                        group_extra
-                            .entry(i)
-                            .and_modify(|v| {
-                                *v = union(
-                                    *v,
-                                    Some(Bounds {
-                                        top: p.top,
-                                        bottom: p.bottom,
-                                    }),
-                                )
-                            })
-                            .or_insert(Some(Bounds {
-                                top: p.top,
-                                bottom: p.bottom,
-                            }));
-                    }
-                }
-                cursor = data.boxes[b as usize].parent;
             }
         }
         let excluded: BTreeSet<_> = affected
@@ -880,6 +831,139 @@ mod tests {
                 assert_eq!(first_overlap(&ranges, &(start..end)), expected);
             }
         }
+    }
+
+    fn nested_boxes(quirk: bool, n: usize) -> crate::Paragraph {
+        let limits = Limits::default();
+        let fonts = crate::test_support::fonts::collection(&limits);
+        let style = ParagraphStyle {
+            line_height_quirk: quirk,
+            ..Default::default()
+        };
+        let mut b = ParagraphBuilder::new(&style, &limits);
+        for i in 0..n {
+            let mut inline = style.root.clone();
+            inline.line_height = LineHeight::Px(12.0 + (i % 13) as f32);
+            inline.vertical_align = match i {
+                9 => VerticalAlign::Bottom,
+                12 => VerticalAlign::Top,
+                _ => VerticalAlign::Length((i % 3) as f32 - 1.0),
+            };
+            let mut edges = InlineEdges::default();
+            if i == 4 || i == 25 {
+                edges.padding.block_start = 5.0;
+            }
+            b.open_inline(NodeId(i as u64 + 1), &inline, edges);
+        }
+        b.push_text(TextSource::Generated { node: NodeId(1000) }, "x");
+        for _ in 0..n {
+            b.close_inline();
+        }
+        b.build(&mut LayoutContext::new(), &fonts).unwrap()
+    }
+
+    #[test]
+    fn clipped_profiles_do_not_walk_every_enclosing_box() {
+        let n = 64;
+        for quirk in [false, true] {
+            let p = nested_boxes(quirk, n);
+            let mut cx = LayoutContext::new();
+            let atomics = &AtomicSizes::EMPTY;
+            cx.ruby_ranges.begin(&p.data, atomics);
+            let mut visits = 0;
+            for start in 1..=n {
+                let range = start..p.data.units.len() - start;
+                PROFILE_ANCESTORS.set(0);
+                let metrics = measure(
+                    &p.data,
+                    range.clone(),
+                    atomics,
+                    &mut cx,
+                    &mut Saturation::default(),
+                );
+                visits += PROFILE_ANCESTORS.get();
+                let line = p.ruby_line(
+                    &mut LayoutContext::new(),
+                    range.clone(),
+                    1000.0,
+                    atomics,
+                    crate::ruby::align::AnnotationAlign::Policy(crate::RubyAlign::Start),
+                );
+                assert_eq!(metrics.baseline, line.baseline, "{quirk}/{range:?}");
+                assert_eq!(metrics.block_size, line.block_size, "{quirk}/{range:?}");
+                assert_eq!(metrics.empty, line.empty, "{quirk}/{range:?}");
+            }
+            assert!(visits <= 4 * n, "{visits} enclosing profiles for {n} cuts");
+        }
+    }
+
+    #[test]
+    fn clipped_column_checks_each_painted_ancestor_once() {
+        let n = 64;
+        let p = nested_boxes(false, n);
+        let mut cx = LayoutContext::new();
+        cx.ruby_ranges.begin(&p.data, &AtomicSizes::EMPTY);
+        let range = n..n + 1;
+        PAINT_ANCESTORS.set(0);
+        let area = content(
+            &p.data,
+            range.clone(),
+            std::slice::from_ref(&range),
+            &[Some(0)],
+            &AtomicSizes::EMPTY,
+            &mut cx,
+            &mut Saturation::default(),
+        );
+        assert!(area.areas[0].is_some());
+        let visits = PAINT_ANCESTORS.get();
+        assert!(visits <= n + 3, "{visits} ancestry checks for {n} boxes");
+    }
+
+    #[test]
+    fn clipped_column_paint_stops_at_its_box_and_excludes_siblings() {
+        let limits = Limits::default();
+        let style = ParagraphStyle::default();
+        let fonts = crate::test_support::fonts::collection(&limits);
+        let mut b = ParagraphBuilder::new(&style, &limits);
+        let edges = |padding| InlineEdges {
+            padding: Sides {
+                block_start: padding,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        b.open_inline(NodeId(1), &style.root, edges(90.0));
+        for (node, padding) in [(2, 40.0), (3, 60.0)] {
+            b.open_inline(NodeId(node), &style.root, edges(padding));
+            b.push_text(
+                TextSource::Generated {
+                    node: NodeId(node + 2),
+                },
+                "x",
+            );
+            b.close_inline();
+        }
+        b.close_inline();
+        let mut cx = LayoutContext::new();
+        let p = b.build(&mut cx, &fonts).unwrap();
+        cx.ruby_ranges.begin(&p.data, &AtomicSizes::EMPTY);
+        // Clip to the two text units, with the same first unit queried under
+        // the outer box, its own box and its sibling's box.
+        let g = content(
+            &p.data,
+            2..6,
+            &[2..3, 2..3, 2..3, 5..6],
+            &[Some(0), Some(1), Some(2), Some(2)],
+            &AtomicSizes::EMPTY,
+            &mut cx,
+            &mut Saturation::default(),
+        );
+        for i in [0, 1, 3] {
+            assert_eq!(g.areas[i].unwrap().top, g.paints[i].top);
+        }
+        assert_eq!(g.areas[2].unwrap().top, g.leaf_areas[2].unwrap().top);
+        assert!(g.areas[0].unwrap().top < g.areas[1].unwrap().top);
+        assert!(g.areas[1].unwrap().top < g.areas[2].unwrap().top);
     }
 
     #[test]
