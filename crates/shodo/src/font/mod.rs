@@ -45,6 +45,7 @@ mod ch;
 mod check;
 mod color;
 mod descriptor;
+mod eviction;
 mod matching;
 mod metrics;
 pub(crate) mod outline;

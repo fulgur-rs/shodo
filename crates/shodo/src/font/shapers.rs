@@ -1,8 +1,15 @@
 //! Bounded immutable shaping handles with shared-reader LRU touches.
 
+use super::eviction::{EvictionHeap, eviction_slot};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+// Keys are internal face numbers, checked for equality on every lookup.
+#[cfg(target_pointer_width = "64")]
+type IndexHasher = rustc_hash::FxBuildHasher;
+#[cfg(not(target_pointer_width = "64"))]
+type IndexHasher = foldhash::fast::FixedState;
 
 struct Entry {
     index: u32,
@@ -10,10 +17,24 @@ struct Entry {
     used: AtomicU64,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static STAMP_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Entry {
+    fn last_used(&self) -> u64 {
+        #[cfg(test)]
+        STAMP_READS.with(|count| count.set(count.get() + 1));
+        self.used.load(Ordering::Relaxed)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ShaperCache {
     slots: Vec<Entry>,
-    index: HashMap<u32, usize>,
+    index: HashMap<u32, usize, IndexHasher>,
+    eviction: EvictionHeap,
     clock: AtomicU64,
 }
 
@@ -40,15 +61,12 @@ impl ShaperCache {
             used: AtomicU64::new(stamp),
         };
         let slot = if self.slots.len() as u64 >= cap {
-            let Some((slot, victim)) = self
-                .slots
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, entry)| entry.used.load(Ordering::Relaxed))
+            let Some(slot) =
+                eviction_slot(&self.slots, &mut self.eviction, stamp, Entry::last_used)
             else {
                 return;
             };
-            self.index.remove(&victim.index);
+            self.index.remove(&self.slots[slot].index);
             self.slots[slot] = entry;
             slot
         } else {

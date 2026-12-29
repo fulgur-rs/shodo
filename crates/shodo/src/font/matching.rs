@@ -1,5 +1,6 @@
 //! Cluster matching, CSS range ranking, and shared fallback configuration.
 
+use super::eviction::{EvictionHeap, eviction_slot};
 use super::{BlobCharge, FontCollection, FontData, FontFaceDescriptor, FontId, LayerState, check};
 #[cfg(test)]
 use crate::limits::{LimitKind, Limits};
@@ -7,16 +8,13 @@ use crate::style::{FontFamily, FontStyle, FontSynthesis, FontVariation, GenericF
 use crate::unicode::default_ignorable as ignored;
 use fontique::{FontInfo, SourceId, SourceInfo, SourceKind};
 use skrifa::{FontRef, MetadataProvider};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 
 mod cluster;
 pub(super) mod prepared;
 pub(crate) use cluster::FontCluster;
 
 const MAX_CACHE_KEY_BYTES: usize = 4096;
-/// At smaller capacities a bounded scan costs less than heap maintenance.
-const MIN_EVICTION_HEAP: usize = 64;
 
 /// Requested glyph presentation. Auto honors VS15/VS16 and UTS #51 defaults.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -161,7 +159,7 @@ impl CacheEntry {
 pub(super) struct MatchCache {
     slots: Vec<std::sync::Arc<CacheEntry>>,
     index: CacheIndex<u32>,
-    eviction: BinaryHeap<Reverse<(u64, usize)>>,
+    eviction: EvictionHeap,
     clock: std::sync::atomic::AtomicU64,
     generations: Option<(u64, Option<u64>)>,
     // Count shared slots only. A thread can keep an evicted entry alive.
@@ -251,7 +249,7 @@ impl MatchCache {
         if self.generations != Some(generations) {
             self.slots = Vec::new();
             self.index = Default::default();
-            self.eviction = BinaryHeap::new();
+            self.eviction = EvictionHeap::new();
             self.queries = Default::default();
             self.generations = Some(generations);
         }
@@ -321,40 +319,6 @@ impl MatchCache {
         self.slots[slot] = entry;
     }
 
-    /// Build the heap only when a full cache first needs to evict. Hits
-    /// and same-slot replacements can only increase a stamp, so each heap
-    /// key is a lower bound. Refresh stale minima until the minimum is
-    /// exact. Each refresh pays for at least one hit or replacement and
-    /// readers still only update the atomic stamp.
-    fn eviction_slot(&mut self, stamp: u64) -> Option<usize> {
-        if self.slots.len() < MIN_EVICTION_HEAP {
-            return self
-                .slots
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, e)| e.last_used())
-                .map(|(i, _)| i);
-        }
-        if self.eviction.is_empty() {
-            self.eviction = self
-                .slots
-                .iter()
-                .enumerate()
-                .map(|(i, e)| Reverse((e.last_used(), i)))
-                .collect();
-        }
-        loop {
-            let mut oldest = self.eviction.peek_mut()?;
-            let Reverse((bound, slot)) = *oldest;
-            let actual = self.slots[slot].last_used();
-            if bound == actual {
-                *oldest = Reverse((stamp, slot));
-                return Some(slot);
-            }
-            *oldest = Reverse((actual, slot));
-        }
-    }
-
     fn insert(
         &mut self,
         cap: usize,
@@ -383,7 +347,9 @@ impl MatchCache {
             return entry;
         }
         if self.slots.len() >= cap {
-            let Some(victim) = self.eviction_slot(stamp) else {
+            let Some(victim) =
+                eviction_slot(&self.slots, &mut self.eviction, stamp, |e| e.last_used())
+            else {
                 return entry;
             };
             self.index.remove(&self.slots[victim].hash);

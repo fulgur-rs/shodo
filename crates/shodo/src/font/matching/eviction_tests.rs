@@ -1,4 +1,5 @@
 use super::*;
+use crate::font::eviction::MIN_EVICTION_HEAP;
 
 std::thread_local! {
     static STAMP_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

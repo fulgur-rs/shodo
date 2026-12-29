@@ -1122,6 +1122,47 @@ fn recent_shaper_hit_inspects_one_actual_entry() {
 }
 
 #[test]
+fn shaper_eviction_refreshes_touched_slots_without_repeated_full_scans() {
+    for cap in [64, 128, 256] {
+        let fonts = crate::test_support::fonts::collection(&Limits {
+            max_shaper_cache_entries: Some(cap as u64),
+            max_faces_per_layer: Some(2 * cap as u64 + 2),
+            ..Default::default()
+        });
+        let ids: Vec<_> = (0..=2 * cap)
+            .map(|i| {
+                fonts
+                    .register(test_font(&format!("Evict{i}"), &['a'], 500 + i as u16))
+                    .unwrap()
+            })
+            .collect();
+        shapers::STAMP_READS.with(|count| count.set(0));
+        let handles: Vec<_> = ids[..=cap]
+            .iter()
+            .map(|&id| Arc::downgrade(&fonts.shaper_data(id).unwrap()))
+            .collect();
+        assert!(handles[0].upgrade().is_none());
+        // Reverse the order after the first eviction, making all stamps stale.
+        for i in (1..=cap).rev() {
+            let hit = fonts.shaper_data(ids[i]).unwrap();
+            assert!(Arc::ptr_eq(&hit, &handles[i].upgrade().unwrap()));
+        }
+        for (victim, &id) in handles[1..].iter().rev().zip(&ids[cap + 1..]) {
+            assert!(victim.upgrade().is_some());
+            fonts.shaper_data(id).unwrap();
+            assert!(victim.upgrade().is_none());
+        }
+        let reads = shapers::STAMP_READS.with(std::cell::Cell::get);
+        assert!(reads <= 4 * cap, "{cap} slots took {reads} stamp reads");
+        assert_eq!(fonts.caches().shapers.len(), cap);
+        assert_eq!(
+            shaper_test_advance(&fonts.shaper_data(ids[cap + 1]).unwrap()),
+            501 + cap as i32
+        );
+    }
+}
+
+#[test]
 fn shaper_hit_promotes_lru_and_retained_handles_survive_layer_drop() {
     let fonts = FontCollection::with_options(
         &Limits {
