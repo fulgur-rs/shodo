@@ -7,8 +7,9 @@ use crate::limits::{WarningKind, WarningSink};
 use crate::style::{
     Hyphens, InlineStyle, LineBreak, OverflowWrap, TextWrapMode, WhiteSpaceCollapse, WordBreak,
 };
+use crate::unicode::bidi_control;
 use icu_locale_core::LanguageIdentifier;
-use icu_properties::{CodePointMapData, CodePointSetData, props};
+use icu_properties::{CodePointMapData, props};
 use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter, LineSegmenterBorrowed};
 use std::borrow::Cow;
@@ -252,7 +253,6 @@ struct Projection<'a> {
 }
 impl<'a> Projection<'a> {
     fn new(input: &'a Processed) -> Self {
-        let bidi_control = CodePointSetData::new::<props::BidiControl>();
         // Empty inline markers do not change coordinates. A skipped placeholder
         // or bidi control requires the full projection and gap mapping below.
         let mut covered = 0;
@@ -271,7 +271,7 @@ impl<'a> Projection<'a> {
             });
         if contiguous
             && covered as usize == input.text.len()
-            && (input.text.is_ascii() || !input.text.chars().any(|c| bidi_control.contains(c)))
+            && (input.text.is_ascii() || !input.text.chars().any(bidi_control))
         {
             return Self {
                 text: Cow::Borrowed(&input.text),
@@ -299,7 +299,7 @@ impl<'a> Projection<'a> {
             for (i, c) in
                 input.text[item.text.start as usize..item.text.end as usize].char_indices()
             {
-                if bidi_control.contains(c) {
+                if bidi_control(c) {
                     if matches!(item.kind, ItemKind::Text) {
                         authored_bidi_controls.push(item.text.start + i as u32);
                     }

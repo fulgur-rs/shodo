@@ -963,8 +963,6 @@ fn shape_inputs<'a>(
         // Authored bidi controls start no paragraph grapheme but are always
         // their own shaping cluster (itemize/graphemes.rs), so a budget window
         // may also end right before one.
-        let bidi_controls =
-            icu_properties::CodePointSetData::new::<icu_properties::props::BidiControl>();
         let ascii = matches!(expansion, crate::font::Expansion::Terminal(_))
             && input.scalars.iter().all(|s| s.c.is_ascii());
         let mut cursor = 0;
@@ -990,7 +988,9 @@ fn shape_inputs<'a>(
             let mut boundary = start;
             while cursor < input.scalars.len() {
                 let scalar = &input.scalars[cursor];
-                if (scalar.grapheme_start || bidi_controls.contains(scalar.c)) && cursor > start {
+                if (scalar.grapheme_start || crate::unicode::bidi_control(scalar.c))
+                    && cursor > start
+                {
                     boundary = cursor;
                 }
                 let next = input.scalars[cursor].c.len_utf8() as u64;
@@ -1153,12 +1153,9 @@ fn shape_inputs<'a>(
             // intra-cluster order. Public output positions handle RTL groups.
             // Harfrust may merge a removed leading control into the next
             // glyph's cluster. Keep its source owner separate from the ink.
-            let ignorables = icu_properties::CodePointSetData::new::<
-                icu_properties::props::DefaultIgnorableCodePoint,
-            >();
             let leading_end = scalars
                 .iter()
-                .find(|scalar| !ignorables.contains(scalar.c))
+                .find(|scalar| !crate::unicode::default_ignorable(scalar.c))
                 .filter(|scalar| scalar.grapheme_start)
                 .map_or(scalars[0].offset, |scalar| scalar.offset);
             let order = glyph_order(shaped.glyph_infos(), leading_end);
@@ -1266,11 +1263,7 @@ fn push_notdef_glyph(
     // Converted per glyph so saturation counts stay per scalar.
     let em = LayoutUnit::from_f32_round(font_size, sat);
     let mark = is_mark(c);
-    let advance = if mark || icu_properties::CodePointSetData::new::<
-        icu_properties::props::DefaultIgnorableCodePoint,
-    >()
-    .contains(c)
-    {
+    let advance = if mark || crate::unicode::default_ignorable(c) {
         LayoutUnit::ZERO
     } else {
         em

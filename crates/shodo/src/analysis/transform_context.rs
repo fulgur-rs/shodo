@@ -24,7 +24,6 @@ pub(super) fn context(text: &str) -> Vec<u16> {
     let mut flags = vec![0; text.len()];
     let cased = CodePointSetData::new::<props::Cased>();
     let case_ignore = CodePointSetData::new::<props::CaseIgnorable>();
-    let default_ignore = CodePointSetData::new::<props::DefaultIgnorableCodePoint>();
     let soft = CodePointSetData::new::<props::SoftDotted>();
     let ccc = CodePointMapData::<props::CanonicalCombiningClass>::new();
     let mut before_cased = false;
@@ -47,7 +46,7 @@ pub(super) fn context(text: &str) -> Vec<u16> {
         if !case_ignore.contains(c) {
             before_cased = cased.contains(c);
         }
-        if default_ignore.contains(c) {
+        if crate::unicode::default_ignorable(c) {
             continue;
         }
         match ccc.get(c).0 {
@@ -82,7 +81,7 @@ pub(super) fn context(text: &str) -> Vec<u16> {
         if !case_ignore.contains(c) {
             after_cased = cased.contains(c);
         }
-        if default_ignore.contains(c) {
+        if crate::unicode::default_ignorable(c) {
             continue;
         }
         match ccc.get(c).0 {
