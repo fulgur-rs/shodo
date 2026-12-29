@@ -168,3 +168,32 @@ fn additional_inline_styles_do_not_alias_a_root_table() {
     let again = build(&mut cx, &root, &limits, "Other");
     assert!(Arc::ptr_eq(&single.data.styles, &again.data.styles));
 }
+
+#[test]
+fn prepared_roots_share_storage_but_resolve_each_font_layer() {
+    let limits = Limits::default();
+    let shared = crate::test_support::fonts::collection(&limits);
+    let doc = crate::font::FontCollection::for_document(&shared, &limits);
+    let other = crate::test_support::fonts::collection(&limits);
+    let mut cx = LayoutContext::new();
+    let style = style();
+    let prepared = crate::PreparedStyle::new(&style, &limits).unwrap();
+    let source = TextSource::Generated { node: NodeId(7) };
+    let old = prepared.build(source, "abc", &mut cx, &doc).unwrap();
+    shared
+        .register(crate::test_support::fonts::LATIN.to_vec())
+        .unwrap();
+    assert!(old.font_is_stale());
+    for fonts in [&doc, &other, &shared] {
+        let p = prepared.build(source, "abc", &mut cx, fonts).unwrap();
+        let mut b = ParagraphBuilder::new(&style, &limits);
+        b.push_text(source, "abc");
+        let reference = b.build(&mut cx, fonts).unwrap();
+        assert!(!p.font_is_stale());
+        assert!(Arc::ptr_eq(&old.data.styles, &p.data.styles));
+        assert!(Arc::ptr_eq(&old.data.style, &p.data.style));
+        assert_eq!(p.warnings(), reference.warnings());
+        assert_eq!(p.data.glyphs.id, reference.data.glyphs.id);
+        assert_eq!(p.data.glyphs.advance, reference.data.glyphs.advance);
+    }
+}

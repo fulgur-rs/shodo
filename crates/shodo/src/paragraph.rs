@@ -3,6 +3,7 @@
 mod binding;
 pub(crate) use binding::Binding;
 mod build;
+pub use build::PreparedStyle;
 #[cfg(test)]
 mod edge_percent_tests;
 #[cfg(test)]

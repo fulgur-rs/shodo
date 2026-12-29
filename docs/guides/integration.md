@@ -201,6 +201,44 @@ the available size after insets have been subtracted by the caller.
 Ruby readings are retained child Lines; compose their transforms before physical
 conversion and keep their source datasets separate. See the [ruby contract](ruby.md).
 
+### Reusing a style for individual text nodes
+
+For a sequence of calls to `ParagraphBuilder::new`, one `push_text` and
+`build`, prepare the common paragraph style and limits once. Pass a fresh
+source and string for each label. Each paragraph keeps its own source mapping.
+The caller can drop or reuse the input string immediately.
+
+```rust
+use shodo::{LayoutContext, Paragraph, PreparedStyle};
+use shodo::font::FontCollection;
+use shodo::limits::{LimitExceeded, Limits};
+use shodo::node::{NodeId, TextSource};
+use shodo::style::ParagraphStyle;
+
+fn labels(
+    style: &ParagraphStyle,
+    limits: &Limits,
+    cx: &mut LayoutContext,
+    fonts: &FontCollection,
+    rows: &[(NodeId, &str)],
+) -> Result<Vec<Paragraph>, LimitExceeded> {
+    let prepared = PreparedStyle::new(style, limits)?;
+    rows.iter().map(|&(node, text)| {
+        prepared.build(TextSource::Dom { node, offset: 0 }, text, cx, fonts)
+    }).collect()
+}
+```
+
+Prepare another value when the style or limits change. Font lookup runs
+against the collection supplied to each build. Registration can make an older
+paragraph stale. Check `Paragraph::font_is_stale` before reusing it.
+A failed build leaves the prepared input usable for the next label. Read
+warnings on each successful paragraph as usual.
+
+Keep using the builder for multiple sources, explicit inline boxes, or
+custom mapping and line break settings. A span pushed through `RichText`
+creates an inline box. Switching it to direct text changes fragment output.
+
 ### Outside elements contributing to a line
 
 Use `LineConstraint::external_metrics` for a caller-managed element, such as an

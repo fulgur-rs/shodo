@@ -4,6 +4,10 @@ use super::*;
 
 mod analysis_cost;
 mod paint_reuse;
+mod prepared;
+
+use prepared::Input;
+pub use prepared::PreparedStyle;
 
 use crate::builder::RawItem;
 use crate::limits::ledger::{FrameId, LimitsLedger, ScopeId};
@@ -37,11 +41,30 @@ pub(crate) struct BuildAnalysis {
     edge_basis: f32,
 }
 
+/// Sanitized input borrowed until whitespace processing has copied the text.
+struct Content<'a> {
+    style: Input<ParagraphStyle>,
+    styles: Input<Vec<InlineStyle>>,
+    limits: Limits,
+    text: &'a str,
+    items: &'a [RawItem],
+    first_line_styles: crate::hashing::FastMap<u32, InlineStyle>,
+    first_line_edges: crate::hashing::FastMap<u32, crate::node::InlineEdges>,
+    warnings: WarningSink,
+    offset_mapping: bool,
+    line_break_override: Option<Arc<crate::analysis::breaks::OverrideCallback>>,
+    rubies: Vec<crate::ruby::builder::RubyInput>,
+    ruby_annotation: bool,
+    edge_basis: f32,
+    edge_template: Option<Arc<ParagraphBuilder>>,
+    has_first_line: bool,
+}
+
 struct PreparedBuild {
-    style: ParagraphStyle,
+    style: Input<ParagraphStyle>,
     limits: Limits,
     processed: crate::analysis::whitespace::Processed,
-    styles: Vec<InlineStyle>,
+    styles: Input<Vec<InlineStyle>>,
     id: u64,
     combine_spans: Vec<crate::analysis::combine::CombineSpan>,
     breaks: crate::analysis::breaks::BreakAnalysis,
@@ -67,6 +90,29 @@ fn edge_template(b: &ParagraphBuilder) -> Option<Arc<ParagraphBuilder>> {
         }) || crate::ruby::prepare::annotations_have_percent_edges(&b.rubies))
         .then(|| Arc::new(b.clone()))
     })
+}
+
+fn sanitize_roots(
+    style: &mut ParagraphStyle,
+    styles: &mut [InlineStyle],
+    ruby_annotation: bool,
+    warnings: &mut WarningSink,
+) {
+    let checkpoint = warnings.checkpoint();
+    for s in styles.iter_mut() {
+        s.font_size = sanitize::font_size(s.font_size, warnings);
+        sanitize::style(s, warnings);
+    }
+    // Ordinary builders start with two copies of the same root. Sanitizing
+    // a value always warns, including when the sink suppresses the warning.
+    // Ruby annotations import a separate style table.
+    if let Some(root) = styles.first() {
+        if ruby_annotation || !checkpoint.unchanged(warnings) {
+            style.root = root.clone();
+        } else {
+            debug_assert!(crate::builder::same_inline(root, &style.root));
+        }
+    }
 }
 
 impl ParagraphAnalysis {
@@ -126,14 +172,14 @@ impl Paragraph {
     ) -> Result<T, LimitExceeded> {
         let edge_template = edge_template(&b);
         let has_first_line = b.has_first_line_overrides() || b.has_ruby_first_line();
-        let normal_frame = ledger.frame();
+
         let ParagraphBuilder {
             mut style,
             limits,
             text,
             mut items,
             mut styles,
-            mut first_line_styles,
+            first_line_styles,
             mut first_line_edges,
             mut warnings,
             offset_mapping,
@@ -143,27 +189,59 @@ impl Paragraph {
             edge_basis,
             ..
         } = b;
-        let checkpoint = warnings.checkpoint();
-        for s in &mut styles {
-            s.font_size = sanitize::font_size(s.font_size, &mut warnings);
-            sanitize::style(s, &mut warnings);
-        }
-        // Ordinary builders start with two copies of the same root. Sanitizing
-        // a value always warns, including when the sink suppresses the warning.
-        // Ruby annotations import a separate style table.
-        if let Some(root) = styles.first() {
-            if ruby_annotation || !checkpoint.unchanged(&warnings) {
-                style.root = root.clone();
-            } else {
-                debug_assert!(crate::builder::same_inline(root, &style.root));
-            }
-        }
+        sanitize_roots(&mut style, &mut styles, ruby_annotation, &mut warnings);
         let has_percent_edges =
             sanitize::items(&mut items, &mut first_line_edges, edge_basis, &mut warnings);
         // Percentages that sanitize to zero need no template.
         let edge_template = edge_template.filter(|_| {
             has_percent_edges || crate::ruby::prepare::annotations_have_percent_edges(&rubies)
         });
+        Self::analyze_input(
+            Content {
+                style: Input::Owned(style),
+                styles: Input::Owned(styles),
+                limits,
+                text: &text,
+                items: &items,
+                first_line_styles,
+                first_line_edges,
+                warnings,
+                offset_mapping,
+                line_break_override,
+                rubies,
+                ruby_annotation,
+                edge_basis,
+                edge_template,
+                has_first_line,
+            },
+            ledger,
+            finish,
+        )
+    }
+
+    fn analyze_input<T>(
+        input: Content<'_>,
+        ledger: &mut LimitsLedger,
+        finish: impl FnOnce(BuildAnalysis, &mut LimitsLedger) -> Result<T, LimitExceeded>,
+    ) -> Result<T, LimitExceeded> {
+        let Content {
+            style,
+            styles,
+            limits,
+            text,
+            items,
+            mut first_line_styles,
+            first_line_edges,
+            mut warnings,
+            offset_mapping,
+            line_break_override,
+            rubies,
+            ruby_annotation,
+            edge_basis,
+            edge_template,
+            has_first_line,
+        } = input;
+        let normal_frame = ledger.frame();
         let id = NEXT_PARAGRAPH_ID.fetch_add(1, Ordering::Relaxed);
         ledger.check_style_sets(has_first_line)?;
         ledger.check(
@@ -171,7 +249,7 @@ impl Paragraph {
             styles.len() as u64 * if has_first_line { 2 } else { 1 },
         )?;
         let normal_bytes = crate::style::memory::paragraph(&style)
-            .saturating_add(crate::style::memory::styles(&styles));
+            .saturating_add(crate::style::memory::styles(styles.iter()));
         let alternate_sizes = has_first_line.then(|| {
             let first = style.first_line.as_ref().unwrap_or(&style.root);
             styles
@@ -214,10 +292,10 @@ impl Paragraph {
         let normal_warnings = warnings.checkpoint();
         let normal_checkpoint = alternate_styles.as_ref().map(|_| ledger.capture());
         let mut analysis_cost = analysis_cost::Cost::new();
-        analysis_cost.raw(&text, &items, ledger)?;
+        analysis_cost.raw(text, items, ledger)?;
         let input = crate::analysis::whitespace::ProcessInput {
-            raw_text: &text,
-            raw: &items,
+            raw_text: text,
+            raw: items,
             first_line_edges: None,
             styles: &styles,
             with_mapping: offset_mapping,
@@ -288,7 +366,7 @@ impl Paragraph {
             let alternate_style = ParagraphStyle {
                 root: alternate_styles[0].clone(),
                 first_line: None,
-                ..normal.style
+                ..*normal.style
             };
             let alternate_style_bytes = crate::style::memory::paragraph(&alternate_style)
                 .saturating_add(crate::style::memory::styles(&alternate_styles));
@@ -310,10 +388,10 @@ impl Paragraph {
                 ledger.commit(normal_reservations)?;
                 ledger.clone_item_owners(normal_frame);
                 PreparedBuild {
-                    style: alternate_style,
+                    style: Input::Owned(alternate_style),
                     limits: limits.clone(),
                     processed: normal.processed.clone(),
-                    styles: alternate_styles,
+                    styles: Input::Owned(alternate_styles),
                     id,
                     combine_spans: normal.combine_spans.clone(),
                     breaks: normal.breaks.clone(),
@@ -323,11 +401,11 @@ impl Paragraph {
                 }
             } else {
                 let mut analysis_cost = analysis_cost::Cost::new();
-                analysis_cost.raw(&text, &items, ledger)?;
+                analysis_cost.raw(text, items, ledger)?;
                 let processed = crate::analysis::whitespace::process_input_with_flags(
                     crate::analysis::whitespace::ProcessInput {
-                        raw_text: &text,
-                        raw: &items,
+                        raw_text: text,
+                        raw: items,
                         first_line_edges: Some(&first_line_edges),
                         styles: &normal.styles,
                         with_mapping: offset_mapping,
@@ -359,10 +437,10 @@ impl Paragraph {
                     ledger,
                 )?;
                 analyze_data(
-                    alternate_style,
+                    Input::Owned(alternate_style),
                     limits.clone(),
                     processed,
-                    alternate_styles,
+                    Input::Owned(alternate_styles),
                     id,
                     &mut deferred_warnings,
                     false,
@@ -570,10 +648,10 @@ impl Paragraph {
 
 #[allow(clippy::too_many_arguments)]
 fn analyze_data(
-    style: ParagraphStyle,
+    style: Input<ParagraphStyle>,
     limits: Limits,
     processed: crate::analysis::whitespace::Processed,
-    styles: Vec<InlineStyle>,
+    styles: Input<Vec<InlineStyle>>,
     id: u64,
     warnings: &mut WarningSink,
     report_combine_rejections: bool,
@@ -883,7 +961,11 @@ fn build_data(
             });
         }
     }
-    let (style, styles) = cx.paragraph_inputs.styles(style, styles);
+    let (style, styles) = match (style, styles) {
+        (Input::Owned(style), Input::Owned(styles)) => cx.paragraph_inputs.styles(style, styles),
+        (Input::Shared(style), Input::Shared(styles)) => (style, styles),
+        _ => unreachable!("root and table always travel together"),
+    };
     let data = ParagraphData {
         ruby: Default::default(),
         #[cfg(test)]
