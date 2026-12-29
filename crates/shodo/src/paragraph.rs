@@ -408,8 +408,7 @@ impl ParagraphData {
         trim(&mut glyphs.id);
         trim(&mut glyphs.advance);
         trim(&mut glyphs.pen);
-        trim(&mut glyphs.offset_inline);
-        trim(&mut glyphs.offset_block);
+        trim(&mut glyphs.offsets);
         trim(&mut glyphs.cluster);
         trim(&mut glyphs.flags);
         let breaks = &mut self.breaks;

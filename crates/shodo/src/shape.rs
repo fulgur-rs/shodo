@@ -132,8 +132,8 @@ pub(crate) struct GlyphStore {
     pub(crate) advance: Vec<LayoutUnit>,
     /// Pen position before the glyph, relative to the start of its run.
     pub(crate) pen: Vec<LayoutUnit>,
-    pub(crate) offset_inline: Vec<LayoutUnit>,
-    pub(crate) offset_block: Vec<LayoutUnit>,
+    /// Inline and block placement, with an implicit all-zero suffix.
+    pub(crate) offsets: Vec<[LayoutUnit; 2]>,
     /// Byte offset of the glyph's character in the processed text.
     pub(crate) cluster: Vec<u32>,
     /// Bits0/1: unsafe to break/concat before this shaping cluster.
@@ -154,14 +154,42 @@ pub(crate) enum ByteBasis {
 }
 
 impl GlyphStore {
+    // Omit trailing pairs of zero offsets. A later positioned glyph
+    // materializes the gap at the same indices as the other columns.
+    fn push_offsets(&mut self, inline: LayoutUnit, block: LayoutUnit) {
+        if inline != LayoutUnit::ZERO || block != LayoutUnit::ZERO {
+            if self.offsets.capacity() == 0 {
+                self.offsets.reserve_exact(self.id.capacity());
+            }
+            self.offsets
+                .resize(self.id.len() - 1, [LayoutUnit::ZERO; 2]);
+            self.offsets.push([inline, block]);
+        }
+    }
+
+    pub(crate) fn append_offsets(&mut self, start: usize, offsets: Vec<[LayoutUnit; 2]>) {
+        if !offsets.is_empty() {
+            self.offsets
+                .reserve(start - self.offsets.len() + offsets.len());
+            self.offsets.resize(start, [LayoutUnit::ZERO; 2]);
+            self.offsets.extend(offsets);
+        }
+    }
+
+    pub(crate) fn inline_offset(&self, i: usize) -> LayoutUnit {
+        self.offsets.get(i).map_or(LayoutUnit::ZERO, |v| v[0])
+    }
+
+    pub(crate) fn block_offset(&self, i: usize) -> LayoutUnit {
+        self.offsets.get(i).map_or(LayoutUnit::ZERO, |v| v[1])
+    }
+
     // The entire output count is known here. Avoid the minimum growth
     // capacity and a later shrink for each column of a short run.
     fn reserve_glyphs_exact(&mut self, additional: usize) {
         self.id.reserve_exact(additional);
         self.advance.reserve_exact(additional);
         self.pen.reserve_exact(additional);
-        self.offset_inline.reserve_exact(additional);
-        self.offset_block.reserve_exact(additional);
         self.cluster.reserve_exact(additional);
         self.flags.reserve_exact(additional);
     }
@@ -186,8 +214,7 @@ impl GlyphStore {
             id,
             advance,
             pen,
-            offset_inline,
-            offset_block,
+            offsets,
             cluster,
             flags,
             spacing,
@@ -197,8 +224,7 @@ impl GlyphStore {
             bytes(id, basis),
             bytes(advance, basis),
             bytes(pen, basis),
-            bytes(offset_inline, basis),
-            bytes(offset_block, basis),
+            bytes(offsets, basis),
             bytes(cluster, basis),
             bytes(flags, basis),
             spacing.as_ref().map_or(0, |v| bytes(v, basis)),
@@ -715,8 +741,7 @@ fn append_shape_output(
     target.id.append(&mut source.id);
     target.advance.append(&mut source.advance);
     target.pen.append(&mut source.pen);
-    target.offset_inline.append(&mut source.offset_inline);
-    target.offset_block.append(&mut source.offset_block);
+    target.append_offsets(old_len, source.offsets);
     target.cluster.append(&mut source.cluster);
     target.flags.append(&mut source.flags);
     append_optional_layout_values(&mut target.spacing, source.spacing, old_len, added_len);
@@ -1278,12 +1303,14 @@ fn push_notdef_glyph(
     store.id.push(0);
     store.advance.push(advance);
     store.pen.push(LayoutUnit::ZERO);
-    store.offset_inline.push(if mark {
-        LayoutUnit::ZERO - em.div_i32(2)
-    } else {
-        LayoutUnit::ZERO
-    });
-    store.offset_block.push(LayoutUnit::ZERO);
+    store.push_offsets(
+        if mark {
+            LayoutUnit::ZERO - em.div_i32(2)
+        } else {
+            LayoutUnit::ZERO
+        },
+        LayoutUnit::ZERO,
+    );
     store.cluster.push(cluster);
     Ok(())
 }

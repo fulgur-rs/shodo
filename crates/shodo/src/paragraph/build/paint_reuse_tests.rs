@@ -507,8 +507,7 @@ fn paragraph_snapshot(
                         &data.glyphs.id,
                         &data.glyphs.advance,
                         &data.glyphs.pen,
-                        &data.glyphs.offset_inline,
-                        &data.glyphs.offset_block,
+                        &data.glyphs.offsets,
                         &data.glyphs.cluster,
                         &data.glyphs.flags
                     ),

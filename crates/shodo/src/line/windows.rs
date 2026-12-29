@@ -932,12 +932,19 @@ fn safe_prefix(
         return None;
     }
     // Copy only the prefix: the cache charges an entry by its capacity.
+    let prefix_offsets = |column: &[[LayoutUnit; 2]]| {
+        let slice = &column[..at.min(column.len())];
+        let end = slice
+            .iter()
+            .rposition(|v| *v != [LayoutUnit::ZERO; 2])
+            .map_or(0, |i| i + 1);
+        slice[..end].to_vec()
+    };
     let prefix = crate::shape::GlyphStore {
         id: store.id[..at].to_vec(),
         advance: store.advance[..at].to_vec(),
         pen: store.pen[..at].to_vec(),
-        offset_inline: store.offset_inline[..at].to_vec(),
-        offset_block: store.offset_block[..at].to_vec(),
+        offsets: prefix_offsets(&store.offsets),
         cluster: store.cluster[..at].to_vec(),
         flags: store.flags[..at].to_vec(),
         ..Default::default()
@@ -1026,8 +1033,7 @@ fn assert_same_window(
     assert_eq!(expected.id, actual.id);
     assert_eq!(expected.advance, actual.advance);
     assert_eq!(expected.pen, actual.pen);
-    assert_eq!(expected.offset_inline, actual.offset_inline);
-    assert_eq!(expected.offset_block, actual.offset_block);
+    assert_eq!(expected.offsets, actual.offsets);
     assert_eq!(expected.cluster, actual.cluster);
     assert_eq!(expected.flags, actual.flags);
     assert_eq!(expected.spacing, actual.spacing);

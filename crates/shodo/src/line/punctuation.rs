@@ -462,7 +462,7 @@ pub(crate) fn build(
                     };
                     let pen = data.glyphs.pen[glyph]
                         .sub(data.glyphs.pen[begin], sat)
-                        .add(data.glyphs.offset_inline[glyph], sat);
+                        .add(data.glyphs.inline_offset(glyph), sat);
                     let pen = if level % 2 == 1 {
                         advance.sub(pen, sat).sub(data.glyphs.advance[glyph], sat)
                     } else {

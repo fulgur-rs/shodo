@@ -171,8 +171,6 @@ impl GlyphWindow<'_, '_> {
                         store.cluster.push(cluster);
                         store.advance.push(advance);
                         store.pen.push(LayoutUnit::from_raw(pen as i32));
-                        store.offset_inline.push(LayoutUnit::ZERO);
-                        store.offset_block.push(LayoutUnit::ZERO);
                         run.glyphs.end = store.len() as u32;
                         run.text.end = cluster_end;
                         begin = end;
@@ -278,19 +276,21 @@ impl GlyphWindow<'_, '_> {
                     } else {
                         offset
                     };
-                    store.offset_inline.push(offset);
-                    store.offset_block.push(LayoutUnit::from_f32_round(
-                        if upright {
-                            match mode {
-                                WritingMode::VerticalLr => pos.x_offset,
-                                _ => -pos.x_offset,
-                            }
-                        } else {
-                            -pos.y_offset
-                        } as f32
-                            * scale,
-                        sat,
-                    ));
+                    store.push_offsets(
+                        offset,
+                        LayoutUnit::from_f32_round(
+                            if upright {
+                                match mode {
+                                    WritingMode::VerticalLr => pos.x_offset,
+                                    _ => -pos.x_offset,
+                                }
+                            } else {
+                                -pos.y_offset
+                            } as f32
+                                * scale,
+                            sat,
+                        ),
+                    );
                     pen = pen.add(advance, sat);
                 }
                 let (part_min, part_max) = store.pen[run_start as usize..].iter().fold(

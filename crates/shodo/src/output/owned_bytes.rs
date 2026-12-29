@@ -91,15 +91,14 @@ mod tests {
             id: Vec::with_capacity(3),
             advance: Vec::with_capacity(5),
             pen: Vec::with_capacity(7),
-            offset_inline: Vec::with_capacity(11),
-            offset_block: Vec::with_capacity(13),
+            offsets: Vec::with_capacity(12),
             cluster: Vec::with_capacity(17),
             flags: Vec::with_capacity(19),
             spacing: Some(Vec::with_capacity(23)),
             leading: Some(Vec::with_capacity(29)),
             ..Default::default()
         };
-        // Independent requested backing sizes: eight4byte vectors and19flags.
+        // Independent requested backing sizes: six 4-byte vectors, 12 offset pairs and 19 flags.
         let mut b = Budget { remaining: 451 };
         assert!(b.store(&store).is_some());
         assert_eq!(b.remaining, 0);
