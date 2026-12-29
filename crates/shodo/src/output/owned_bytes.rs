@@ -24,14 +24,17 @@ impl Budget {
         if depth >= 64 {
             return None;
         }
-        self.vec(&l.ruby)?;
-        self.vec(&l.emphasis_offsets)?;
-        self.vec(&l.ruby_caret_gaps)?;
-        self.vec(&l.displaced)?;
+        if let Some(extra) = &l.extras.0 {
+            self.charge(1, std::mem::size_of::<super::LineExtras>())?;
+            self.vec(&extra.ruby)?;
+            self.vec(&extra.emphasis_offsets)?;
+            self.vec(&extra.ruby_caret_gaps)?;
+            self.vec(&extra.displaced)?;
+            self.vec(&extra.combinations)?;
+        }
+        self.vec(&l.tabs)?;
         self.vec(&l.fragments)?;
         self.vec(&l.block_shifts)?;
-        self.vec(&l.tabs)?;
-        self.vec(&l.combinations)?;
         if let Some((_, v)) = &l.positions {
             self.vec(v)?;
         }
@@ -49,7 +52,7 @@ impl Budget {
             self.store(&overlay.store)?;
             self.vec(&overlay.runs)?;
         }
-        for ruby in &l.ruby {
+        for ruby in &l.extras.ruby {
             self.vec(&ruby.base_nodes)?;
             // Ruby record capacity already includes its embedded Line header.
             self.line(&ruby.line, depth + 1)?;

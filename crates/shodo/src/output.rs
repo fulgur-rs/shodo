@@ -79,17 +79,51 @@ pub struct ForcedBreak<'a> {
     pub has_own_style: bool,
 }
 
+/// Reads of absent optional output borrow an empty record. Only writers
+/// materialize the record, and cloning a line keeps the records independent.
+#[derive(Clone, Default)]
+pub(crate) struct Extras(Option<Box<LineExtras>>);
+
+#[derive(Clone, Default)]
+pub(crate) struct LineExtras {
+    pub(crate) ruby: Vec<ruby::RubyAnnotationRecord>,
+    pub(crate) emphasis_offsets: Vec<(LayoutUnit, LayoutUnit)>,
+    pub(crate) ruby_caret_gaps: Vec<crate::ruby::align::CaretGap>,
+    pub(crate) displaced: Vec<(NodeId, FloatCursor)>,
+    pub(crate) combinations: Vec<TextCombination>,
+    pub(crate) ellipsis: Option<Range<u32>>,
+}
+
+impl std::ops::Deref for Extras {
+    type Target = LineExtras;
+    fn deref(&self) -> &Self::Target {
+        static EMPTY: LineExtras = LineExtras {
+            ruby: Vec::new(),
+            emphasis_offsets: Vec::new(),
+            ruby_caret_gaps: Vec::new(),
+            displaced: Vec::new(),
+            combinations: Vec::new(),
+            ellipsis: None,
+        };
+        self.0.as_deref().unwrap_or(&EMPTY)
+    }
+}
+impl std::ops::DerefMut for Extras {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.get_or_insert_with(Box::default)
+    }
+}
+
 /// One laid-out line. Owns a reference to its paragraph's data, so it can
 /// outlive the `Paragraph` handle and be sent between threads.
 #[derive(Clone)]
 pub struct Line {
+    pub(crate) extras: Extras,
+    pub(crate) tabs: Vec<fragments::TabSlot>,
     pub(crate) binding: Option<Arc<crate::paragraph::Binding>>,
     #[cfg(test)]
     pub(crate) _clone_probe: clone_probe::CloneProbe,
-    pub(crate) ruby: Vec<ruby::RubyAnnotationRecord>,
-    pub(crate) emphasis_offsets: Vec<(LayoutUnit, LayoutUnit)>,
     pub(crate) annotation_geometry: annotations::Geometry,
-    pub(crate) ruby_caret_gaps: Vec<crate::ruby::align::CaretGap>,
     pub(crate) data: Arc<ParagraphData>,
     pub(crate) break_token: BreakToken,
     pub(crate) reason: BreakReason,
@@ -106,12 +140,9 @@ pub struct Line {
     pub(crate) descent: LayoutUnit,
     pub(crate) block_offset: f32,
     pub(crate) block_start_leading: LayoutUnit,
-    pub(crate) displaced: Vec<(NodeId, FloatCursor)>,
     pub(crate) fragments: Vec<FragmentRecord>,
     pub(crate) block_shifts: Vec<LayoutUnit>,
     pub(crate) empty: bool,
-    pub(crate) tabs: Vec<fragments::TabSlot>,
-    pub(crate) combinations: Vec<TextCombination>,
     pub(crate) positions: Option<(u32, Vec<LayoutUnit>)>,
     pub(crate) glyph_spacing: Option<(u32, Vec<crate::line::spacing::GlyphSpacing>)>,
     pub(crate) overlay: Option<Box<GlyphStore>>,
@@ -120,8 +151,6 @@ pub struct Line {
     pub(crate) pending_overlays: Vec<crate::line::reshape::EdgeOverlay>,
     /// Content start: offset, indent and alignment shift less start hanging.
     pub(crate) origin: LayoutUnit,
-    /// Fragment indices of the ellipsis runs after truncation.
-    pub(crate) ellipsis: Option<Range<u32>>,
     /// Unfilled inline space before group padding and alignment; negative
     /// when the content overflows.
     pub(crate) remaining: LayoutUnit,

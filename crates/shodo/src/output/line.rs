@@ -115,24 +115,27 @@ impl Line {
     /// tabs with no glyphs. Place emphasis once per square; the internal
     /// glyph clusters are excluded from independent emphasis placement.
     pub fn text_combinations(&self) -> impl ExactSizeIterator<Item = &TextCombination> {
-        self.combinations.iter()
+        self.extras.combinations.iter()
     }
 
     pub(crate) fn combination_at(&self, offset: u32) -> Option<&TextCombination> {
         let index = self
+            .extras
             .combinations
             .partition_point(|c| c.text_range.end <= offset as usize);
-        self.combinations
+        self.extras
+            .combinations
             .get(index)
             .filter(|c| c.text_range.start <= offset as usize)
     }
     pub(crate) fn ruby_caret_padding(&self, text: &Range<u32>) -> (f32, f32) {
         let begin = self
+            .extras
             .ruby_caret_gaps
             .partition_point(|gap| gap.text.end <= text.start);
         let mut before = LayoutUnit::ZERO;
         let mut after = LayoutUnit::ZERO;
-        for gap in self.ruby_caret_gaps[begin..]
+        for gap in self.extras.ruby_caret_gaps[begin..]
             .iter()
             .take_while(|gap| gap.text.start < text.end)
         {
@@ -390,10 +393,14 @@ impl Line {
         Line {
             #[cfg(test)]
             _clone_probe: super::clone_probe::CloneProbe,
-            ruby: Vec::new(),
-            emphasis_offsets: Vec::new(),
+            tabs,
+            extras: super::Extras((!ruby_caret_gaps.is_empty()).then(|| {
+                Box::new(super::LineExtras {
+                    ruby_caret_gaps,
+                    ..Default::default()
+                })
+            })),
             annotation_geometry: super::annotations::Geometry::default(),
-            ruby_caret_gaps,
             data: Arc::clone(&para.data),
             binding: para.binding.clone(),
             break_token: BreakToken {
@@ -415,7 +422,6 @@ impl Line {
             descent: LayoutUnit::from_f32_round(root_descent, sat),
             block_offset,
             block_start_leading: LayoutUnit::ZERO,
-            displaced: Vec::new(),
             // Materialization applies edge overlays before measure_metrics
             // creates the final per-fragment shifts. No initial zeros are used.
             block_shifts: Vec::new(),
@@ -427,10 +433,7 @@ impl Line {
             overlay_clusters: Box::default(),
             overlay_runs: Box::default(),
             pending_overlays: scan.overlays,
-            tabs,
-            combinations: Vec::new(),
             origin,
-            ellipsis: None,
             remaining: LayoutUnit::ZERO,
         }
     }
@@ -460,11 +463,14 @@ impl Line {
         self.annotation_geometry.end = self.annotation_geometry.end.add(by, sat);
         let content = &mut self.annotation_geometry.content;
         *content = (content.0.add(by, sat), content.1.add(by, sat));
-        for ruby in &mut self.ruby {
+        if self.extras.0.is_none() {
+            return;
+        }
+        for ruby in &mut self.extras.ruby {
             let offset = LayoutUnit::from_f32_round(ruby.transform.block_offset, sat);
             ruby.transform.block_offset = offset.add(by, sat).to_f32();
         }
-        for combined in &mut self.combinations {
+        for combined in &mut self.extras.combinations {
             let offset = LayoutUnit::from_f32_round(combined.square.block_start, sat);
             combined.square.block_start = offset.add(by, sat).to_f32();
         }
@@ -585,7 +591,9 @@ impl Line {
     }
 
     fn measure_combinations(&mut self, shifts: &crate::hashing::FastMap<usize, LayoutUnit>) {
-        self.combinations.clear();
+        if let Some(e) = &mut self.extras.0 {
+            e.combinations.clear();
+        }
         if self.data.combine_spans.is_empty() {
             return;
         }
@@ -621,10 +629,13 @@ impl Line {
                 origins.entry(index).or_insert(tab.start.to_f32());
             }
         }
+        if origins.is_empty() {
+            return;
+        }
         for (index, inline_start) in origins {
             let span = &self.data.combine_spans[index];
             let baseline = (self.baseline + shifts[&index]).to_f32();
-            self.combinations.push(TextCombination {
+            self.extras.combinations.push(TextCombination {
                 text_range: span.text.start as usize..span.text.end as usize,
                 square: LogicalRect {
                     inline_start,
@@ -634,7 +645,8 @@ impl Line {
                 },
             });
         }
-        self.combinations
+        self.extras
+            .combinations
             .sort_by_key(|combination| combination.text_range.start);
     }
 
@@ -756,7 +768,7 @@ impl Line {
 
     /// Floats reported for this line whose anchors ended up after its end.
     pub fn displaced_floats(&self) -> &[(NodeId, FloatCursor)] {
-        &self.displaced
+        &self.extras.displaced
     }
 }
 
@@ -769,12 +781,12 @@ impl Line {
     /// and vertical layouts. Nested annotations remain on the view's child [`Line`].
     /// Without ruby annotations, the existing visual order is unchanged.
     pub fn fragments(&self) -> impl ExactSizeIterator<Item = Fragment<'_>> + '_ {
-        (0..self.fragments.len() + self.ruby.len()).map(move |i| self.view(i))
+        (0..self.fragments.len() + self.extras.ruby.len()).map(move |i| self.view(i))
     }
 
     /// Fragment at `index` in the same sequence as [`Self::fragments`].
     pub fn fragment(&self, index: usize) -> Option<Fragment<'_>> {
-        (index < self.fragments.len() + self.ruby.len()).then(|| self.view(index))
+        (index < self.fragments.len() + self.extras.ruby.len()).then(|| self.view(index))
     }
 
     /// Font data of any face used by the paragraph; works without the
@@ -793,7 +805,7 @@ impl Line {
     pub(super) fn view(&self, index: usize) -> Fragment<'_> {
         if index >= self.fragments.len() {
             return Fragment::RubyAnnotation(RubyAnnotationView {
-                record: &self.ruby[index - self.fragments.len()],
+                record: &self.extras.ruby[index - self.fragments.len()],
             });
         }
         let record = &self.fragments[index];
@@ -814,6 +826,7 @@ impl Line {
                 source: *source,
                 block_shift: self.block_shifts[index],
                 emphasis_offset: self
+                    .extras
                     .emphasis_offsets
                     .get(index)
                     .copied()

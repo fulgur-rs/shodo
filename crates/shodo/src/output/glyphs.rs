@@ -84,7 +84,7 @@ impl<'a> GlyphRunView<'a> {
     /// Whether this run is the ellipsis [`crate::Line::truncate_with_ellipsis`]
     /// inserted. It has no node or source and an empty text range.
     pub fn is_ellipsis(&self) -> bool {
-        self.line.ellipsis.as_ref().is_some_and(|range| {
+        self.line.extras.ellipsis.as_ref().is_some_and(|range| {
             self.line.fragments[range.start as usize..range.end as usize]
                 .iter()
                 .any(|record| std::ptr::eq(record, self.record))

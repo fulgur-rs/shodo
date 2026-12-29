@@ -502,7 +502,7 @@ fn emphasis_offset_capacity_obeys_completed_budget_in_root_and_ruby_child() {
         for exceeds in [false, true] {
             let mut trial = line.clone();
             if child {
-                trial.ruby.push(RubyAnnotationRecord {
+                trial.extras.ruby.push(RubyAnnotationRecord {
                     container: NodeId(2),
                     base_nodes: Vec::new(),
                     node: Some(NodeId(3)),
@@ -521,12 +521,18 @@ fn emphasis_offset_capacity_obeys_completed_budget_in_root_and_ruby_child() {
                     },
                 });
             }
+            // Include the optional record before filling the remaining budget.
+            if child {
+                trial.extras.ruby[0].line.extras.emphasis_offsets = Vec::new();
+            } else {
+                trial.extras.emphasis_offsets = Vec::new();
+            }
             let ordinary = trial.owned_heap_bytes(usize::MAX).unwrap();
             let capacity = (budget - ordinary) / element + usize::from(exceeds);
             let offsets = if child {
-                &mut trial.ruby[0].line.emphasis_offsets
+                &mut trial.extras.ruby[0].line.extras.emphasis_offsets
             } else {
-                &mut trial.emphasis_offsets
+                &mut trial.extras.emphasis_offsets
             };
             // Unused capacity is still owned, even when no marks are painted.
             *offsets = Vec::with_capacity(capacity);
@@ -839,4 +845,27 @@ fn child_only_build_warnings_disqualify_completed_ruby_trial() {
             "selected child resource fallbacks are excluded by conservative policy"
         );
     }
+}
+
+#[test]
+fn optional_line_record_is_charged_once_and_cloned_independently() {
+    let (p, _) = paragraph("alpha", &Limits::default(), false, false);
+    let mut line = p
+        .break_all(
+            &mut LayoutContext::new(),
+            &LineOptions::default(),
+            1000.,
+            &AtomicSizes::EMPTY,
+        )
+        .remove(0);
+    let before = line.owned_heap_bytes(usize::MAX).unwrap();
+    assert!(line.extras.ellipsis.is_none());
+    assert!(line.extras.ruby.is_empty());
+    let expected = before + std::mem::size_of::<crate::output::LineExtras>();
+    line.extras.ellipsis = Some(0..1);
+    assert_eq!(line.owned_heap_bytes(expected), Some(expected));
+    assert_eq!(line.owned_heap_bytes(expected - 1), None);
+    let mut copy = line.clone();
+    copy.extras.ellipsis = None;
+    assert_eq!(line.extras.ellipsis, Some(0..1));
 }

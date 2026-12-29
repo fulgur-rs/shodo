@@ -374,7 +374,7 @@ fn line_geometry_bypasses_public_cluster_iterator() {
     assert!(
         padding.0 > 0.0 || padding.1 > 0.0,
         "fixture must create ruby padding: {padding:?}, {:?}",
-        lines[0].ruby_caret_gaps
+        lines[0].extras.ruby_caret_gaps
     );
     for run in lines
         .iter()

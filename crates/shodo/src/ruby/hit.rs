@@ -270,8 +270,8 @@ mod tests {
     }
 
     fn spread_siblings(lines: &mut [crate::Line], count: usize) {
-        let seed = lines[0].ruby[0].clone();
-        lines[0].ruby = (0..count)
+        let seed = lines[0].extras.ruby[0].clone();
+        lines[0].extras.ruby = (0..count)
             .map(|index| {
                 let mut annotation = seed.clone();
                 annotation.container = crate::node::NodeId(5000 + index as u64);
@@ -282,9 +282,9 @@ mod tests {
     }
 
     fn spread_block_siblings(lines: &mut [crate::Line], count: usize) {
-        let seed = lines[0].ruby[0].clone();
+        let seed = lines[0].extras.ruby[0].clone();
         let bits = count.trailing_zeros();
-        lines[0].ruby = (0..count)
+        lines[0].extras.ruby = (0..count)
             .map(|index| {
                 let mut annotation = seed.clone();
                 annotation.container = crate::node::NodeId(6000 + index as u64);
@@ -400,7 +400,7 @@ mod tests {
         let (mut lines, _) = fixture::fixture(2, &Default::default()).unwrap();
         // Exercise retained hit geometry independently of ruby placement policy.
         lines[0].block_offset = 37.0;
-        lines[0].ruby[0].transform = crate::RubyTransform {
+        lines[0].extras.ruby[0].transform = crate::RubyTransform {
             inline_inline: 0.0,
             inline_block: 2.0,
             block_inline: -3.0,
@@ -408,13 +408,17 @@ mod tests {
             inline_offset: 50.0,
             block_offset: 60.0,
         };
-        lines[0].ruby[0].line.ruby[0].transform.inline_offset = 200.0;
-        lines[0].ruby[0].line.ruby[0].transform.block_offset = 300.0;
+        lines[0].extras.ruby[0].line.extras.ruby[0]
+            .transform
+            .inline_offset = 200.0;
+        lines[0].extras.ruby[0].line.extras.ruby[0]
+            .transform
+            .block_offset = 300.0;
         let outer = lines[0].ruby_annotations().next().unwrap();
         let inner = outer.line().ruby_annotations().next().unwrap();
         let in_outer = parent_point(inner, body_point(inner.line()));
         let mut body = outer.line().clone();
-        body.ruby.clear();
+        body.extras.ruby.clear();
         let outer_body = LineLayout::new(std::slice::from_ref(&body));
         assert!(!outer_body.hit_test(in_outer.0, in_outer.1).unwrap().inside);
         let mut point = parent_point(outer, in_outer);
@@ -446,20 +450,20 @@ mod tests {
     #[test]
     fn overlapping_hits_prefer_nested_then_last_sibling() {
         let (mut lines, _) = fixture::fixture(2, &Default::default()).unwrap();
-        let outer_line = &mut lines[0].ruby[0].line;
+        let outer_line = &mut lines[0].extras.ruby[0].line;
         let outer_point = body_point(outer_line);
-        let inner_point = body_point(&outer_line.ruby[0].line);
-        outer_line.ruby[0].transform.inline_offset = outer_point.0 - inner_point.0;
-        outer_line.ruby[0].transform.block_offset = outer_point.1 - inner_point.1;
+        let inner_point = body_point(&outer_line.extras.ruby[0].line);
+        outer_line.extras.ruby[0].transform.inline_offset = outer_point.0 - inner_point.0;
+        outer_line.extras.ruby[0].transform.block_offset = outer_point.1 - inner_point.1;
         let outer = lines[0].ruby_annotations().next().unwrap();
         let point = parent_point(outer, outer_point);
         let layout = LineLayout::new(&lines);
         let hit = layout.hit_test_ruby(point.0, point.1).unwrap();
         assert_eq!(hit.path().len(), 2, "nested wins over its parent's body");
-        let mut sibling = lines[0].ruby[0].clone();
+        let mut sibling = lines[0].extras.ruby[0].clone();
         sibling.container = crate::node::NodeId(9000);
-        sibling.line.ruby[0].container = crate::node::NodeId(9001);
-        lines[0].ruby.push(sibling);
+        sibling.line.extras.ruby[0].container = crate::node::NodeId(9001);
+        lines[0].extras.ruby.push(sibling);
         let layout = LineLayout::new(&lines);
         let hit = layout.hit_test_ruby(point.0, point.1).unwrap();
         assert_eq!(
@@ -484,7 +488,7 @@ mod tests {
     fn hidden_and_non_finite_annotation_bounds_keep_exact_hit_behavior() {
         for offset in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let (mut lines, _) = fixture::fixture(1, &Default::default()).unwrap();
-            lines[0].ruby[0].transform.inline_offset = offset;
+            lines[0].extras.ruby[0].transform.inline_offset = offset;
             let layout = LineLayout::new(&lines);
             assert!(layout.hit_test_ruby(10.0, 10.0).is_none());
             assert!(layout.hit_test_ruby(f32::INFINITY, 10.0).is_none());
@@ -495,7 +499,7 @@ mod tests {
         }
 
         let (mut lines, _) = fixture::fixture(1, &Default::default()).unwrap();
-        lines[0].ruby[0].visibility = RubyVisibility::Hidden;
+        lines[0].extras.ruby[0].visibility = RubyVisibility::Hidden;
         let layout = LineLayout::new(&lines);
         assert!(layout.hit_test_ruby(10.0, 10.0).is_none());
         assert!(!layout.hit_test(10.0, 10.0).unwrap().inside);
