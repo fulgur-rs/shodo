@@ -220,3 +220,31 @@ fn boxless_items_share_an_implicit_root_without_allocating_tree_storage() {
         [0; 8]
     );
 }
+
+#[test]
+fn ascii_spacing_matches_unicode_classification_in_both_orientations() {
+    for ch in '\0'..='\x7f' {
+        for chinese in [false, true] {
+            let gc = CodePointMapData::<GeneralCategory>::new().get(ch);
+            let expected = classify_character(ch, gc, chinese);
+            for (mode, orientation) in [
+                (WritingMode::HorizontalTb, TextOrientation::Mixed),
+                (WritingMode::VerticalRl, TextOrientation::Sideways),
+                (WritingMode::VerticalLr, TextOrientation::Upright),
+            ] {
+                let class = if orientation == TextOrientation::Upright
+                    && matches!(expected, Class::Letter | Class::Digit)
+                {
+                    Class::Other
+                } else {
+                    expected
+                };
+                assert_eq!(
+                    classify(ch, gc, mode, orientation, chinese),
+                    class,
+                    "{ch:?} {chinese} {mode:?} {orientation:?}"
+                );
+            }
+        }
+    }
+}

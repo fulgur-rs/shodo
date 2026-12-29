@@ -28,24 +28,26 @@ pub(crate) fn word_separator(ch: char) -> bool {
 
 /// A letter of a cursive script, whose joined letters take no letter
 /// spacing or justification gaps between them.
-fn is_cursive_letter(script: Script, gc: GeneralCategory) -> bool {
-    matches!(
-        script,
-        Script::Arabic
-            | Script::HanifiRohingya
-            | Script::Mandaic
-            | Script::Mongolian
-            | Script::Nko
-            | Script::PhagsPa
-            | Script::Syriac
-    ) && matches!(
-        gc,
-        GeneralCategory::UppercaseLetter
-            | GeneralCategory::LowercaseLetter
-            | GeneralCategory::TitlecaseLetter
-            | GeneralCategory::ModifierLetter
-            | GeneralCategory::OtherLetter
-    )
+fn is_cursive_letter(ch: char, gc: GeneralCategory) -> bool {
+    !ch.is_ascii()
+        && matches!(
+            CodePointMapData::<Script>::new().get(ch),
+            Script::Arabic
+                | Script::HanifiRohingya
+                | Script::Mandaic
+                | Script::Mongolian
+                | Script::Nko
+                | Script::PhagsPa
+                | Script::Syriac
+        )
+        && matches!(
+            gc,
+            GeneralCategory::UppercaseLetter
+                | GeneralCategory::LowercaseLetter
+                | GeneralCategory::TitlecaseLetter
+                | GeneralCategory::ModifierLetter
+                | GeneralCategory::OtherLetter
+        )
 }
 
 pub(crate) fn build(
@@ -53,7 +55,6 @@ pub(crate) fn build(
     sat: &mut Saturation,
 ) -> (Vec<UnitSpacing>, Summaries, Vec<super::autospace::Gap>) {
     let category = CodePointMapData::<GeneralCategory>::new();
-    let script = CodePointMapData::<Script>::new();
     let mut summaries = Summaries::with_capacity(data.units.len());
     let mut previous_text = None;
     let mut gaps = Vec::new();
@@ -132,7 +133,7 @@ pub(crate) fn build(
                         ) {
                             continue;
                         }
-                        let cursive = is_cursive_letter(script.get(ch), gc);
+                        let cursive = is_cursive_letter(ch, gc);
                         // A resource-limited cluster can span source items and
                         // inline markers; ownership comes from the character,
                         // not the cluster's first shaping slice.
@@ -157,6 +158,7 @@ pub(crate) fn build(
                             box_node: data.spacing_tree.item_node(source),
                             class: super::autospace::classify(
                                 ch,
+                                gc,
                                 data.style.writing_mode,
                                 style.text_orientation,
                                 chinese[style_index],
@@ -368,7 +370,6 @@ pub(super) fn justification_metadata(
         );
     }
     let category = CodePointMapData::<GeneralCategory>::new();
-    let script = CodePointMapData::<Script>::new();
     let cuts = data.breaks.caret_cuts();
     let begin = cuts.partition_point(|c| *c < text.start);
     let end = cuts.partition_point(|c| *c < text.end);
@@ -383,7 +384,7 @@ pub(super) fn justification_metadata(
         {
             continue;
         }
-        let cursive = is_cursive_letter(script.get(ch), gc);
+        let cursive = is_cursive_letter(ch, gc);
         let kind = if cursive { Kind::Cursive } else { Kind::Text };
         if let Some((previous, previous_offset)) = last
             && !(previous == Kind::Cursive && kind == Kind::Cursive)

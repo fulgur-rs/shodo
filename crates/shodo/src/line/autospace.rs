@@ -50,11 +50,20 @@ fn conditional(ch: char, gc: GeneralCategory) -> bool {
 /// Conditional punctuation is spaced like a non-ideographic letter.
 pub(super) fn classify(
     ch: char,
+    gc: GeneralCategory,
     mode: WritingMode,
     orientation: TextOrientation,
     chinese: bool,
 ) -> Class {
-    let class = classify_character(ch, chinese);
+    // ASCII letters and digits have fixed base classes. Punctuation can
+    // still depend on the content language, even in ASCII.
+    let class = if ch.is_ascii_alphabetic() {
+        Class::Letter
+    } else if ch.is_ascii_digit() {
+        Class::Digit
+    } else {
+        classify_character(ch, gc, chinese)
+    };
     // CSS Text 4 §8.4.1 excludes non-ideographic letters and numerals
     // typeset upright in vertical text. The shaping resolver is the source
     // of the used orientation, including `mixed` and sideways writing modes.
@@ -67,8 +76,7 @@ pub(super) fn classify(
     }
 }
 
-fn classify_character(ch: char, chinese: bool) -> Class {
-    let gc = CodePointMapData::<GeneralCategory>::new().get(ch);
+fn classify_character(ch: char, gc: GeneralCategory, chinese: bool) -> Class {
     if chinese && conditional(ch, gc) {
         return Class::Letter;
     }
