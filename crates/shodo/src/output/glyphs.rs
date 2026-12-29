@@ -618,7 +618,7 @@ impl<'a> GlyphRunView<'a> {
                 1.0
             };
             let baseline = self.data().combine_geometry.baselines[paint.span]
-                + store.offset_block[gi].to_f32();
+                + store.block_offset(gi).to_f32();
             return Glyph {
                 id: store.id[gi],
                 inline_position: self.record.inline_start.to_f32()
@@ -680,15 +680,15 @@ impl<'a> GlyphRunView<'a> {
             rel
         };
         let offset = if reversed {
-            LayoutUnit::ZERO - store.offset_inline[gi]
+            LayoutUnit::ZERO - store.inline_offset(gi)
         } else {
-            store.offset_inline[gi]
+            store.inline_offset(gi)
         };
         let position = self.record.inline_start + pen + offset;
         Glyph {
             id: store.id[gi],
             inline_position: position.to_f32(),
-            block_offset: store.offset_block[gi].to_f32(),
+            block_offset: store.block_offset(gi).to_f32(),
             advance: advance.to_f32(),
             cluster: store.cluster[gi],
         }

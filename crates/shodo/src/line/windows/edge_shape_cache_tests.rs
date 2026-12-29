@@ -16,8 +16,7 @@ fn window(glyphs: usize) -> ShapedWindow {
         id: vec![0; glyphs],
         advance: vec![LayoutUnit::ZERO; glyphs],
         pen: vec![LayoutUnit::ZERO; glyphs],
-        offset_inline: vec![LayoutUnit::ZERO; glyphs],
-        offset_block: vec![LayoutUnit::ZERO; glyphs],
+        offsets: vec![[LayoutUnit::ZERO; 2]; glyphs],
         cluster: vec![0; glyphs],
         flags: vec![0; glyphs],
         ..Default::default()
@@ -195,8 +194,7 @@ fn retained_snapshot_has_len_sized_vectors_and_empty_run_capacity() {
         id: slack(1),
         advance: slack(LayoutUnit::ZERO),
         pen: slack(LayoutUnit::ZERO),
-        offset_inline: slack(LayoutUnit::ZERO),
-        offset_block: slack(LayoutUnit::ZERO),
+        offsets: slack([LayoutUnit::ZERO; 2]),
         cluster: slack(0),
         flags: slack(0),
         spacing: Some(slack(LayoutUnit::ZERO)),
@@ -213,14 +211,13 @@ fn retained_snapshot_has_len_sized_vectors_and_empty_run_capacity() {
             store.id.capacity(),
             store.advance.capacity(),
             store.pen.capacity(),
-            store.offset_inline.capacity(),
-            store.offset_block.capacity(),
+            store.offsets.capacity(),
             store.cluster.capacity(),
             store.flags.capacity(),
             store.spacing.as_ref().unwrap().capacity(),
             store.leading.as_ref().unwrap().capacity(),
         ],
-        [8; 9]
+        [8; 8]
     );
     assert_eq!(stored.1.capacity(), 0);
     assert_eq!(handle.0.id.capacity(), 64);

@@ -519,8 +519,7 @@ fn width_probe_snapshot(paragraph: &crate::Paragraph) -> String {
                 &glyphs.id,
                 &glyphs.advance,
                 &glyphs.pen,
-                &glyphs.offset_inline,
-                &glyphs.offset_block,
+                &glyphs.offsets,
                 &glyphs.cluster,
                 &glyphs.flags,
                 &glyphs.spacing,
@@ -2177,12 +2176,7 @@ fn missing_vorg_origin_cache_spans_budget_windows_but_not_inputs() {
     assert_eq!(split_calls, 4);
     let glyphs = |p: &crate::Paragraph| {
         let g = &p.data.glyphs;
-        (
-            g.id.clone(),
-            g.advance.clone(),
-            g.offset_inline.clone(),
-            g.offset_block.clone(),
-        )
+        (g.id.clone(), g.advance.clone(), g.offsets.clone())
     };
     assert_eq!(glyphs(&whole), glyphs(&split));
     assert!(whole.warnings().is_empty() && split.warnings().is_empty());
@@ -2254,8 +2248,8 @@ fn missing_vorg_uses_vmtx_top_bearing_for_vertical_origin() {
     assert_eq!(paragraph.data.runs[0].font, registered);
     assert_eq!(paragraph.data.glyphs.id[0], gid as u32);
     assert_eq!(paragraph.data.glyphs.advance[0].to_f32(), 16.0);
-    assert_eq!(paragraph.data.glyphs.offset_inline[0].to_f32(), 15.6875);
-    assert_eq!(paragraph.data.glyphs.offset_block[0].to_f32(), 8.0);
+    assert_eq!(paragraph.data.glyphs.inline_offset(0).to_f32(), 15.6875);
+    assert_eq!(paragraph.data.glyphs.block_offset(0).to_f32(), 8.0);
 }
 
 /// Shapes `text` through the missing-font path: the collection has no faces.
@@ -2305,7 +2299,7 @@ fn one_em_per_character() {
 fn combining_marks_have_zero_advance_and_an_offset() {
     let (g, _) = shape("e\u{301}x", 10.0, &Limits::default()).unwrap();
     assert_eq!(g.advance[1], LayoutUnit::ZERO);
-    assert_eq!(g.offset_inline[1].to_f32(), -5.0);
+    assert_eq!(g.inline_offset(1).to_f32(), -5.0);
     assert_eq!(g.cluster[1], 1);
     assert_eq!(g.pen[2].to_f32(), 10.0);
 }
@@ -2330,7 +2324,7 @@ fn missing_font_glyphs_are_notdef_and_runs_share_one_instance() {
     let (g, runs) = shape(&text, 1.0e6, &Limits::default()).unwrap();
     assert!(g.id.iter().all(|&id| id == 0));
     assert_eq!(g.advance[20], LayoutUnit::ZERO);
-    assert_eq!(g.offset_inline[20], LayoutUnit::ZERO);
+    assert_eq!(g.inline_offset(20), LayoutUnit::ZERO);
     assert_eq!(g.cluster[21], 23);
     // The zero-advance ZWJ does not use pen space, so the second run takes
     // one extra glyph before the pen limit.
@@ -4182,8 +4176,7 @@ fn mixed_instance_reuse_preserves_distinct_conditions_and_warning_effects() {
                 assert_eq!(cached.advance, reference.advance);
                 assert_eq!(cached.cluster, reference.cluster);
                 assert_eq!(cached.pen, reference.pen);
-                assert_eq!(cached.offset_inline, reference.offset_inline);
-                assert_eq!(cached.offset_block, reference.offset_block);
+                assert_eq!(cached.offsets, reference.offsets);
                 assert_eq!(cached.flags, reference.flags);
                 assert_eq!(cached.spacing, reference.spacing);
                 assert_eq!(cached.leading, reference.leading);
@@ -4487,9 +4480,47 @@ fn complete_short_glyph_counts_need_no_column_growth_or_trimming() {
         assert_eq!(store.id.capacity(), len);
         assert_eq!(store.advance.capacity(), len);
         assert_eq!(store.pen.capacity(), len);
-        assert_eq!(store.offset_inline.capacity(), len);
-        assert_eq!(store.offset_block.capacity(), len);
+        assert_eq!(store.offsets.capacity(), 0);
+        for _ in 0..len {
+            store.id.push(1);
+            store.push_offsets(LayoutUnit::from_raw(1), LayoutUnit::from_raw(-1));
+        }
+        assert_eq!(store.offsets.capacity(), len);
         assert_eq!(store.cluster.capacity(), len);
         assert_eq!(store.flags.capacity(), len);
     }
+}
+
+#[test]
+fn offset_columns_fill_only_gaps_before_nonzero_values() {
+    let mut store = GlyphStore::default();
+    let z = LayoutUnit::ZERO;
+    let x = LayoutUnit::from_raw(11);
+    let y = LayoutUnit::from_raw(-5);
+    for (inline, block) in [(z, z), (x, z), (z, z), (z, y), (z, z)] {
+        store.id.push(1);
+        store.push_offsets(inline, block);
+    }
+    assert_eq!(store.offsets, [[z, z], [x, z], [z, z], [z, y]]);
+    store.append_offsets(5, vec![[z, z], [x, z]]);
+    store.id.extend([1; 3]);
+    store.append_offsets(8, vec![[z, y]]);
+    store.id.push(1);
+    let offsets = (0..store.len())
+        .map(|i| (store.inline_offset(i), store.block_offset(i)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        offsets,
+        [
+            (z, z),
+            (x, z),
+            (z, z),
+            (z, y),
+            (z, z),
+            (z, z),
+            (x, z),
+            (z, z),
+            (z, y)
+        ]
+    );
 }

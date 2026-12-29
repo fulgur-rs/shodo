@@ -104,8 +104,8 @@ impl Paragraph {
                     || u.shared_cluster.is_some()
                     || range.len() != 1
                     || u.text != ((base + offset) as u32..(base + offset + 1) as u32)
-                    || d.glyphs.offset_inline[gi].to_f32() != 0.
-                    || d.glyphs.offset_block[gi].to_f32() != 0.
+                    || d.glyphs.inline_offset(gi).to_f32() != 0.
+                    || d.glyphs.block_offset(gi).to_f32() != 0.
                 {
                     return None;
                 }

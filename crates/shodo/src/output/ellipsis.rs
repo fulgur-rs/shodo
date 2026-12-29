@@ -614,8 +614,7 @@ fn append(overlay: &mut GlyphStore, store: GlyphStore, text: u32) {
     overlay.id.extend(store.id);
     overlay.advance.extend(store.advance);
     overlay.pen.extend(store.pen);
-    overlay.offset_inline.extend(store.offset_inline);
-    overlay.offset_block.extend(store.offset_block);
+    overlay.append_offsets(start, store.offsets);
     overlay.cluster.extend(std::iter::repeat_n(text, count));
     overlay.flags.extend(store.flags);
     debug_assert_eq!(overlay.len(), start + count);

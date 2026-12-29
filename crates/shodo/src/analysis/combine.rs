@@ -237,7 +237,7 @@ pub(crate) fn geometry(
             let mut relative = 0.0;
             for g in range.clone() {
                 let advance = glyphs.advance[g].to_f32();
-                let offset = glyphs.offset_inline[g].to_f32();
+                let offset = glyphs.inline_offset(g).to_f32();
                 let pen = if levels[i].is_rtl() {
                     width - relative - advance - offset
                 } else {

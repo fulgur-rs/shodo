@@ -595,8 +595,7 @@ pub(super) fn apply(line: &mut Line, sat: &mut Saturation) {
         overlay.id.extend(window.store.id);
         overlay.advance.extend(window.store.advance);
         overlay.pen.extend(window.store.pen);
-        overlay.offset_inline.extend(window.store.offset_inline);
-        overlay.offset_block.extend(window.store.offset_block);
+        overlay.append_offsets(start as usize, window.store.offsets);
         overlay.cluster.extend(window.store.cluster);
         sources.push(SourceWindow {
             shared: window.glyphs,
