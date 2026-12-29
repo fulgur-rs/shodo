@@ -147,18 +147,16 @@ fn build_logical(
     // that was still open at the previous line's end (for example after a
     // forced break inside it); that box's own index, not its parent's, is
     // where the continuation chain begins.
-    let mut chain = Vec::new();
-    let mut parent = data.units.get(units.start).and_then(|u| match &u.kind {
-        UnitKind::Close { box_index } => Some(*box_index),
-        _ => u.parent_box,
-    });
-    while let Some(b) = parent {
-        chain.push(b);
-        parent = data.boxes[b as usize].parent;
+    // Stage the innermost-first box chain in the open stack. Replace
+    // each box index with its record index as we emit from the outside in.
+    for b in super::decoration::ancestors(data, units.start) {
+        open.push((b as usize, trimmed));
     }
-    for &box_index in chain.iter().rev() {
+    open.reverse();
+    for (slot, _) in &mut open {
+        let box_index = std::mem::replace(slot, out.len()) as u32;
         let cloned = super::decoration::cloned(data, box_index);
-        let parent = open.last().map(|&(r, _)| r as u32);
+        let parent = out.len().checked_sub(1).map(|i| i as u32);
         out.push(FragmentRecord {
             kind: RecordKind::InlineBox {
                 box_index,
@@ -172,7 +170,6 @@ fn build_logical(
             inline_size: LayoutUnit::ZERO,
             level: level_at_start,
         });
-        open.push((out.len() - 1, trimmed));
         if cloned {
             pos = pos
                 + LayoutUnit::from_f32_round(
@@ -930,8 +927,7 @@ fn build_bidi(
         }
     }
     emit_starts(&mut pieces, None);
-    for b in super::decoration::chain(data, units.end)
-        .into_iter()
+    for b in super::decoration::ancestors(data, units.end)
         .filter(|b| super::decoration::cloned(data, *b))
     {
         pieces.push(Piece {
@@ -1430,4 +1426,42 @@ fn check_cloned_edges(nested: bool) {
         assert!(work <= 6 * depth);
         assert!(visits <= 2 * depth);
     }
+}
+
+#[test]
+fn logical_continuation_keeps_parent_records_when_inner_box_closes_first() {
+    use crate::{
+        LayoutContext, ParagraphBuilder,
+        limits::Limits,
+        node::{InlineEdges, TextSource},
+        style::{InlineStyle, ParagraphStyle},
+    };
+    let limits = Limits::default();
+    let fonts = crate::test_support::fonts::collection(&limits);
+    let mut builder = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+    let style = InlineStyle::default();
+    let source = TextSource::Generated { node: NodeId(4) };
+    builder
+        .open_inline(NodeId(1), &style, InlineEdges::default())
+        .open_inline(NodeId(2), &style, InlineEdges::default())
+        .push_text(source, "a")
+        .push_forced_break(NodeId(3))
+        .close_inline()
+        .push_text(source, "b")
+        .close_inline();
+    let mut cx = LayoutContext::new();
+    let paragraph = builder.build(&mut cx, &fonts).unwrap();
+    let lines = paragraph.break_all(&mut cx, &Default::default(), 1000.0, &AtomicSizes::EMPTY);
+    assert_eq!(lines.len(), 2);
+    let boxes: Vec<_> = lines[1]
+        .fragments
+        .iter()
+        .filter_map(|record| match record.kind {
+            RecordKind::InlineBox {
+                box_index, parent, ..
+            } => Some((box_index, parent)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(boxes, [(0, None), (1, Some(0))]);
 }
