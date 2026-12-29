@@ -157,7 +157,19 @@ pub(crate) fn build_units(
     base_level: u8,
     breaks: &BreakAnalysis,
 ) -> UnitList {
-    let mut units: Vec<Unit> = Vec::with_capacity(glyphs.len() + items.len());
+    // Within one text run a new unit needs both a glyph and a
+    // grapheme boundary. A glyphless run still emits one cursor.
+    // All other items need at most one additional unit each.
+    let capacity = if runs.len() == 1 {
+        glyphs
+            .len()
+            .min(breaks.graphemes.len().saturating_sub(1))
+            .max(1)
+            + (items.len() - 1)
+    } else {
+        glyphs.len() + items.len()
+    };
+    let mut units: Vec<Unit> = Vec::with_capacity(capacity);
     let mut boxes: Vec<InlineBoxInfo> = Vec::new();
     let mut stack: Vec<u32> = Vec::new();
     let mut float_count = 0u32;
@@ -261,23 +273,23 @@ pub(crate) fn build_units(
                         );
                         debug_assert_eq!(opportunity.class, breaks.at(end).class);
                         debug_assert_eq!(opportunity.min_content, breaks.at(end).min_content);
-                        for g in begin..group_end {
-                            if (inside_grapheme
-                                || units.last().is_some_and(|u| u.text.start == cluster))
-                                && let Some(last) = units.last_mut()
-                                && let UnitKind::Cluster {
-                                    run: r,
-                                    glyphs: range,
-                                    ..
-                                } = &mut last.kind
-                                && *r == run_index as u32
-                            {
-                                range.end = g + 1;
-                                last.text.end = end;
-                                last.break_after = opportunity.class;
-                                last.emergency_min_content = opportunity.min_content;
-                                continue;
-                            }
+                        // All glyphs in the group share the cluster and break.
+                        // Merge or emit the entire range in one step.
+                        if (inside_grapheme
+                            || units.last().is_some_and(|u| u.text.start == cluster))
+                            && let Some(last) = units.last_mut()
+                            && let UnitKind::Cluster {
+                                run: r,
+                                glyphs: range,
+                                ..
+                            } = &mut last.kind
+                            && *r == run_index as u32
+                        {
+                            range.end = group_end;
+                            last.text.end = end;
+                            last.break_after = opportunity.class;
+                            last.emergency_min_content = opportunity.min_content;
+                        } else {
                             let space = c == ' ';
                             units.push(Unit {
                                 trailing_space: TrailingSpace::default(),
@@ -288,7 +300,7 @@ pub(crate) fn build_units(
                                 unsafe_to_concat: false,
                                 kind: UnitKind::Cluster {
                                     run: run_index as u32,
-                                    glyphs: g..g + 1,
+                                    glyphs: begin..group_end,
                                     space,
                                 },
                                 item: index,

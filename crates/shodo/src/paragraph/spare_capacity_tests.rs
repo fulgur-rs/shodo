@@ -13,8 +13,7 @@ fn trim_releases_large_overestimates_after_coalescing() {
     assert_eq!(values.capacity(), values.len());
 }
 
-#[test]
-fn a_short_paragraph_keeps_no_spare_room() {
+fn latin_paragraph(text: &str) -> crate::Paragraph {
     let limits = Limits::default();
     let fonts = crate::test_support::fonts::collection(&limits);
     fonts
@@ -28,9 +27,23 @@ fn a_short_paragraph_keeps_no_spare_room() {
             node: NodeId(1),
             offset: 0,
         },
-        "Item 1",
+        text,
     );
-    let paragraph = builder.build(&mut LayoutContext::new(), &fonts).unwrap();
+    builder.build(&mut LayoutContext::new(), &fonts).unwrap()
+}
+
+#[test]
+fn text_items_do_not_reserve_extra_units_beyond_the_trim_threshold() {
+    let paragraph = latin_paragraph("012345678901234567890123456789");
+    let units = &paragraph.data.units;
+    assert_eq!(units.len(), 30);
+    assert!(std::mem::size_of_val(units.as_slice()) > super::TRIM_BYTES);
+    assert_eq!(units.capacity(), units.len());
+}
+
+#[test]
+fn a_short_paragraph_keeps_no_spare_room() {
+    let paragraph = latin_paragraph("Item 1");
     let data = &paragraph.data;
 
     // One style, one item and one run each sat in room grown for four.
@@ -46,4 +59,27 @@ fn a_short_paragraph_keeps_no_spare_room() {
         data.breaks.opportunities.capacity(),
         data.breaks.opportunities.len()
     );
+}
+
+#[test]
+fn combining_sequences_keep_their_entire_glyph_and_text_ranges() {
+    use crate::analysis::units::UnitKind;
+    let sequence = "x\u{301}\u{308}";
+    let paragraph = latin_paragraph(&sequence.repeat(30));
+    let data = &paragraph.data;
+    assert_eq!(data.units.len(), 30);
+    let mut next = 0;
+    for unit in &data.units {
+        let UnitKind::Cluster { glyphs, .. } = &unit.kind else {
+            panic!("expected a text cluster");
+        };
+        assert_eq!(glyphs.start, next);
+        assert!(glyphs.len() > 1);
+        assert_eq!(
+            &data.text[unit.text.start as usize..unit.text.end as usize],
+            sequence
+        );
+        next = glyphs.end;
+    }
+    assert_eq!(next as usize, data.glyphs.len());
 }
