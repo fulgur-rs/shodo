@@ -1088,6 +1088,19 @@ fn costs(cx: &LayoutContext) -> ScanCosts {
     }
 }
 
+#[test]
+fn nested_base_charge_visits_scale_with_the_paragraph() {
+    use crate::limits::ledger::take_scope_visits;
+    let counts = [8, 16, 32, 64].map(|depth| {
+        take_scope_visits();
+        let _paragraph = nested(depth, &Limits::default(), "日", &style(24.0));
+        take_scope_visits()
+    });
+    for pair in counts.windows(2) {
+        assert!(pair[1] <= pair[0] * 21 / 10, "scope visits {counts:?}");
+    }
+}
+
 /// One unbreakable nested line: the scan probes `candidate(0, i + 1)` for
 /// every unit, and every probe looks ahead to the outermost end.
 fn break_all_costs(depth: usize, reference: bool) -> ScanCosts {
@@ -2107,18 +2120,5 @@ fn exact_probes_replay_look_ahead_entries() {
         let mut cx = LayoutContext::new();
         p.break_all(&mut cx, &LineOptions::default(), 96.0, &AtomicSizes::EMPTY);
         assert_eq!(cx.ruby_memo_hits, 13 * r, "r {r}");
-    }
-}
-
-#[test]
-fn nested_base_charge_visits_scale_with_the_paragraph() {
-    use crate::limits::ledger::take_scope_visits;
-    let counts = [8, 16, 32, 64].map(|depth| {
-        take_scope_visits();
-        let _paragraph = nested(depth, &Limits::default(), "日", &style(24.0));
-        take_scope_visits()
-    });
-    for pair in counts.windows(2) {
-        assert!(pair[1] <= pair[0] * 21 / 10, "scope visits {counts:?}");
     }
 }
