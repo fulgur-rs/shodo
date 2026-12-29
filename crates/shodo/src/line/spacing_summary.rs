@@ -362,7 +362,9 @@ impl<'a> Cursor<'a> {
 #[derive(Debug, Default)]
 pub(super) struct RangeIndex {
     nodes: Vec<RangeNode>,
-    root: Option<usize>,
+    /// Span from the first through the last non-identity leaf. Empty markers
+    /// still participate in bidi grouping and can receive a replacement.
+    active: std::ops::Range<usize>,
     #[cfg(test)]
     visits: std::sync::atomic::AtomicUsize,
 }
@@ -402,6 +404,12 @@ impl RangeIndex {
             children: Vec::new(),
         }];
         for (i, level, summary) in values {
+            if summary != Summary::default() {
+                if result.active.is_empty() {
+                    result.active.start = i;
+                }
+                result.active.end = i + 1;
+            }
             let mut carry = None;
             while groups.last().unwrap().level > level {
                 let mut group = groups.pop().unwrap();
@@ -440,9 +448,15 @@ impl RangeIndex {
             }
             carry = result.balance(&group.children, group.level % 2 == 1, data);
         }
-        result.root = carry;
+        debug_assert_eq!(carry, result.root());
         crate::paragraph::trim(&mut result.nodes);
         result
+    }
+
+    // Each group emits its parent last. A singleton reuses its only child,
+    // which is already the last node. No separate root slot is needed.
+    fn root(&self) -> Option<usize> {
+        self.nodes.len().checked_sub(1)
     }
 
     fn balance(
@@ -497,9 +511,21 @@ impl RangeIndex {
         replacement: Option<(usize, Summary)>,
         data: Option<&ParagraphData>,
     ) -> Summary {
-        self.root.map_or(Summary::default(), |root| {
-            self.query_node(root, &range, replacement, data)
-        })
+        let Some(root) = self.root() else {
+            return Summary::default();
+        };
+        // Nested ruby bases can add many embedding groups around the same
+        // text. Clipping only identity leaves preserves the visual summary.
+        // A replacement may turn one of those leaves into a visible glyph.
+        if replacement.is_none() {
+            if range.end <= self.active.start || self.active.end <= range.start {
+                return Summary::default();
+            }
+            if range.start <= self.active.start && self.active.end <= range.end {
+                return self.nodes[root].summary;
+            }
+        }
+        self.query_node(root, &range, replacement, data)
     }
 
     #[cfg(test)]
@@ -654,7 +680,7 @@ impl VisualNeighbors {
         target: &std::ops::Range<usize>,
         rtl: bool,
     ) -> (Option<usize>, Option<usize>) {
-        let result = self.0.root.map_or_else(Neighbors::default, |root| {
+        let result = self.0.root().map_or_else(Neighbors::default, |root| {
             self.around_node(root, selected, target)
         });
         let pair = (
