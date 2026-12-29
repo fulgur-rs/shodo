@@ -27,6 +27,27 @@ impl Work {
         Ok(())
     }
 
+    /// Repeated probes of the same immutable pair cost the same amount.
+    /// Keep the successful charge local to one lookup. On failure replay
+    /// the field checks to preserve the exact first exceeded amount.
+    pub(super) fn repeated(
+        pair: Pair<'_>,
+        limit: Option<u64>,
+    ) -> impl FnMut(&mut Self) -> Result<(), LimitExceeded> {
+        let mut charge = None;
+        move |work| {
+            if let Some(amount) = charge
+                && work.add(amount, limit).is_ok()
+            {
+                return Ok(());
+            }
+            let before = work.0;
+            work.reserve(pair, limit)?;
+            charge = Some(work.0 - before);
+            Ok(())
+        }
+    }
+
     pub(super) fn reserve(
         &mut self,
         pair: Pair<'_>,

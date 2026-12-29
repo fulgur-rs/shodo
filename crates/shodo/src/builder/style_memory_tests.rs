@@ -73,6 +73,37 @@ fn style_work_exact_boundary_is_terminal_and_survives_builder_clone() {
 }
 
 #[test]
+fn repeated_style_work_reports_the_exact_failing_field() {
+    let paragraph = ParagraphStyle::default();
+    let normal = InlineStyle {
+        font_families: vec![
+            FontFamily::Named("alpha".into()),
+            FontFamily::Named("beta".into()),
+        ],
+        ..Default::default()
+    };
+    let first = InlineStyle {
+        lang: Some("ja".into()),
+        font_families: vec![FontFamily::Named("gamma".into())],
+        ..Default::default()
+    };
+    for limit in 25..=320 {
+        let limits = Limits {
+            max_style_work: Some(limit),
+            ..Default::default()
+        };
+        let mut builder = ParagraphBuilder::new(&paragraph, &limits);
+        let mut reference = builder.style_work.clone();
+        let pair = (&normal, Some(&first));
+        // Two hint comparisons and the key, charged field by field.
+        let expected = (0..3).try_for_each(|_| reference.reserve(pair, Some(limit)));
+        let index = builder.intern_styles(pair.0, pair.1);
+        assert_eq!(builder.error(), expected.err(), "limit {limit}");
+        assert_eq!(index, expected.ok().map(|_| 1), "limit {limit}");
+    }
+}
+
+#[test]
 fn style_work_charges_last_hit_hash_bucket_and_each_collision_candidate() {
     let a = InlineStyle {
         font_size: 20.0,
