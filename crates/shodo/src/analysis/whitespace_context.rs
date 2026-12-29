@@ -4,7 +4,7 @@
 
 use crate::builder::RawItem;
 use crate::style::{InlineStyle, WhiteSpaceCollapse};
-use icu_properties::{CodePointMapData, CodePointSetData, props};
+use icu_properties::{CodePointMapData, props};
 
 #[cfg(test)]
 std::thread_local! {
@@ -29,11 +29,8 @@ const LEFT_WIDE: u8 = 16;
 const LEFT_ZWSP: u8 = 32;
 
 pub(super) fn ignorable(c: char) -> bool {
-    // The first Default_Ignorable_Code_Point is U+00AD; ASCII text, which is
-    // most text, skips the table lookup.
-    c >= '\u{AD}'
-        && c != '\u{200B}'
-        && CodePointSetData::new::<props::DefaultIgnorableCodePoint>().contains(c)
+    // ZWSP participates in segment-break removal.
+    c != '\u{200B}' && crate::unicode::default_ignorable(c)
 }
 
 fn wide(c: char) -> bool {

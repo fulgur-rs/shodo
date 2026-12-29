@@ -181,6 +181,7 @@ mod shape;
 mod sorted;
 #[cfg(test)]
 mod test_support;
+mod unicode;
 
 pub use analysis::breaks::{LineBreakContext, LineBreakOverride, SoftBreakOpportunity};
 pub use analysis::first_letter::first_letter_range;

@@ -4,6 +4,7 @@ use super::{BlobCharge, FontCollection, FontData, FontFaceDescriptor, FontId, La
 #[cfg(test)]
 use crate::limits::{LimitKind, Limits};
 use crate::style::{FontFamily, FontStyle, FontSynthesis, FontVariation, GenericFamily};
+use crate::unicode::default_ignorable as ignored;
 use fontique::{FontInfo, SourceId, SourceInfo, SourceKind};
 use skrifa::{FontRef, MetadataProvider};
 
@@ -1213,10 +1214,6 @@ fn intrinsic_descriptor(info: &FontInfo, family: String) -> super::RegisteredDes
         }
     }
     super::RegisteredDescriptor::new(descriptor)
-}
-fn ignored(ch: char) -> bool {
-    icu_properties::CodePointSetData::new::<icu_properties::props::DefaultIgnorableCodePoint>()
-        .contains(ch)
 }
 fn cluster_chars(cluster: &str) -> impl DoubleEndedIterator<Item = char> {
     let chars = cluster.chars();
