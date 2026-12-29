@@ -2724,3 +2724,23 @@ fn atomic_reading_rests_on_an_atomic_base_without_its_strut() {
     assert_eq!(reading, baseline - 50.0, "boxes touch");
     assert_eq!(baseline, 100.0, "the reading box's top is the line top");
 }
+
+#[test]
+fn wrapped_ruby_ellipsis_preserves_the_full_base_range() {
+    let p = build(many_column_pair(64));
+    let ruby = &p.data.ruby.containers[0];
+    let mut cx = LayoutContext::new();
+    let mut lines = p.break_all(&mut cx, &Default::default(), 96.0, &AtomicSizes::EMPTY);
+    assert!(lines.len() > 1);
+    assert_eq!(
+        ruby.base_text_range(),
+        ruby.columns
+            .iter()
+            .map(|c| c.text.clone())
+            .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+    );
+    for line in &mut lines {
+        assert!(line.truncate_with_block_ellipsis(&mut cx, 200.0).is_some());
+        assert!(line.ruby_annotations().next().is_some());
+    }
+}
