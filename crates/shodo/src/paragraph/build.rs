@@ -143,14 +143,20 @@ impl Paragraph {
             edge_basis,
             ..
         } = b;
+        let checkpoint = warnings.checkpoint();
         for s in &mut styles {
             s.font_size = sanitize::font_size(s.font_size, &mut warnings);
             sanitize::style(s, &mut warnings);
         }
-        // The root inline box's interned style (index 0) is the one layout
-        // reads; keep the stored paragraph style consistent with it.
+        // Ordinary builders start with two copies of the same root. Sanitizing
+        // a value always warns, including when the sink suppresses the warning.
+        // Ruby annotations import a separate style table.
         if let Some(root) = styles.first() {
-            style.root = root.clone();
+            if ruby_annotation || !checkpoint.unchanged(&warnings) {
+                style.root = root.clone();
+            } else {
+                debug_assert!(crate::builder::same_inline(root, &style.root));
+            }
         }
         let has_percent_edges =
             sanitize::items(&mut items, &mut first_line_edges, edge_basis, &mut warnings);
