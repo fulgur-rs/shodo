@@ -250,3 +250,33 @@ fn internal_driver_preserves_float_block_forced_and_saturated_offsets() {
         }
     }
 }
+
+#[test]
+fn break_all_into_appends_independent_paragraphs_and_reuses_capacity() {
+    let p = paragraph();
+    let other = paragraph();
+    let mut cx = LayoutContext::new();
+    let options = LineOptions::default();
+    let a = &AtomicSizes::EMPTY;
+    let mut buffer = Vec::new();
+    let first = p.break_all_into(&mut cx, &options, 30., a, &mut buffer);
+    assert!(first.len() > 1);
+    let n = first.len();
+    let saved = first[0].clone();
+    let expected = other.break_all(&mut cx, &options, 45., a);
+    let appended = other.break_all_into(&mut cx, &options, 45., a, &mut buffer);
+    assert_eq!(appended.len(), expected.len());
+    for (got, line) in appended.iter().zip(&expected) {
+        assert_eq!(got.break_token(), line.break_token());
+        assert_eq!(got.block_offset(), line.block_offset());
+        assert_eq!(got.inline_size(), line.inline_size());
+        assert_eq!(got.text_range(), line.text_range());
+    }
+    assert_eq!(buffer.len(), n + expected.len());
+    assert_eq!(buffer[0].break_token(), saved.break_token());
+    let capacity = buffer.capacity();
+    buffer.clear();
+    let again = p.break_all_into(&mut cx, &options, 30., a, &mut buffer);
+    assert_eq!(again[0].break_token(), saved.break_token());
+    assert_eq!(capacity, buffer.capacity());
+}

@@ -51,6 +51,38 @@ impl Paragraph {
         self.break_all_with_optional_grapheme_limit(cx, options, width, None, atomics)
     }
 
+    /// Append the lines of [`Self::break_all`] to caller-owned storage.
+    ///
+    /// Returns only the newly appended lines. Earlier lines retain their
+    /// positions and slice offsets. Call [`Vec::clear`] between paragraphs
+    /// to reuse capacity when processing one paragraph at a time. The
+    /// returned slice borrows the vector, so finish using it before the
+    /// next append. Clone individual lines to keep them across a clear.
+    ///
+    /// This reuses the outer vector only. For page retries or early exit,
+    /// continue using [`Self::next_line`] and push accepted lines yourself.
+    pub fn break_all_into<'a>(
+        &self,
+        cx: &mut LayoutContext,
+        options: &LineOptions,
+        width: f32,
+        atomics: &AtomicSizes,
+        lines: &'a mut Vec<Line>,
+    ) -> &'a [Line] {
+        let start = lines.len();
+        lines.extend(self.fixed_width_lines(
+            cx,
+            options,
+            width,
+            None,
+            atomics,
+            Retention::LastLine,
+        ));
+        let appended = &mut lines[start..];
+        add_slice_offsets(appended);
+        appended
+    }
+
     /// Maximum advance of the lines produced by greedy layout at `width`.
     ///
     /// A line's advance is [`Line::inline_size`] minus [`Line::hang_start`]
