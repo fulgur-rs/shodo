@@ -187,12 +187,16 @@ impl std::hash::Hasher for PreHashed {
     }
 }
 
-fn query_hash(query: &FontQuery) -> foldhash::fast::FoldHasher<'static> {
+fn query_hash(query: &FontQuery) -> impl std::hash::Hasher + Clone {
     use std::hash::Hash;
     // f32 equality treats -0.0 == 0.0; hash them identically.
     let bits = |x: f32| if x == 0.0 { 0 } else { x.to_bits() };
-    // Deterministic seed: keys are hashed only to index a bounded, self-
-    // verifying cache, so DoS resistance is not needed.
+    // This bounded cache always verifies the full key. Its thread-local
+    // front uses the high byte of a 64-bit hash. FxHasher is word-sized,
+    // so keep a full-width hash on 32-bit targets.
+    #[cfg(target_pointer_width = "64")]
+    let mut h = rustc_hash::FxHasher::default();
+    #[cfg(not(target_pointer_width = "64"))]
     let mut h = std::hash::BuildHasher::build_hasher(&foldhash::fast::FixedState::default());
     query.families.len().hash(&mut h);
     for family in &query.families {
@@ -221,12 +225,8 @@ struct KeyHashes {
     entry: u64,
 }
 
-fn finish_key(
-    mut h: foldhash::fast::FoldHasher<'static>,
-    script: [u8; 4],
-    cluster: &str,
-) -> KeyHashes {
-    use std::hash::{Hash, Hasher};
+fn finish_key(mut h: impl std::hash::Hasher, script: [u8; 4], cluster: &str) -> KeyHashes {
+    use std::hash::Hash;
     #[cfg(test)]
     work_tests::record_hash(cluster.len());
     script.hash(&mut h);

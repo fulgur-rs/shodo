@@ -1137,6 +1137,18 @@ fn the_thread_cache_keeps_no_more_entries_of_a_collection_than_its_cap() {
 }
 
 #[test]
+fn cluster_hashes_use_the_high_byte_for_thread_cache_slots() {
+    let query = FontQuery::default();
+    let prefix = query_hash(&query);
+    let mut slots = [false; 256];
+    for c in 'a'..='z' {
+        let key = finish_key(prefix.clone(), query.script, &c.to_string());
+        slots[(key.entry >> 56) as usize] = true;
+    }
+    assert!(slots.iter().filter(|&&occupied| occupied).count() > 1);
+}
+
+#[test]
 fn two_clusters_colliding_in_the_thread_cache_stay_local() {
     let (fonts, query) = web_fonts(2);
     let query = query.normalized();
