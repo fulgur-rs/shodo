@@ -758,6 +758,20 @@ fn line_clusters(clusters: &[u32], units: usize, start: usize, end: usize) -> &[
     &clusters[cut(start)..cut(end)]
 }
 
+/// Overlay glyphs and their source units are both in logical order.
+/// Equal offsets belong to the last matching unit, as in window measurement.
+fn owned_glyphs(clusters: &[u32], cursor: &mut usize, next: Option<u32>) -> std::ops::Range<usize> {
+    let start = *cursor;
+    if let Some(limit) = next {
+        while *cursor < clusters.len() && clusters[*cursor] < limit {
+            *cursor += 1;
+        }
+    } else {
+        *cursor = clusters.len();
+    }
+    start..*cursor
+}
+
 /// Build pens once after tracking and justification, from the final advances.
 pub(super) fn positions(
     data: &ParagraphData,
@@ -829,23 +843,12 @@ pub(super) fn positions(
     // Reconcile each owned cluster against the unit contributions produced by
     // the same window. Several source slices can share one actual glyph.
     for window in &mut scan.overlays {
-        let owners: Vec<_> = clusters
-            .iter()
-            .map(|&i| i as usize)
-            .filter(|i| {
-                window.text.start <= data.units[*i].text.start
-                    && data.units[*i].text.start < window.text.end
-            })
-            .collect();
+        let offset = |&i: &u32| data.units[i as usize].text.start;
+        let begin = clusters.partition_point(|i| offset(i) < window.text.start);
+        let end = clusters.partition_point(|i| offset(i) < window.text.end);
+        let owners = &clusters[begin..end];
         if owners.is_empty() {
             continue;
-        }
-        let mut by_unit = vec![Vec::new(); owners.len()];
-        for (g, text) in window.store.cluster.iter().enumerate() {
-            let owner = owners
-                .partition_point(|i| data.units[*i].text.start <= *text)
-                .saturating_sub(1);
-            by_unit[owner].push(g);
         }
         let mut extra = window
             .store
@@ -859,30 +862,34 @@ pub(super) fn positions(
             .leading
             .take()
             .unwrap_or_else(|| vec![LayoutUnit::ZERO; window.store.len()]);
-        let mut previous = None;
-        for (owner, gs) in by_unit.iter().enumerate() {
-            let index = owners[owner];
-            if let Some(&last) = gs.last() {
-                previous = Some(last);
-            }
-            let Some(last) = previous else {
+        let mut cursor = 0;
+        for (owner, &index) in owners.iter().enumerate() {
+            let index = index as usize;
+            let next = owners.get(owner + 1).map(offset);
+            let gs = owned_glyphs(&window.store.cluster, &mut cursor, next);
+            // An empty continuation contributes to the preceding glyph.
+            let Some(last) = cursor.checked_sub(1) else {
                 continue;
             };
-            let natural = gs.iter().fold(LayoutUnit::ZERO, |p, g| {
-                p.add(window.store.advance[*g], sat)
-            });
-            let allocated = gs
+            let natural = window.store.advance[gs.clone()]
                 .iter()
-                .fold(LayoutUnit::ZERO, |p, g| p.add(extra[*g], sat));
+                .fold(LayoutUnit::ZERO, |p, &a| p.add(a, sat));
+            let allocated = extra[gs.clone()]
+                .iter()
+                .fold(LayoutUnit::ZERO, |p, &a| p.add(a, sat));
             extra[last] = extra[last].add(
                 scan.widths[index - start]
                     .sub(natural, sat)
                     .sub(allocated, sat),
                 sat,
             );
-            let cluster = window.store.cluster[last];
-            let first = window.store.cluster[..=last].partition_point(|c| *c < cluster);
-            for value in &mut before[gs.first().copied().unwrap_or(first)..=last] {
+            let first = if gs.is_empty() {
+                let cluster = window.store.cluster[last];
+                window.store.cluster[..=last].partition_point(|c| *c < cluster)
+            } else {
+                gs.start
+            };
+            for value in &mut before[first..=last] {
                 *value = value.add(leading.map_or(LayoutUnit::ZERO, |v| v[index - start]), sat);
             }
         }
