@@ -1,5 +1,9 @@
 //! Contextual script resolution using Unicode script extensions and brackets.
-use icu_properties::{props::Script, script::ScriptWithExtensions};
+use icu_properties::{
+    CodePointMapData,
+    props::{BidiMirroringGlyph, BidiPairedBracketType, Script},
+    script::ScriptWithExtensions,
+};
 use std::collections::BTreeMap;
 use unicode_bidi::{BidiDataSource, HardcodedBidiData};
 
@@ -21,7 +25,17 @@ fn ascii_script(c: char) -> Option<Script> {
 
 /// The only ASCII characters with a matched opening bracket are `()[]{}`.
 fn matched_bracket(c: char) -> Option<unicode_bidi::data_source::BidiMatchedOpeningBracket> {
-    if c.is_ascii() && !matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
+    // unicode-bidi scans the pair table. Rule out non-brackets with ICU,
+    // keeping unicode-bidi's canonical opening character for actual pairs.
+    if c.is_ascii() {
+        if !matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
+            return None;
+        }
+    } else if CodePointMapData::<BidiMirroringGlyph>::new()
+        .get(c)
+        .paired_bracket_type
+        == BidiPairedBracketType::None
+    {
         return None;
     }
     HardcodedBidiData.bidi_matched_opening_bracket(c)
@@ -88,11 +102,11 @@ pub(super) fn resolve(scalars: &[super::itemize::Scalar]) -> Vec<Script> {
 }
 
 #[cfg(test)]
-mod ascii_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn ascii_shortcuts_match_the_property_tables() {
+    fn ascii_scripts_match_the_property_tables() {
         let data = ScriptWithExtensions::new();
         for c in '\0'..='\u{7f}' {
             assert_eq!(
@@ -100,6 +114,13 @@ mod ascii_tests {
                 Some(data.get_script_val(c)),
                 "script {c:?}"
             );
+        }
+        assert_eq!(ascii_script('あ'), None);
+    }
+
+    #[test]
+    fn bracket_filter_matches_unicode_bidi_for_every_scalar() {
+        for c in char::MIN..=char::MAX {
             let expected = HardcodedBidiData
                 .bidi_matched_opening_bracket(c)
                 .map(|b| (b.opening, b.is_open));
@@ -109,6 +130,5 @@ mod ascii_tests {
                 "bracket {c:?}"
             );
         }
-        assert_eq!(ascii_script('\u{3042}'), None);
     }
 }
