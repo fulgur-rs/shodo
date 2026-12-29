@@ -43,10 +43,7 @@ fn matched_bracket(c: char) -> Option<unicode_bidi::data_source::BidiMatchedOpen
 
 pub(super) fn resolve(scalars: &[super::itemize::Scalar]) -> Vec<Script> {
     let data = ScriptWithExtensions::new();
-    let mut scripts: Vec<_> = scalars
-        .iter()
-        .map(|s| ascii_script(s.c).unwrap_or_else(|| data.get_script_val(s.c)))
-        .collect();
+    let mut scripts = Vec::with_capacity(scalars.len());
     let permits = |c, script| {
         let ext = data.get_script_extensions_val(c);
         !ext.iter().any(|s| !neutral(s)) || ext.contains(&script)
@@ -56,9 +53,11 @@ pub(super) fn resolve(scalars: &[super::itemize::Scalar]) -> Vec<Script> {
     let mut openings = Vec::new();
     let mut by_class: BTreeMap<char, Vec<usize>> = BTreeMap::new();
     let mut last = Script::Common;
+    let mut unresolved_end = 0;
     for (i, c) in scalars.iter().map(|s| s.c).enumerate() {
-        if neutral(scripts[i]) && permits(c, last) {
-            scripts[i] = last;
+        let mut script = ascii_script(c).unwrap_or_else(|| data.get_script_val(c));
+        if neutral(script) && permits(c, last) {
+            script = last;
         }
         if let Some(bracket) = matched_bracket(c) {
             if bracket.is_open {
@@ -74,19 +73,26 @@ pub(super) fn resolve(scalars: &[super::itemize::Scalar]) -> Vec<Script> {
             {
                 let opening_script = scripts[openings[at].1];
                 if !neutral(opening_script) {
-                    scripts[i] = opening_script;
+                    script = opening_script;
                 }
                 for (class, _) in openings.drain(at..) {
                     by_class.get_mut(&class).expect("indexed opening").pop();
                 }
             }
         }
-        if !neutral(scripts[i]) {
-            last = scripts[i];
+        if neutral(script) {
+            unresolved_end = i + 1;
+        } else {
+            last = script;
         }
+        scripts.push(script);
     }
-    last = Script::Latin;
-    for i in (0..scripts.len()).rev() {
+    // The resolved suffix only supplies its first script to the backward pass.
+    last = scripts
+        .get(unresolved_end)
+        .copied()
+        .unwrap_or(Script::Latin);
+    for i in (0..unresolved_end).rev() {
         if neutral(scripts[i]) {
             let c = scalars[i].c;
             let ext = data.get_script_extensions_val(c);
@@ -104,6 +110,44 @@ pub(super) fn resolve(scalars: &[super::itemize::Scalar]) -> Vec<Script> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unresolved_scripts_use_the_immediate_suffix_or_latin_at_end() {
+        let resolve_text = |text: &str| {
+            let scalars: Vec<_> = text
+                .char_indices()
+                .map(|(offset, c)| crate::analysis::itemize::Scalar {
+                    c,
+                    offset: offset as u32,
+                    end: (offset + c.len_utf8()) as u32,
+                    item: 0,
+                    grapheme_start: true,
+                })
+                .collect();
+            resolve(&scalars)
+        };
+        assert!(resolve_text("").is_empty());
+        assert_eq!(resolve_text("..."), [Script::Latin; 3]);
+        assert_eq!(
+            resolve_text("..あA"),
+            [
+                Script::Hiragana,
+                Script::Hiragana,
+                Script::Hiragana,
+                Script::Latin
+            ]
+        );
+        // The prolonged sound mark cannot inherit Latin on its left.
+        assert_eq!(
+            resolve_text("AーアB"),
+            [
+                Script::Latin,
+                Script::Katakana,
+                Script::Katakana,
+                Script::Latin
+            ]
+        );
+    }
 
     #[test]
     fn ascii_scripts_match_the_property_tables() {
