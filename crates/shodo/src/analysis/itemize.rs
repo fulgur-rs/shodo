@@ -1,6 +1,6 @@
 //! Script, style, bidi and grapheme font selection across transparent nodes.
 use super::bidi::BidiAnalysis;
-use super::{ItemKind, whitespace::Processed};
+use super::{Item, ItemKind, whitespace::Processed};
 use crate::font::{FontCluster, FontCollection, FontMatch, FontQuery};
 use crate::limits::{LimitExceeded, Limits};
 use crate::style::{FontFamily, FontStyle, InlineStyle, identity::shaping_compatible};
@@ -237,6 +237,16 @@ fn font_selector<'a>(
     }
 }
 
+// Inline edges can only split shaping at the ends of this one text item.
+// Keep its processed index for scalar ownership and limit accounting.
+fn single_text(items: &[Item]) -> Option<(usize, &Item)> {
+    let mut iter = items.iter().enumerate();
+    let (index, item) = iter.find(|(_, item)| !matches!(item.kind, ItemKind::OpenInline { .. }))?;
+    (matches!(item.kind, ItemKind::Text)
+        && iter.all(|(_, item)| matches!(item.kind, ItemKind::CloseInline)))
+    .then_some((index, item))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn itemize(
     input: &Processed,
@@ -250,10 +260,9 @@ pub(crate) fn itemize(
     ledger: &mut crate::limits::ledger::LimitsLedger,
 ) -> Result<Vec<ShapeItem>, LimitExceeded> {
     let starts = breaks.typographic_starts();
-    if let [item] = input.items.as_slice()
-        && matches!(item.kind, ItemKind::Text)
-        && mode == crate::geometry::WritingMode::HorizontalTb
+    if mode == crate::geometry::WritingMode::HorizontalTb
         && combined.is_empty()
+        && let Some((index, item)) = single_text(&input.items)
         && item.text == (0..input.text.len() as u32)
     {
         let style = &styles[item.style as usize];
@@ -263,7 +272,7 @@ pub(crate) fn itemize(
         {
             return ascii::runs(
                 &input.text,
-                item.style,
+                (index, item),
                 &font_query(style),
                 bidi,
                 fonts,
@@ -280,7 +289,7 @@ pub(crate) fn itemize(
             return single::runs(
                 &input.text,
                 &breaks.graphemes,
-                item.style,
+                (index, item),
                 &font_query(style),
                 bidi,
                 fonts,
