@@ -245,9 +245,26 @@ struct ProjectionSpan {
     original: Range<u32>,
     projected: Range<u32>,
 }
+// The common identity mapping has one span regardless of style count.
+enum ProjectionSpans {
+    Identity(ProjectionSpan),
+    Mapped(Vec<ProjectionSpan>),
+}
+
+impl std::ops::Deref for ProjectionSpans {
+    type Target = [ProjectionSpan];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Identity(span) => std::slice::from_ref(span),
+            Self::Mapped(spans) => spans,
+        }
+    }
+}
+
 struct Projection<'a> {
     text: Cow<'a, str>,
-    spans: Vec<ProjectionSpan>,
+    spans: ProjectionSpans,
     authored_bidi_controls: Vec<u32>,
 }
 impl<'a> Projection<'a> {
@@ -275,12 +292,12 @@ impl<'a> Projection<'a> {
             return Self {
                 text: Cow::Borrowed(&input.text),
                 spans: if covered == 0 {
-                    Vec::new()
+                    ProjectionSpans::Mapped(Vec::new())
                 } else {
-                    vec![ProjectionSpan {
+                    ProjectionSpans::Identity(ProjectionSpan {
                         original: 0..covered,
                         projected: 0..covered,
-                    }]
+                    })
                 },
                 authored_bidi_controls: Vec::new(),
             };
@@ -324,12 +341,15 @@ impl<'a> Projection<'a> {
         }
         Self {
             text: Cow::Owned(text),
-            spans,
+            spans: ProjectionSpans::Mapped(spans),
             authored_bidi_controls,
         }
     }
     // A break before a transparent marker belongs to the preceding content.
     fn upstream(&self, offset: usize) -> u32 {
+        if matches!(self.spans, ProjectionSpans::Identity(_)) {
+            return offset as u32;
+        }
         let index = self
             .spans
             .partition_point(|s| s.projected.end < offset as u32);
@@ -338,6 +358,9 @@ impl<'a> Projection<'a> {
     /// `upstream` for ascending offsets: `cursor` is the span index of the
     /// previous call (start at 0). Projected ends strictly ascend.
     fn upstream_from(&self, cursor: &mut usize, offset: usize) -> u32 {
+        if matches!(self.spans, ProjectionSpans::Identity(_)) {
+            return offset as u32;
+        }
         while self
             .spans
             .get(*cursor)
