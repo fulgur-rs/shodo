@@ -7,78 +7,20 @@ use crate::ruby::builder::{Boundary, RubyInput};
 pub(crate) type ScopeId = usize;
 pub(crate) type FrameId = usize;
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Cost {
-    text: u64,
-    items: u64,
-    shape_items: u64,
-    styles: u64,
-    style_bytes: u64,
-    mapping_bytes: u64,
-    analysis_bytes: u64,
-    decoration_work: u64,
-    glyphs: u64,
-    cut_work: u64,
-}
-
-impl Cost {
-    pub(crate) fn get(self, kind: LimitKind) -> u64 {
-        match kind {
-            LimitKind::TextBytes => self.text,
-            LimitKind::Items => self.items,
-            LimitKind::Styles => self.styles,
-            LimitKind::StyleBytes => self.style_bytes,
-            LimitKind::MappingBytes => self.mapping_bytes,
-            LimitKind::AnalysisBytes => self.analysis_bytes,
-            LimitKind::DecorationWork => self.decoration_work,
-            LimitKind::ShapedGlyphs => self.glyphs,
-            LimitKind::RubyCutWork => self.cut_work,
-            _ => 0,
-        }
-    }
-    pub(crate) fn add(&mut self, kind: LimitKind, amount: u64) {
-        let value = match kind {
-            LimitKind::TextBytes => &mut self.text,
-            LimitKind::Items => &mut self.items,
-            LimitKind::Styles => &mut self.styles,
-            LimitKind::StyleBytes => &mut self.style_bytes,
-            LimitKind::MappingBytes => &mut self.mapping_bytes,
-            LimitKind::AnalysisBytes => &mut self.analysis_bytes,
-            LimitKind::DecorationWork => &mut self.decoration_work,
-            LimitKind::ShapedGlyphs => &mut self.glyphs,
-            LimitKind::RubyCutWork => &mut self.cut_work,
-            _ => return,
-        };
-        *value = value.saturating_add(amount);
-    }
-
-    pub(crate) fn add_shape_items(&mut self, amount: u64) {
-        self.shape_items = self.shape_items.saturating_add(amount);
-    }
-
-    pub(crate) fn shape_items(self) -> u64 {
-        self.shape_items
-    }
-}
-
-pub(crate) fn limit(limits: &Limits, kind: LimitKind) -> Option<u64> {
-    match kind {
-        LimitKind::TextBytes => limits.max_text_bytes,
-        LimitKind::Items => limits.max_items,
-        LimitKind::Styles => limits.max_styles,
-        LimitKind::StyleBytes => limits.max_style_bytes,
-        LimitKind::MappingBytes => limits.max_mapping_bytes,
-        LimitKind::AnalysisBytes => limits.max_analysis_bytes,
-        LimitKind::DecorationWork => limits.max_decoration_work,
-        LimitKind::ShapedGlyphs => limits.max_shaped_glyphs,
-        LimitKind::RubyCutWork => limits.max_ruby_cut_work,
-        _ => None,
-    }
-}
+#[path = "ledger_cost.rs"]
+mod cost;
+use cost::Cost;
 
 struct Scope {
-    limits: Limits,
+    caps: Cost,
+    max_shaped_glyphs: Option<u64>,
+    max_shaping_run_bytes: u64,
     spent: Cost,
+    // Until the first flush, inclusive charges stay at their owner.
+    // Direct charges are always recorded in spent.
+    pending_chain: Cost,
+    pending_local: Cost,
+    is_paragraph: bool,
     parent: Option<ScopeId>,
     transient_text: u64,
     snapshot: Option<usize>,
@@ -122,29 +64,6 @@ struct Charge {
     reach: Reach,
 }
 
-impl Charge {
-    fn check(self, scope: &Scope) -> Result<(), LimitExceeded> {
-        let used = if self.shape_items {
-            scope.spent.shape_items()
-        } else {
-            scope.spent.get(self.kind)
-        };
-        Limits::check(
-            limit(&scope.limits, self.kind),
-            self.kind,
-            used.saturating_add(self.amount),
-        )
-    }
-
-    fn add_to(self, cost: &mut Cost) {
-        if self.shape_items {
-            cost.add_shape_items(self.amount);
-        } else {
-            cost.add(self.kind, self.amount);
-        }
-    }
-}
-
 struct Snapshot {
     owner: ScopeId,
     previous: Cost,
@@ -165,6 +84,9 @@ pub(crate) struct Capture(Vec<(ScopeId, Cost)>);
 /// A single owner-indexed admission ledger; paragraph frames contain no budgets.
 pub(crate) struct LimitsLedger {
     scopes: Vec<Scope>,
+    // Some only while we can defer ancestor updates. With no ruby
+    // inputs there is only one scope and no benefit to deferring.
+    room: Option<Cost>,
     frames: Vec<Frame>,
     frame: FrameId,
     journal: Vec<Charge>,
@@ -216,11 +138,23 @@ impl PreflightOps {
 
 #[cfg(test)]
 std::thread_local! {
+    static SCOPE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static PREFLIGHT_OPS: std::cell::RefCell<Vec<PreflightOps>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// Tests that inspect `PREFLIGHT_OPS` enable recording explicitly.
     pub(crate) static PREFLIGHT_OPS_ENABLED: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_scope_visits() -> usize {
+    SCOPE_VISITS.replace(0)
+}
+
+#[inline]
+fn visit_scope() {
+    #[cfg(test)]
+    SCOPE_VISITS.set(SCOPE_VISITS.get() + 1);
 }
 
 impl LimitsLedger {
@@ -238,6 +172,7 @@ impl LimitsLedger {
         };
         let mut result = Self {
             scopes: Vec::with_capacity(scopes),
+            room: (!inputs.is_empty()).then(|| Cost::caps(limits)),
             frames: Vec::with_capacity(frames),
             frame: 0,
             journal: Vec::new(),
@@ -253,8 +188,25 @@ impl LimitsLedger {
 
     pub(crate) fn add_scope(&mut self, limits: &Limits, parent: Option<ScopeId>) -> ScopeId {
         let id = self.scopes.len();
+        // While glyphs are deferred, remaining_glyphs uses the root as
+        // the tightest window. A different cap needs the exact chain.
+        if self.room.is_some()
+            && let Some(root) = self.scopes.first()
+            && (parent.is_none() || root.max_shaped_glyphs != limits.max_shaped_glyphs)
+        {
+            self.flush();
+        }
+        let caps = Cost::caps(limits);
+        if let Some(room) = &mut self.room {
+            room.include(caps);
+        }
         self.scopes.push(Scope {
-            limits: limits.clone(),
+            caps,
+            max_shaped_glyphs: limits.max_shaped_glyphs,
+            max_shaping_run_bytes: limits.max_shaping_run_bytes.unwrap_or(u64::MAX),
+            pending_chain: Cost::default(),
+            pending_local: Cost::default(),
+            is_paragraph: false,
             spent: Cost::default(),
             parent,
             transient_text: 0,
@@ -264,6 +216,7 @@ impl LimitsLedger {
     }
 
     fn add_frame(&mut self, paragraph: ScopeId, inputs: &[RubyInput]) -> FrameId {
+        self.scopes[paragraph].is_paragraph = true;
         let mut bases = Vec::new();
         let mut local = Vec::new();
         for input in inputs {
@@ -333,28 +286,95 @@ impl LimitsLedger {
     }
 
     #[cfg(test)]
-    pub(crate) fn used(&self, scope: ScopeId, kind: LimitKind) -> u64 {
+    pub(crate) fn used(&mut self, scope: ScopeId, kind: LimitKind) -> u64 {
+        self.flush();
         self.scopes[scope].spent.get(kind)
     }
 
     pub(crate) fn check_scope(
-        &self,
+        &mut self,
         owner: ScopeId,
         kind: LimitKind,
         amount: u64,
     ) -> Result<(), LimitExceeded> {
-        self.check_charge(Charge {
+        let charge = Charge {
             owner,
             kind,
             amount,
             shape_items: false,
             reach: Reach::Chain,
-        })
+        };
+        if self.admit(charge, false) {
+            return Ok(());
+        }
+        self.check_charge(charge)
+    }
+
+    /// Every charge consumes at most its amount at any single scope. Taking
+    /// the minimum on scope creation and subtracting every accepted amount
+    /// therefore gives a lower bound on the room left at *every* owner.
+    /// A tight bound can only send us to the exact owner-first check.
+    fn admit(&mut self, charge: Charge, commit: bool) -> bool {
+        let Some(room) = &mut self.room else {
+            return false;
+        };
+        if charge.kind == LimitKind::ShapedGlyphs && !matches!(charge.reach, Reach::Chain) {
+            self.flush();
+            return false;
+        }
+        let Some(remaining) = room.remaining(charge) else {
+            self.flush();
+            return false;
+        };
+        if charge.amount > *remaining {
+            self.flush();
+            return false;
+        }
+        visit_scope();
+        if commit {
+            *remaining -= charge.amount;
+            // capture() always flushes first. Replay exclusions before
+            // capture are discarded, so no omission journal is needed here.
+            let scope = &mut self.scopes[charge.owner];
+            charge.add_to(match charge.reach {
+                Reach::Chain => &mut scope.pending_chain,
+                Reach::Local => &mut scope.pending_local,
+                Reach::Direct => &mut scope.spent,
+            });
+        }
+        true
+    }
+
+    /// Materialize all previously admitted charges once. A scope's parent
+    /// precedes it in the input, so reverse order folds every subtree into
+    /// its parent. Local charges stop just before the paragraph scope.
+    /// Captures and reversible trials always use the eager ledger.
+    fn flush(&mut self) {
+        if self.room.take().is_none() {
+            return;
+        }
+        for i in (0..self.scopes.len()).rev() {
+            visit_scope();
+            let scope = &mut self.scopes[i];
+            let chain = scope.pending_chain;
+            let local = scope.pending_local;
+            scope.spent.absorb(chain);
+            scope.spent.absorb(local);
+            if let Some(parent) = scope.parent {
+                debug_assert!(parent < i);
+                let parent = &mut self.scopes[parent];
+                parent.pending_chain.absorb(chain);
+                if !parent.is_paragraph {
+                    parent.pending_local.absorb(local);
+                }
+            }
+        }
     }
 
     fn check_charge(&self, charge: Charge) -> Result<(), LimitExceeded> {
         let mut cursor = Some(charge.owner);
         while let Some(i) = cursor {
+            visit_scope();
             charge.check(&self.scopes[i])?;
             cursor = self.next_owner(i, charge.reach);
         }
@@ -372,6 +392,9 @@ impl LimitsLedger {
     }
 
     fn apply(&mut self, charge: Charge) -> Result<(), LimitExceeded> {
+        if self.admit(charge, true) {
+            return Ok(());
+        }
         // A root has no ancestor that could still reject the charge. With
         // no trial or replay exclusion, its spent counters are the only state.
         let scope = &mut self.scopes[charge.owner];
@@ -389,6 +412,7 @@ impl LimitsLedger {
         let checkpoint = self.checkpoints.last().copied();
         let mut cursor = Some(charge.owner);
         while let Some(i) = cursor {
+            visit_scope();
             let scope = &mut self.scopes[i];
             if let Some(checkpoint) = checkpoint
                 && scope
@@ -428,7 +452,7 @@ impl LimitsLedger {
             reach: Reach::Chain,
         })
     }
-    pub(crate) fn check(&self, kind: LimitKind, amount: u64) -> Result<(), LimitExceeded> {
+    pub(crate) fn check(&mut self, kind: LimitKind, amount: u64) -> Result<(), LimitExceeded> {
         self.check_scope(self.frames[self.frame].paragraph, kind, amount)
     }
     pub(crate) fn current(&mut self, kind: LimitKind, amount: u64) -> Result<(), LimitExceeded> {
@@ -478,7 +502,7 @@ impl LimitsLedger {
             reach: Reach::Chain,
         })
     }
-    pub(crate) fn check_current_item(&self) -> Result<(), LimitExceeded> {
+    pub(crate) fn check_current_item(&mut self) -> Result<(), LimitExceeded> {
         self.check_scope(self.frames[self.frame].current, LimitKind::Items, 1)
     }
     pub(crate) fn record_item(&mut self) -> Result<(), LimitExceeded> {
@@ -518,12 +542,23 @@ impl LimitsLedger {
             let frame = &mut self.frames[self.frame];
             frame.stack.push(frame.current);
             if let Some(scope) = frame.bases[*ruby as usize][*column] {
-                self.scopes[scope].parent = Some(frame.current);
+                // The raw traversal binds a base before its first inclusive
+                // charge. A non-preorder import cannot use a reverse fold.
+                let parent = frame.current;
                 frame.current = scope;
+                if parent >= scope {
+                    self.flush();
+                }
+                self.scopes[scope].parent = Some(parent);
             }
         }
     }
     pub(crate) fn start_pass(&mut self, alternate: bool) -> Result<(), LimitExceeded> {
+        // The initial pass starts on fresh local bases. Alternate
+        // styles need their cumulative costs from the first pass.
+        if alternate {
+            self.flush();
+        }
         let frame = &mut self.frames[self.frame];
         frame.items.clear();
         frame.item_count = 0;
@@ -541,11 +576,18 @@ impl LimitsLedger {
                 ),
             ] {
                 Limits::check(
-                    limit(&scope.limits, kind),
+                    Some(scope.caps.get(kind)),
                     kind,
                     scope.spent.get(kind).saturating_add(amount),
                 )?;
                 scope.spent.add(kind, amount);
+                // The initial retained styles are direct base charges.
+                if let Some(room) = &mut self.room {
+                    room.restrict(
+                        kind,
+                        scope.caps.get(kind).saturating_sub(scope.spent.get(kind)),
+                    );
+                }
             }
         }
         Ok(())
@@ -554,7 +596,7 @@ impl LimitsLedger {
         for base in &self.frames[self.frame].local {
             let scope = &self.scopes[base.scope];
             Limits::check(
-                scope.limits.max_styles,
+                Some(scope.caps.get(LimitKind::Styles)),
                 LimitKind::Styles,
                 base.styles.saturating_mul(if alternate { 2 } else { 1 }),
             )?;
@@ -576,7 +618,7 @@ impl LimitsLedger {
                 }
             }
             Limits::check(
-                self.scopes[base.scope].limits.max_style_bytes,
+                Some(self.scopes[base.scope].caps.get(LimitKind::StyleBytes)),
                 LimitKind::StyleBytes,
                 bytes[0].saturating_add(bytes[1]),
             )?;
@@ -590,7 +632,7 @@ impl LimitsLedger {
         loop {
             let scope = &self.scopes[cursor];
             Limits::check(
-                scope.limits.max_text_bytes,
+                Some(scope.caps.get(LimitKind::TextBytes)),
                 LimitKind::TextBytes,
                 scope.transient_text.saturating_add(bytes),
             )?;
@@ -611,16 +653,27 @@ impl LimitsLedger {
         Ok(())
     }
     pub(crate) fn remaining_glyphs(&self, item: usize) -> (u64, u64) {
+        // All glyph charges reach the root and all caps agree during
+        // deferral. No descendant can have less room. A tie also has the
+        // same usage, which is observable in expansion errors.
+        if let Some(room) = &self.room {
+            return self.scopes[0]
+                .max_shaped_glyphs
+                .map_or((u64::MAX, 0), |cap| {
+                    let remaining = room.get(LimitKind::ShapedGlyphs);
+                    (remaining, cap - remaining)
+                });
+        }
         let mut used = 0;
         let mut remaining = u64::MAX;
         let mut owner = Some(self.item_owner(item));
         while let Some(i) = owner {
             let scope = &self.scopes[i];
-            if let Some(cap) = scope.limits.max_shaped_glyphs {
-                let available = cap.saturating_sub(scope.spent.glyphs);
+            if let Some(cap) = scope.max_shaped_glyphs {
+                let available = cap.saturating_sub(scope.spent.get(LimitKind::ShapedGlyphs));
                 if available < remaining {
                     remaining = available;
-                    used = scope.spent.glyphs;
+                    used = scope.spent.get(LimitKind::ShapedGlyphs);
                 }
             }
             owner = scope.parent;
@@ -633,7 +686,7 @@ impl LimitsLedger {
         let mut cursor = Some(self.item_owner(item));
         while let Some(i) = cursor {
             let scope = &self.scopes[i];
-            budget = budget.min(scope.limits.max_shaping_run_bytes.unwrap_or(u64::MAX));
+            budget = budget.min(scope.max_shaping_run_bytes);
             // A run window is a local producer bound, unlike cumulative
             // retained resources. Annotation paragraphs keep their own cap.
             if i == self.frames[self.frame].paragraph {
@@ -643,7 +696,8 @@ impl LimitsLedger {
         }
         budget
     }
-    pub(crate) fn begin_shaping(&mut self) {
+    pub(crate) fn begin_shaping_trials(&mut self) {
+        self.flush();
         let mut start = Vec::new();
         let mut cursor = Some(self.frames[self.frame].paragraph);
         while let Some(i) = cursor {
@@ -654,7 +708,7 @@ impl LimitsLedger {
         self.frames[self.frame].trial_peak = 0;
     }
 
-    pub(crate) fn trials_fit(&self, frame: FrameId) -> bool {
+    pub(crate) fn trials_fit(&mut self, frame: FrameId) -> bool {
         self.check(LimitKind::ShapedGlyphs, self.frames[frame].trial_peak)
             .is_ok()
     }
@@ -672,21 +726,21 @@ impl LimitsLedger {
             shape_items: false,
             reach: Reach::Chain,
         };
-        if let Some(total) = trial_total {
-            self.frames[self.frame].trial_peak = self.frames[self.frame].trial_peak.max(total);
-        }
+        let Some(total) = trial_total else {
+            return self.apply(charge);
+        };
+        debug_assert!(self.room.is_none(), "trials start with an exact ledger");
+        self.frames[self.frame].trial_peak = self.frames[self.frame].trial_peak.max(total);
         // Include local caps and output committed since shaping began, and
         // preserve the ordinary owner-first error before the snapshot check.
         self.check_charge(charge)?;
-        if let Some(total) = trial_total {
-            for &(i, initial) in &self.frames[self.frame].shaping_start {
-                let scope = &self.scopes[i];
-                Limits::check(
-                    scope.limits.max_shaped_glyphs,
-                    LimitKind::ShapedGlyphs,
-                    initial.saturating_add(total),
-                )?;
-            }
+        for &(i, initial) in &self.frames[self.frame].shaping_start {
+            let scope = &self.scopes[i];
+            Limits::check(
+                scope.max_shaped_glyphs,
+                LimitKind::ShapedGlyphs,
+                initial.saturating_add(total),
+            )?;
         }
         self.apply_unchecked(charge);
         Ok(())
@@ -761,6 +815,7 @@ impl LimitsLedger {
     }
 
     pub(crate) fn capture(&mut self) -> Capture {
+        self.flush();
         self.capture_omissions.clear();
         let frame = &self.frames[self.frame];
         let mut costs = Vec::with_capacity(frame.local.len() + 1);
@@ -832,6 +887,7 @@ impl LimitsLedger {
     }
 
     pub(crate) fn can_commit(&mut self, reservations: &Reservations) -> bool {
+        self.flush();
         if reservations
             .0
             .iter()
@@ -852,6 +908,7 @@ impl LimitsLedger {
     }
 
     pub(crate) fn checkpoint(&mut self) -> Checkpoint {
+        self.flush();
         let checkpoint = Checkpoint {
             charges: self.journal.len(),
             snapshots: self.snapshots.len(),
@@ -870,6 +927,7 @@ impl LimitsLedger {
         Reservations(self.journal.drain(checkpoint.charges..).collect())
     }
     pub(crate) fn commit(&mut self, reservations: Reservations) -> Result<(), LimitExceeded> {
+        self.flush();
         if self.checkpoints.is_empty()
             && let Some(first) = reservations.0.first().copied()
             && first.kind == LimitKind::ShapedGlyphs

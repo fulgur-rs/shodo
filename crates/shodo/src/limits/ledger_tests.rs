@@ -16,7 +16,7 @@ fn shaped_glyph_trials_check_local_and_ancestor_caps_before_charging() {
         let inner = ledger.add_scope(&cap(inner_cap), Some(outer));
         ledger.frames[0].current = inner;
         ledger.record_item().unwrap();
-        ledger.begin_shaping();
+        ledger.begin_shaping_trials();
         let checkpoint = ledger.checkpoint();
         ledger.shaped_glyphs(0, 1, Some(1)).unwrap();
         assert_eq!(
@@ -46,7 +46,7 @@ fn shaped_glyph_trials_check_local_and_ancestor_caps_before_charging() {
 #[test]
 fn shaped_glyph_trials_include_consumption_committed_after_begin_shaping() {
     let mut ledger = LimitsLedger::new(&cap(2));
-    ledger.begin_shaping();
+    ledger.begin_shaping_trials();
     ledger.shaped_glyphs(0, 1, None).unwrap();
     let checkpoint = ledger.checkpoint();
     assert_eq!(
@@ -73,7 +73,7 @@ fn shaped_glyph_trials_accumulate_sibling_charges_at_the_current_ancestor() {
         ledger.frames[0].current = owner;
         ledger.record_item().unwrap();
     }
-    ledger.begin_shaping();
+    ledger.begin_shaping_trials();
     ledger
         .charge_scope(outer, LimitKind::ShapedGlyphs, 1)
         .unwrap();
@@ -526,4 +526,178 @@ fn first_line_reuses_the_root_scope_and_reserved_frame_capacity() {
     ledger.alternate_frame();
     assert_eq!(ledger.frames.capacity(), 2);
     assert_eq!(ledger.scopes.len(), 1);
+}
+
+fn deferred(limits: &Limits) -> LimitsLedger {
+    let mut ledger = LimitsLedger::new(limits);
+    ledger.room = Some(Cost::caps(limits));
+    ledger
+}
+
+#[test]
+fn deferred_costs_preserve_each_original_cap_and_counter() {
+    let limits = Limits {
+        max_text_bytes: Some(11),
+        max_items: Some(12),
+        max_styles: Some(13),
+        max_style_bytes: Some(14),
+        max_mapping_bytes: Some(15),
+        max_analysis_bytes: Some(16),
+        max_decoration_work: Some(17),
+        max_shaped_glyphs: Some(18),
+        max_ruby_cut_work: Some(19),
+        ..Limits::unlimited()
+    };
+    for (kind, limit) in [
+        (LimitKind::TextBytes, 11),
+        (LimitKind::Items, 12),
+        (LimitKind::Styles, 13),
+        (LimitKind::StyleBytes, 14),
+        (LimitKind::MappingBytes, 15),
+        (LimitKind::AnalysisBytes, 16),
+        (LimitKind::DecorationWork, 17),
+        (LimitKind::ShapedGlyphs, 18),
+        (LimitKind::RubyCutWork, 19),
+    ] {
+        let mut ledger = deferred(&limits);
+        let child = ledger.add_scope(&limits, Some(0));
+        ledger.charge_scope(child, kind, limit).unwrap();
+        if kind == LimitKind::Items {
+            ledger.shape_item(0).unwrap();
+        }
+        assert!(ledger.room.is_some());
+        let error = Err(LimitExceeded {
+            kind,
+            limit,
+            actual: limit + 1,
+        });
+        assert_eq!(ledger.check_scope(child, kind, 1), error);
+        assert_eq!(ledger.charge_scope(child, kind, 1), error);
+        for owner in [0, child] {
+            assert_eq!(ledger.used(owner, kind), limit);
+        }
+    }
+}
+
+#[test]
+fn mixed_deferred_scopes_match_eager_charges_and_errors() {
+    let caps = [
+        None,
+        Some(0),
+        Some(3),
+        Some(5),
+        Some(u64::MAX - 1),
+        Some(u64::MAX),
+    ];
+    let limits = |max_analysis_bytes| Limits {
+        max_analysis_bytes,
+        ..Limits::unlimited()
+    };
+    let kind = LimitKind::AnalysisBytes;
+    for root in caps {
+        for base in caps {
+            for sibling in caps {
+                let run = |mut ledger: LimitsLedger| {
+                    let outer = ledger.add_scope(&limits(base), Some(0));
+                    let inner = ledger.add_scope(&limits(None), Some(outer));
+                    let other = ledger.add_scope(&limits(sibling), Some(0));
+                    let mut outcomes = vec![
+                        ledger.charge_scope(inner, kind, 1),
+                        ledger.local(inner, kind, 1),
+                        ledger.apply(Charge {
+                            kind,
+                            amount: 1,
+                            owner: inner,
+                            shape_items: false,
+                            reach: Reach::Direct,
+                        }),
+                        ledger.charge_scope(other, kind, 2),
+                    ];
+                    ledger.paragraph(&limits(None), &[], inner);
+                    let paragraph = ledger.frames[ledger.frame()].paragraph;
+                    let child = ledger.add_scope(&limits(None), Some(paragraph));
+                    let leaf = ledger.add_scope(&limits(None), Some(child));
+                    outcomes.push(ledger.local(leaf, kind, 7));
+                    outcomes.push(ledger.check_scope(leaf, kind, 3));
+                    outcomes.push(ledger.charge_scope(leaf, kind, 3));
+                    outcomes.push(ledger.charge_scope(inner, kind, u64::MAX));
+                    outcomes.push(ledger.charge_scope(leaf, kind, 0));
+                    ledger.flush();
+                    let spent: Vec<_> = ledger.scopes.iter().map(|s| s.spent).collect();
+                    (outcomes, spent)
+                };
+                assert_eq!(
+                    run(deferred(&limits(root))),
+                    run(LimitsLedger::new(&limits(root))),
+                    "root {root:?}, base {base:?}, sibling {sibling:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn glyph_windows_and_trials_see_deferred_prefixes() {
+    let mut ledger = deferred(&cap(10));
+    let child = ledger.add_scope(&cap(10), Some(0));
+    ledger.frames[0].current = child;
+    ledger.record_item().unwrap();
+    ledger.shaped_glyphs(0, 4, None).unwrap();
+    ledger.charge(LimitKind::ShapedGlyphs, 2).unwrap();
+    assert_eq!(ledger.remaining_glyphs(0), (4, 6));
+    assert!(ledger.room.is_some());
+    ledger.begin_shaping_trials();
+    let checkpoint = ledger.checkpoint();
+    assert_eq!(
+        ledger.shaped_glyphs(0, 1, Some(5)),
+        Err(LimitExceeded {
+            kind: LimitKind::ShapedGlyphs,
+            limit: 10,
+            actual: 11
+        })
+    );
+    ledger.shaped_glyphs(0, 3, Some(3)).unwrap();
+    ledger.rollback(checkpoint);
+    assert_eq!(ledger.remaining_glyphs(0), (4, 6));
+    assert_eq!(ledger.used(child, LimitKind::ShapedGlyphs), 4);
+
+    let mut ledger = deferred(&cap(10));
+    let child = ledger.add_scope(&cap(10), Some(0));
+    ledger
+        .charge_scope(child, LimitKind::ShapedGlyphs, 4)
+        .unwrap();
+    ledger.paragraph(&cap(5), &[], child);
+    assert_eq!(ledger.remaining_glyphs(0), (5, 0));
+    ledger.shaped_glyphs(0, 3, None).unwrap();
+    assert_eq!(ledger.remaining_glyphs(0), (2, 3));
+    assert_eq!(ledger.used(0, LimitKind::ShapedGlyphs), 7);
+}
+
+#[test]
+fn deferred_prefix_is_outside_capture_and_rollback() {
+    let mut ledger = deferred(&Limits::default());
+    let outer = ledger.add_scope(&Limits::default(), Some(0));
+    ledger.paragraph(&Limits::default(), &[], outer);
+    let kind = LimitKind::AnalysisBytes;
+    ledger.charge(kind, 3).unwrap();
+    let capture = ledger.capture();
+    ledger.charge(kind, 4).unwrap();
+    ledger.record_replay(false);
+    ledger.charge(kind, 5).unwrap();
+    ledger.record_replay(true);
+    let replay = ledger.captured(capture);
+    ledger.commit(replay).unwrap();
+    for owner in [0, outer, ledger.frames[ledger.frame()].paragraph] {
+        assert_eq!(ledger.used(owner, kind), 3 + 4 + 5 + 4);
+    }
+
+    let mut ledger = deferred(&Limits::default());
+    let child = ledger.add_scope(&Limits::default(), Some(0));
+    ledger.charge_scope(child, kind, 7).unwrap();
+    let checkpoint = ledger.checkpoint();
+    ledger.charge_scope(child, kind, 8).unwrap();
+    ledger.rollback(checkpoint);
+    for owner in [0, child] {
+        assert_eq!(ledger.used(owner, kind), 7);
+    }
 }
