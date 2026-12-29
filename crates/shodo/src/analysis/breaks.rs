@@ -13,7 +13,6 @@ use icu_properties::{CodePointMapData, props};
 use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter, LineSegmenterBorrowed};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -389,13 +388,34 @@ pub(crate) fn source_cursor_ranges(input: &Processed) -> Vec<std::ops::RangeIncl
 // uses ICU's normal word option but needs its own post-filtering profile.
 // Japanese `auto-phrase` is its own profile; in other languages it breaks
 // like `normal`, as in browsers.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Profile {
     strict: u8,
     word: u8,
     ja_zh: bool,
 }
 impl Profile {
+    // In field order: two strictness bits, three word bits and one locale
+    // bit. Ascending set bits preserve the derived ordering of profiles.
+    fn bit(self) -> u64 {
+        1u64 << (self.strict << 4 | self.word << 1 | u8::from(self.ja_zh))
+    }
+
+    fn active(mut bits: u64) -> impl Iterator<Item = Self> {
+        std::iter::from_fn(move || {
+            if bits == 0 {
+                return None;
+            }
+            let index = bits.trailing_zeros() as u8;
+            bits &= bits - 1;
+            Some(Self {
+                strict: index >> 4,
+                word: (index >> 1) & 7,
+                ja_zh: index & 1 != 0,
+            })
+        })
+    }
+
     fn new(s: &InlineStyle) -> Self {
         let lang = s
             .lang
@@ -625,17 +645,16 @@ pub(crate) fn analyze_breaks(
             min_content: false,
         })
         .collect();
-    let profiles: Vec<_> = styles.iter().map(Profile::new).collect();
-    let active: BTreeSet<_> = input
-        .items
-        .iter()
-        .filter(|i| {
-            !i.text.is_empty()
-                && !matches!(i.kind, ItemKind::OutOfFlow { .. } | ItemKind::BidiControl)
-        })
-        .map(|i| profiles[i.style as usize])
-        .collect();
-    for s in styles {
+    let mut inline = [Profile::default(); 16];
+    let mut heap;
+    let profiles = if let Some(slice) = inline.get_mut(..styles.len()) {
+        slice
+    } else {
+        heap = vec![Profile::default(); styles.len()];
+        &mut heap[..]
+    };
+    for (slot, s) in profiles.iter_mut().zip(styles) {
+        *slot = Profile::new(s);
         if s.hyphens == Hyphens::Auto {
             warnings.push(
                 WarningKind::Unsupported,
@@ -643,13 +662,20 @@ pub(crate) fn analyze_breaks(
             );
         }
     }
+    let bits = input
+        .items
+        .iter()
+        .filter(|i| {
+            !i.text.is_empty()
+                && !matches!(i.kind, ItemKind::OutOfFlow { .. } | ItemKind::BidiControl)
+        })
+        .fold(0, |bits, i| bits | profiles[i.style as usize].bit());
     let lb = CodePointMapData::<props::LineBreak>::new();
     let gc = CodePointMapData::<props::GeneralCategory>::new();
     // CSS Text 4 word-break:manual resolves SA letters as AL. Substitute AL
     // scalars of the same UTF-8 width so ICU applies all UAX #14 rules while
     // its returned byte offsets still index the original projection.
-    let manual_text = active
-        .iter()
+    let manual_text = Profile::active(bits)
         .any(|profile| profile.word == 3 && profile.strict != 3)
         .then(|| {
             projection
@@ -675,7 +701,7 @@ pub(crate) fn analyze_breaks(
                 })
                 .collect::<String>()
         });
-    for profile in active {
+    for profile in Profile::active(bits) {
         let segmenter = |word: LineBreakWordOption| line_segmenter(profile, word);
         let segment_text = if profile.word == 3 && profile.strict != 3 {
             manual_text.as_deref().unwrap_or(&projection.text)
