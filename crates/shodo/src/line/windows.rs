@@ -378,7 +378,18 @@ fn cache_owned_window(
     if !cache.can_insert(&key, window_storage_cost(&shaped, true)) {
         return WindowHandle::UnretainedClean(shaped);
     }
-    // A miss keeps its original output vectors. Clone exactly one len-sized
+    // A tight miss already has the storage cost of the snapshot. Share it
+    // until a selected overlay needs mutable columns. Keep spare capacity
+    // private so admission and eviction still use the same byte counts.
+    if shaped.1.len() == shaped.1.capacity()
+        && shaped.0.retained_bytes(crate::shape::ByteBasis::Len)
+            == shaped.0.retained_bytes(crate::shape::ByteBasis::Capacity)
+    {
+        let shared = Arc::new(shaped);
+        cache.insert(key, &shared);
+        return WindowHandle::Shared(shared);
+    }
+    // A growing miss keeps its original output vectors. Clone exactly one len-sized
     // cache snapshot, as before, instead of shrinking every growing vector and
     // then cloning again if this newly shaped window is selected.
     let shared = std::sync::Arc::new(shaped.clone());
