@@ -382,112 +382,8 @@ pub(super) trait Descendants {
     fn any_content(&self, range: &Range<usize>, cx: &mut LayoutContext) -> bool;
 }
 
-/// Completed fragments of `measure_containers`, indexed by source start so
-/// siblings are never compared as potential descendants of every later
-/// column/container. Container identity preserves ancestors that share a
-/// clipped continuation start.
-struct Completed<'a> {
-    index: &'a std::collections::BTreeMap<(usize, usize), usize>,
-    fragments: &'a [RubyFragmentMeasure],
-}
-
-impl<'a> Completed<'a> {
-    /// Completed fragments starting in `range` that also end within it.
-    /// Every indexed fragment starting in `range` counts as a visit.
-    fn contained<'r>(
-        &'r self,
-        range: &'r Range<usize>,
-        cx: &'r mut LayoutContext,
-    ) -> impl Iterator<Item = &'a RubyFragmentMeasure> + 'r {
-        let fragments = self.fragments;
-        self.index
-            .range((range.start, 0)..(range.end, 0))
-            .map(move |(_, &index)| {
-                count!(cx.ruby_measure_visits += 1; cx.ruby_descendant_reads += 1);
-                #[cfg(feature = "bench-counters")]
-                {
-                    cx.ruby_descendant_counters.completed_fragment_reads += 1;
-                }
-                &fragments[index]
-            })
-            .filter(move |nested| nested.units.end <= range.end)
-    }
-}
-
-impl Descendants for Completed<'_> {
-    fn add_adjustments(
-        &self,
-        range: &Range<usize>,
-        mut width: LayoutUnit,
-        cx: &mut LayoutContext,
-        sat: &mut Saturation,
-    ) -> LayoutUnit {
-        #[cfg(feature = "bench-counters")]
-        let started = std::time::Instant::now();
-        #[cfg(feature = "bench-counters")]
-        {
-            cx.ruby_descendant_counters.completed_queries += 1;
-        }
-        for nested in self.contained(range, cx) {
-            width = width.add(nested.adjustment, sat);
-        }
-        #[cfg(feature = "bench-counters")]
-        {
-            cx.ruby_descendant_counters.completed_elapsed_ns += started.elapsed().as_nanos() as u64;
-        }
-        width
-    }
-
-    fn union_areas(
-        &self,
-        range: &Range<usize>,
-        mut area: super::geometry::Bounds,
-        mut em: Option<super::geometry::Bounds>,
-        cx: &mut LayoutContext,
-    ) -> (super::geometry::Bounds, Option<super::geometry::Bounds>) {
-        #[cfg(feature = "bench-counters")]
-        let started = std::time::Instant::now();
-        #[cfg(feature = "bench-counters")]
-        {
-            cx.ruby_descendant_counters.completed_queries += 1;
-        }
-        for nested in self.contained(range, cx) {
-            area = area.union(nested.whole_area);
-            em = em.map(|e| e.union(nested.stack));
-        }
-        #[cfg(feature = "bench-counters")]
-        {
-            cx.ruby_descendant_counters.completed_elapsed_ns += started.elapsed().as_nanos() as u64;
-        }
-        (area, em)
-    }
-
-    fn any_content(&self, range: &Range<usize>, cx: &mut LayoutContext) -> bool {
-        let _ = cx;
-        #[cfg(feature = "bench-counters")]
-        let started = std::time::Instant::now();
-        #[cfg(feature = "bench-counters")]
-        {
-            cx.ruby_descendant_counters.completed_queries += 1;
-        }
-        let result = self
-            .index
-            .range((range.start, 0)..(range.end, 0))
-            .any(|(_, &i)| {
-                #[cfg(feature = "bench-counters")]
-                {
-                    cx.ruby_descendant_counters.completed_fragment_reads += 1;
-                }
-                let child = &self.fragments[i];
-                child.units.end <= range.end && child.has_content
-            });
-        #[cfg(feature = "bench-counters")]
-        {
-            cx.ruby_descendant_counters.completed_elapsed_ns += started.elapsed().as_nanos() as u64;
-        }
-        result
-    }
-}
+#[path = "completed.rs"]
+mod completed;
 
 /// Measure the visited containers of `selected` (children before parents).
 pub(super) fn measure_containers(
@@ -503,10 +399,15 @@ pub(super) fn measure_containers(
     // that line profile once per candidate.
     let mut profile = crate::line::metric_index::ProfileShare::default();
     // Reverse structural traversal resolves children before parents.
-    let mut index = std::collections::BTreeMap::<(usize, usize), usize>::new();
+    // Disjoint siblings cannot have completed descendants. Avoid allocating
+    // summaries for these and for the common single-container line.
+    let nested = containers.windows(2).any(|pair| {
+        data.ruby.containers[pair[1]].units.start < data.ruby.containers[pair[0]].units.end
+    });
+    let mut roots = Vec::new();
     for &container in containers.iter().rev() {
-        let completed = Completed {
-            index: &index,
+        let completed = completed::Completed {
+            roots: &roots,
             fragments: &measure.fragments,
         };
         let Some(fragment) = measure_one(
@@ -522,7 +423,9 @@ pub(super) fn measure_containers(
             continue;
         };
         measure.adjustment = measure.adjustment.add(fragment.adjustment, sat);
-        index.insert((fragment.units.start, container), measure.fragments.len());
+        if nested {
+            completed::Subtree::push(&mut roots, &fragment);
+        }
         measure.fragments.push(fragment);
     }
     measure

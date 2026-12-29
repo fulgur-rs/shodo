@@ -2744,3 +2744,27 @@ fn wrapped_ruby_ellipsis_preserves_the_full_base_range() {
         assert!(line.ruby_annotations().next().is_some());
     }
 }
+
+#[test]
+fn accepted_nested_bases_read_a_linear_number_of_descendants() {
+    for depth in [8, 16, 32, 64] {
+        let p = memo_tests::nested(depth, &Limits::default(), "日", &memo_tests::style(24.0));
+        let mut cx = LayoutContext::new();
+        let mut sat = Saturation::default();
+        let measure = measure::candidate(
+            &p.data,
+            0,
+            p.data.units.len(),
+            &AtomicSizes::EMPTY,
+            &mut cx,
+            &mut sat,
+        );
+        assert_eq!(measure.fragments.len(), depth);
+        assert!(sat.is_clean());
+        let reads = cx.ruby_descendant_reads;
+        assert!(
+            reads <= 4 * depth,
+            "{depth} bases took {reads} descendant reads"
+        );
+    }
+}
