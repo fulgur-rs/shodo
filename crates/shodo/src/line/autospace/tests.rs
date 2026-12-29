@@ -167,6 +167,8 @@ fn deep_inline_index_keeps_logarithmic_ancestor_queries() {
         )
         .unwrap();
     let tree = &p.data.spacing_tree;
+    assert_eq!(tree.nodes.len(), 4097);
+    assert!((1..=4096).all(|node| tree.has_content(node)));
     assert_eq!(tree.jumps.len(), 13);
     assert_eq!(tree.jumps.iter().map(Vec::len).sum::<usize>(), 4097 * 13);
     for a in 0..=4096 {
@@ -181,6 +183,42 @@ fn deep_inline_index_keeps_logarithmic_ancestor_queries() {
         &crate::AtomicSizes::EMPTY,
     );
     assert_eq!(lines.len(), 1);
+}
+
+#[test]
+fn cloned_edges_block_hanging_through_descendants_on_the_physical_side() {
+    let limits = crate::limits::Limits::default();
+    let style = ParagraphStyle::default();
+    let mut builder = crate::ParagraphBuilder::new(&style, &limits);
+    let outer = InlineStyle {
+        direction: Direction::Rtl,
+        box_decoration_break: crate::style::BoxDecorationBreak::Clone,
+        ..style.root.clone()
+    };
+    let mut edges = InlineEdges::default();
+    edges.padding.inline_start = 2.0;
+    builder
+        .open_inline(NodeId(1), &outer, edges)
+        .open_inline(NodeId(2), &style.root, InlineEdges::default())
+        .push_text(TextSource::Generated { node: NodeId(3) }, "水")
+        .close_inline()
+        .close_inline()
+        .open_inline(NodeId(4), &style.root, InlineEdges::default())
+        .close_inline();
+    let p = builder
+        .build(
+            &mut crate::LayoutContext::new(),
+            &crate::test_support::fonts::collection(&limits),
+        )
+        .unwrap();
+    let tree = &p.data.spacing_tree;
+    for node in [1, 2] {
+        assert!(tree.has_content(node));
+        assert!(tree.cloned_outer_clear(node, true));
+        assert!(!tree.cloned_outer_clear(node, false));
+    }
+    assert!(!tree.has_content(3));
+    assert!(tree.cloned_outer_clear(3, false));
 }
 
 #[test]
@@ -208,16 +246,11 @@ fn boxless_items_share_an_implicit_root_without_allocating_tree_storage() {
     assert!(tree.cloned_outer_clear(0, false));
     assert_eq!(
         [
-            tree.depth.capacity(),
+            tree.nodes.capacity(),
             tree.jumps.capacity(),
-            tree.left.capacity(),
-            tree.right.capacity(),
-            tree.hang_left.capacity(),
-            tree.hang_right.capacity(),
             tree.item_nodes.capacity(),
-            tree.has_content.capacity()
         ],
-        [0; 8]
+        [0; 3]
     );
 }
 

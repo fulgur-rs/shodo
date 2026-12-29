@@ -245,7 +245,7 @@ pub(crate) fn build(
                     )
                 }
                 UnitKind::Open { box_index } | UnitKind::Close { box_index }
-                    if !data.spacing_tree.has_content[box_index as usize + 1] =>
+                    if !data.spacing_tree.has_content(box_index as usize + 1) =>
                 {
                     let edges = data.boxes[box_index as usize].edges;
                     let parts = if matches!(unit.kind, UnitKind::Open { .. }) {
