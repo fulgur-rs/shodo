@@ -513,7 +513,7 @@ fn paragraph_snapshot(
                         &data.glyphs.flags
                     ),
                     (
-                        &data.clusters,
+                        data.shaping_clusters(),
                         &data.glyph_clusters,
                         &data.selectable_clusters,
                         &data.shaping_barriers

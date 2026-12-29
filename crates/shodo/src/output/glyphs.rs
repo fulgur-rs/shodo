@@ -510,7 +510,7 @@ impl<'a> GlyphRunView<'a> {
                 &data.glyphs,
             ),
             GlyphSource::Shared => {
-                let u = &data.units[data.clusters[begin + i] as usize];
+                let u = &data.units[data.shaping_clusters()[begin + i] as usize];
                 let crate::analysis::units::UnitKind::Cluster { glyphs, .. } = &u.kind else {
                     unreachable!()
                 };
