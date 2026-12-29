@@ -43,3 +43,32 @@ fn many_styles_are_not_rescanned_for_every_line() {
         "{visits} whole-paragraph spacing setup visits"
     );
 }
+
+#[test]
+fn spacing_indices_match_bidi_reorder_from_inline_start() {
+    use unicode_bidi::{BidiInfo, Level};
+    for base in [0, 1] {
+        for pattern in 0..1024u32 {
+            let levels: [u8; 5] = std::array::from_fn(|i| ((pattern >> (2 * i)) & 3) as u8);
+            for len in 0..=levels.len() {
+                // Reference the original two independent reorderings:
+                // content, then trailing whitespace reset to the base level.
+                let reorder = |levels: &[u8]| {
+                    let input: Vec<_> = levels.iter().map(|&l| Level::new(l).unwrap()).collect();
+                    let mut order = BidiInfo::reorder_visual(&input);
+                    if base == 1 {
+                        order.reverse();
+                    }
+                    order
+                };
+                let mut reference = reorder(&levels[..len]);
+                reference.extend(reorder(&[base; 5][len..]).into_iter().map(|i| len + i));
+                let actual = super::visual_indices(7..12, 7 + len, base, |i| levels[i - 7]);
+                assert!(
+                    actual.eq(reference.into_iter().map(|i| 7 + i)),
+                    "base {base}, levels {levels:?}, content length {len}"
+                );
+            }
+        }
+    }
+}
