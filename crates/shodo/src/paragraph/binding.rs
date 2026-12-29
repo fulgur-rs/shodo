@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) struct BoundParagraph {
-    pub(super) base: Arc<ParagraphData>,
+    pub(super) base: ParagraphRepr,
     pub(super) id: u64,
     delta: i64,
     pub(crate) mapping: Option<OffsetMapping>,
@@ -23,14 +23,7 @@ impl Paragraph {
     /// It does not participate in completed-line retention.
     pub fn try_rebind_nodes(&self, mut map: impl FnMut(NodeId) -> Option<NodeId>) -> Option<Self> {
         let p = &self.data;
-        if self.data.binding().is_some()
-            || self.font_is_stale()
-            || p.first_line.is_some()
-            || p.edge_template.is_some()
-            || !p.warnings.is_empty()
-            || !p.baselines.is_empty()
-            || !p.floats.is_empty()
-        {
+        if p.binding().is_some() || self.font_is_stale() {
             return None;
         }
         let mut delta = None;
@@ -39,30 +32,49 @@ impl Paragraph {
             let shift = i64::try_from(i128::from(target.0) - i128::from(node.0)).ok()?;
             (*delta.get_or_insert(shift) == shift).then_some(target)
         };
-        for item in &p.items {
-            if !matches!(
-                item.kind,
-                ItemKind::Text
-                    | ItemKind::OpenInline { .. }
-                    | ItemKind::CloseInline
-                    | ItemKind::Tab
-                    | ItemKind::BidiControl
-            ) {
+        let mapping = if let Some(c) = p.compact() {
+            validate(c.source.node())?;
+            // The source is the sole item and mapping owner. Validate
+            // both visits, without indexing the original mapping.
+            let owner = validate(c.source.node())?;
+            Some(OffsetMapping::single(
+                c.source_at(owner, 0),
+                c.text.len() as u32,
+            ))
+        } else {
+            if p.first_line.is_some()
+                || p.edge_template.is_some()
+                || !p.warnings.is_empty()
+                || !p.baselines.is_empty()
+                || !p.floats.is_empty()
+            {
                 return None;
             }
-            if let Some(node) = item.node {
-                validate(node)?;
+            for item in &p.items {
+                if !matches!(
+                    item.kind,
+                    ItemKind::Text
+                        | ItemKind::OpenInline { .. }
+                        | ItemKind::CloseInline
+                        | ItemKind::Tab
+                        | ItemKind::BidiControl
+                ) {
+                    return None;
+                }
+                if let Some(node) = item.node {
+                    validate(node)?;
+                }
             }
-        }
-        for info in &p.boxes {
-            validate(info.node)?;
-        }
-        let mapping = match &p.mapping {
-            Some(mapping) => Some(mapping.rebind_nodes(validate)?),
-            None => None,
+            for info in &p.boxes {
+                validate(info.node)?;
+            }
+            match &p.mapping {
+                Some(mapping) => Some(mapping.rebind_nodes(validate)?),
+                None => None,
+            }
         };
         let binding = BoundParagraph {
-            base: Arc::clone(p),
+            base: p.clone(),
             delta: delta?,
             id: NEXT_PARAGRAPH_ID.fetch_add(1, Ordering::Relaxed),
             mapping,

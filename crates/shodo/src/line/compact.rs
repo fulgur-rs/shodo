@@ -1,10 +1,13 @@
-//! Intrinsic measurement for short horizontal paragraphs.
+//! Intrinsic measurement and greedy layout for short horizontal paragraphs.
+mod layout;
+use super::reshape::EdgeOverlay;
 use crate::LayoutContext;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::paragraph::{
     IntrinsicSizes,
     compact::{ALLOWED, AUTOSPACE, CompactParagraph, SPACE, UNSAFE_BREAK, UNSAFE_CONCAT},
 };
+use crate::shape::compact as shape;
 use std::ops::Range;
 
 impl CompactParagraph {
@@ -74,29 +77,62 @@ impl CompactParagraph {
         cx: &mut LayoutContext,
         sat: &mut Saturation,
     ) -> Option<LayoutUnit> {
+        self.edges::<false>(line, cx, sat, &mut Vec::new())
+    }
+
+    /// Both queries use exactly the same window growth and budget checks.
+    /// Only accepted lines copy glyphs out of the final shaper buffer.
+    fn edges<const KEEP: bool>(
+        &self,
+        line: Range<usize>,
+        cx: &mut LayoutContext,
+        sat: &mut Saturation,
+        overlays: &mut Vec<EdgeOverlay>,
+    ) -> Option<LayoutUnit> {
         let (start, end) = (line.start, line.end);
         let first = (start > 0 && self.clusters[start].flags & UNSAFE != 0)
             .then(|| self.expand_edge(&line, start..start + 1));
         let last = (end < self.clusters.len() && self.clusters[end].flags & UNSAFE_BREAK != 0)
             .then(|| self.expand_edge(&line, end - 1..end));
-        if let (Some(a), Some(b)) = (&first, &last)
-            && a.end > b.start
-        {
-            return self
-                .edge(&line, line.clone(), cx, sat)
-                .map(|(_, delta)| delta);
-        }
+        let (first, last) = match (first, last) {
+            (Some(a), Some(b)) if a.end > b.start => (Some(line.clone()), None),
+            other => other,
+        };
         let mut through = start;
         let mut delta = LayoutUnit::ZERO;
         for r in [first, last].into_iter().flatten() {
-            let (range, change) = self.edge(&line, r, cx, sat)?;
+            let mut output = shape::Output::default();
+            let (range, change) = self.edge(&line, r, cx, sat, KEEP.then_some(&mut output))?;
             if range.start < through {
-                return self.edge(&line, line.clone(), cx, sat).map(|(_, d)| d);
+                // Revalidation joined two initially disjoint windows.
+                overlays.clear();
+                let (range, d) =
+                    self.edge(&line, line.clone(), cx, sat, KEEP.then_some(&mut output))?;
+                if KEEP {
+                    overlays.push(self.overlay(range, output));
+                }
+                return Some(d);
             }
             through = range.end;
+            if KEEP {
+                overlays.push(self.overlay(range, output));
+            }
             delta = delta.add(change, sat);
         }
         Some(delta)
+    }
+
+    fn overlay(&self, range: Range<usize>, output: shape::Output) -> EdgeOverlay {
+        let mut run = self.runs[self.clusters[range.start].run as usize].clone();
+        run.glyphs = 0..output.glyphs.len() as u32;
+        run.text = self.byte(range.start)..self.byte(range.end);
+        EdgeOverlay {
+            text: run.text.clone(),
+            glyphs: self.glyph_index(range.start)..self.glyph_index(range.end),
+            runs: vec![run],
+            store: shape::glyph_store(&output.glyphs, &output.offsets),
+            hyphen: None,
+        }
     }
 
     /// Revalidate the two joins after shaping just the clipped edge.
@@ -107,9 +143,10 @@ impl CompactParagraph {
         mut range: Range<usize>,
         cx: &mut LayoutContext,
         sat: &mut Saturation,
+        mut output: Option<&mut shape::Output>,
     ) -> Option<(Range<usize>, LayoutUnit)> {
         loop {
-            let mut shaped = self.measure_edge(&range, None, cx, sat)?;
+            let mut shaped = self.measure_edge(&range, None, cx, sat, output.as_deref_mut())?;
             if shaped.extend_left && range.start > line.start && self.same_run(range.start) {
                 range.start -= 1;
                 range = self.expand_edge(line, range);
@@ -118,7 +155,7 @@ impl CompactParagraph {
             if range.end < line.end && self.same_run(range.end) {
                 let probe = range.start..range.end + 1;
                 if self
-                    .measure_edge(&probe, Some(self.byte(range.end)), cx, sat)?
+                    .measure_edge(&probe, Some(self.byte(range.end)), cx, sat, None)?
                     .extend_right
                 {
                     range = self.expand_edge(line, probe);
@@ -156,6 +193,7 @@ impl CompactParagraph {
         probe: Option<u32>,
         cx: &mut LayoutContext,
         sat: &mut Saturation,
+        output: Option<&mut shape::Output>,
     ) -> Option<Measurement> {
         self.charge(range, cx)?;
         let run = &self.runs[self.clusters[range.start].run as usize];
@@ -189,6 +227,11 @@ impl CompactParagraph {
                     if width < LayoutUnit::ZERO || advance.raw() > crate::shape::RUN_PEN_LIMIT {
                         return None;
                     }
+                }
+                if let Some(output) = output {
+                    output.glyphs.clear();
+                    output.offsets.clear();
+                    output.append(buffer, scale)?;
                 }
                 Some(Measurement {
                     advance,

@@ -1,6 +1,6 @@
 //! Single-face horizontal input. The borrowed result lives only until the
 //! consumer has read the shaper's buffer back into its final representation.
-use super::{LayoutUnit, Saturation, ShapedRun, orientation::RunOrientation};
+use super::{GlyphStore, LayoutUnit, Saturation, ShapedRun, orientation::RunOrientation};
 use crate::LayoutContext;
 use crate::font::{FontCollection, FontMatch};
 use crate::limits::WarningSink;
@@ -162,4 +162,21 @@ pub(crate) fn placement(
         LayoutUnit::from_f32_round(pos.x_offset as f32 * scale, sat),
         LayoutUnit::from_f32_round(-(pos.y_offset as f32) * scale, sat),
     ]
+}
+
+pub(crate) fn glyph_store(glyphs: &[Glyph], positions: &[(u32, [LayoutUnit; 2])]) -> GlyphStore {
+    let mut offsets = Vec::new();
+    for &(i, value) in positions {
+        offsets.resize(i as usize, [LayoutUnit::ZERO; 2]);
+        offsets.push(value);
+    }
+    GlyphStore {
+        id: glyphs.iter().map(|g| g.id).collect(),
+        advance: glyphs.iter().map(|g| g.advance).collect(),
+        pen: glyphs.iter().map(|g| g.pen).collect(),
+        cluster: glyphs.iter().map(|g| g.cluster.into()).collect(),
+        flags: glyphs.iter().map(|g| g.flags).collect(),
+        offsets,
+        ..Default::default()
+    }
 }

@@ -91,6 +91,10 @@ pub(crate) fn em_content_extents(
     } else {
         super::font_metrics::em_ascent(&data.fonts, run_font, size).unwrap_or(metrics.em_ascent)
     };
+    trim_to_em(content, size, em_ascent)
+}
+
+pub(crate) fn trim_to_em(content: (f32, f32), size: f32, em_ascent: f32) -> (f32, f32) {
     // Blink's `AdjustTextOverUnderOffsetsForEmHeight` trims the font edge to
     // the em box in whole pixels, never more than their difference.
     let trim = |edge: f32, em: f32| edge - (edge - em).max(0.0).floor();

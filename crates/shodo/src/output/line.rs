@@ -89,6 +89,9 @@ impl Line {
     /// painting fragment or a separate box rectangle. This query allocates
     /// nothing and retains the effective first-line style through the line.
     pub fn forced_break(&self) -> Option<super::ForcedBreak<'_>> {
+        if self.data.compact().is_some() {
+            return None;
+        }
         let unit = self.units.end.checked_sub(1)?;
         if unit < self.units.start {
             return None;
@@ -331,14 +334,8 @@ impl Line {
         sat: &mut Saturation,
     ) -> Line {
         #[cfg(test)]
-        super::construction_probe::record();
-        #[cfg(test)]
         super::owner_probe::record(&para.data);
         let data: &crate::paragraph::ParagraphData = &para.data;
-        let flags = match scan.reason {
-            BreakReason::Forced => BreakToken::AFTER_FORCED,
-            _ => 0,
-        };
         let origin_units = token.unit as usize..scan.end;
         let visible_hyphen = scan
             .overlays
@@ -392,32 +389,73 @@ impl Line {
         let hanging_start = scan.punctuation_edges.hang_start;
         let mut ruby_caret_gaps = scan.ruby_caret_gaps;
         ruby_caret_gaps.sort_by_key(|gap| gap.text.start);
-        let (root_ascent, root_descent) = data.root_font_extents_at(token.unit as usize);
+        let mut line = Self::from_records(
+            para,
+            token,
+            scan.end as u32,
+            scan.reason,
+            records,
+            text_range,
+            origin,
+            block_offset,
+            scan.content.add(hanging_start, sat),
+            sat,
+        );
+        line.tabs = tabs;
+        if !ruby_caret_gaps.is_empty() {
+            line.extras.ruby_caret_gaps = ruby_caret_gaps;
+        }
+        line.visible_hyphen = visible_hyphen;
+        line.trailing_whitespace = trailing_whitespace;
+        line.hanging_end = hanging_end;
+        line.hanging_start = hanging_start;
+        line.pending_overlays = scan.overlays;
+        line
+    }
+
+    /// Common line header for an already selected range. No unit or
+    /// shaping-input tables are needed past this boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_records(
+        para: &Paragraph,
+        token: BreakToken,
+        end: u32,
+        reason: BreakReason,
+        records: Vec<fragments::FragmentRecord>,
+        text_range: Range<u32>,
+        origin: LayoutUnit,
+        block_offset: f32,
+        inline_size: LayoutUnit,
+        sat: &mut Saturation,
+    ) -> Line {
+        #[cfg(test)]
+        super::construction_probe::record();
+        let flags = if reason == BreakReason::Forced {
+            BreakToken::AFTER_FORCED
+        } else {
+            0
+        };
+        let (root_ascent, root_descent) = para.data.font_extents(token.unit as usize);
         Line {
             #[cfg(test)]
             _clone_probe: super::clone_probe::CloneProbe,
-            tabs,
-            extras: super::Extras((!ruby_caret_gaps.is_empty()).then(|| {
-                Box::new(super::LineExtras {
-                    ruby_caret_gaps,
-                    ..Default::default()
-                })
-            })),
+            tabs: Vec::new(),
+            extras: Default::default(),
             annotation_geometry: super::annotations::Geometry::default(),
             data: para.data.clone(),
             break_token: BreakToken {
                 para: para.id(),
-                unit: scan.end as u32,
+                unit: end,
                 flags,
             },
-            reason: scan.reason,
-            units: token.unit..scan.end as u32,
+            reason,
+            units: token.unit..end,
             text_range,
-            inline_size: scan.content.add(scan.punctuation_edges.hang_start, sat),
-            trailing_whitespace,
-            hanging_end,
-            hanging_start,
-            visible_hyphen,
+            inline_size,
+            trailing_whitespace: LayoutUnit::ZERO,
+            hanging_end: LayoutUnit::ZERO,
+            hanging_start: LayoutUnit::ZERO,
+            visible_hyphen: None,
             block_size: LayoutUnit::ZERO,
             baseline: LayoutUnit::ZERO,
             ascent: LayoutUnit::from_f32_round(root_ascent, sat),
@@ -434,7 +472,7 @@ impl Line {
             overlay: None,
             overlay_clusters: Box::default(),
             overlay_runs: Box::default(),
-            pending_overlays: scan.overlays,
+            pending_overlays: Vec::new(),
             origin,
             remaining: LayoutUnit::ZERO,
         }

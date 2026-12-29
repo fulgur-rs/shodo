@@ -5,7 +5,7 @@ mod ellipsis;
 mod glyphs;
 mod line;
 mod source;
-use source::GlyphRunSource;
+pub(crate) use source::GlyphRunSource;
 
 #[cfg(all(test, feature = "accesskit"))]
 std::thread_local! {
@@ -405,7 +405,7 @@ impl<'a> GlyphRunView<'a> {
         match self.source {
             GlyphSource::Shared => self.data().glyphs(),
             GlyphSource::Overlay { .. } => {
-                source::GlyphBuffer(self.line.overlay.as_deref().expect("overlay store"))
+                source::GlyphBuffer::Full(self.line.overlay.as_deref().expect("overlay store"))
             }
         }
     }

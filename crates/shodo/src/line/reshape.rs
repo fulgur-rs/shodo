@@ -1,6 +1,7 @@
 use crate::analysis::units::UnitKind;
 use crate::geometry::{LayoutUnit, Saturation};
 use crate::line::fragments::{GlyphSource, RecordKind};
+use crate::output::GlyphRunSource;
 use crate::shape::GlyphStore;
 use crate::{LayoutContext, Line};
 
@@ -460,24 +461,27 @@ fn shared_pen(
     if let Some((start, positions)) = &line.positions {
         return positions[(g - start) as usize] - positions[(glyphs.start - start) as usize];
     }
-    let mut p = line.data.glyphs.pen[g as usize] - line.data.glyphs.pen[glyphs.start as usize];
+    let mut p = line.data.glyphs().pen(g as usize) - line.data.glyphs().pen(glyphs.start as usize);
     for window in sources {
         let begin = window.shared.start.max(glyphs.start);
         let end = window.shared.end.min(g);
         if begin >= end {
             continue;
         }
-        let from = line.data.glyphs.cluster[begin as usize]
+        let from = line
+            .data
+            .glyphs()
+            .cluster(begin as usize)
             .max(text.start)
             .max(window.text.start);
-        let to = line.data.glyphs.cluster[end as usize].min(text.end);
+        let to = line.data.glyphs().cluster(end as usize).min(text.end);
         let actual = &overlay.cluster[window.glyphs.start as usize..window.glyphs.end as usize];
         let a = actual.partition_point(|c| *c < from) + window.glyphs.start as usize;
         let b = actual.partition_point(|c| *c < to) + window.glyphs.start as usize;
         let new = overlay_width(overlay, a..b, sat);
-        let old = line.data.glyphs.advance[begin as usize..end as usize]
-            .iter()
-            .fold(LayoutUnit::ZERO, |p, w| p.add(*w, sat));
+        let old = (begin..end).fold(LayoutUnit::ZERO, |p, i| {
+            p.add(line.data.glyphs().advance(i as usize), sat)
+        });
         p = p.add(new.sub(old, sat), sat);
     }
     p
@@ -639,7 +643,7 @@ pub(super) fn apply(line: &mut Line, sat: &mut Saturation) {
                 };
                 let mut part = record.clone();
                 part.inline_start = record.inline_start
-                    + if record.level % 2 != line.data.base_level % 2 {
+                    + if record.level % 2 != line.data.base_level() % 2 {
                         record.inline_size - consumed - advance
                     } else {
                         consumed
@@ -668,18 +672,18 @@ pub(super) fn apply(line: &mut Line, sat: &mut Saturation) {
         }
         cuts.sort_unstable();
         cuts.dedup();
-        let reversed = record.level % 2 != line.data.base_level % 2;
+        let reversed = record.level % 2 != line.data.base_level() % 2;
         let mut parts = Vec::new();
         for pair in cuts.windows(2) {
             let (begin, end) = (pair[0], pair[1]);
             let left = shared_pen(line, record, &sources, &overlay, begin, sat);
             let right = shared_pen(line, record, &sources, &overlay, end, sat);
             let width = right.sub(left, sat);
-            let from = line.data.glyphs.cluster[begin as usize].max(text.start);
+            let from = line.data.glyphs().cluster(begin as usize).max(text.start);
             let to = if end == glyphs.end {
                 text.end
             } else {
-                line.data.glyphs.cluster[end as usize]
+                line.data.glyphs().cluster(end as usize)
             };
             if let Some(window) = sources
                 .iter()
