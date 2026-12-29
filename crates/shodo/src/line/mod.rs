@@ -26,6 +26,7 @@ mod trial;
 mod whitespace;
 pub(crate) mod windows;
 
+pub(crate) use plan::prepare_hyphen_ends;
 pub(crate) use scan::tab_advance;
 pub(crate) use whitespace::transparent as transparent_unit;
 pub(crate) use whitespace::{classify_trailing_space, trailing_advance};
@@ -711,9 +712,16 @@ pub(super) fn soft_break_reason(
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static PULL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Closing controls may accompany a cut; opening a new paired box must stay
 /// with its continuation so its parent cursor keeps the annotation ranges.
 pub(super) fn pulls_after_break(data: &crate::paragraph::ParagraphData, i: usize) -> bool {
+    #[cfg(test)]
+    PULL_VISITS.set(PULL_VISITS.get() + 1);
     let unit = &data.units[i];
     matches!(unit.kind, UnitKind::Close { .. } | UnitKind::BidiControl)
         && !matches!(

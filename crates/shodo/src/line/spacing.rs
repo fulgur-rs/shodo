@@ -14,6 +14,9 @@ pub(crate) use storage::Summaries;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct UnitSpacing {
     pub(crate) word: LayoutUnit,
+    /// Visible end for a discretionary hyphen at the cut after this unit.
+    /// Set after first-line and ruby coordination finalize break classes.
+    pub(super) hyphen_end: Option<std::num::NonZeroU32>,
     /// Last storage piece of the same source grapheme. Mark-only pieces may
     /// be split into another run when a shaping resource budget is small.
     pub(crate) tail: usize,
