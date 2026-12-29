@@ -825,8 +825,10 @@ impl ParagraphBuilder {
         // with the enclosing box's style and the last interned one before
         // building the map key, whose cost grows with the style's size.
         let pair = (style, first_line);
+        let mut reserve = style_key::Work::repeated(pair, self.limits.max_style_work);
         for index in [self.current_style(), self.last_interned] {
-            if !self.reserve_style_work(pair) {
+            if let Err(error) = reserve(&mut self.style_work) {
+                self.error = Some(error);
                 return None;
             }
             if self.styles.get(index as usize).is_some_and(|stored| {
@@ -841,7 +843,8 @@ impl ParagraphBuilder {
         if !self.check(self.limits.max_style_bytes, LimitKind::StyleBytes, data) {
             return None;
         }
-        if !self.reserve_style_work(pair) {
+        if let Err(error) = reserve(&mut self.style_work) {
+            self.error = Some(error);
             return None;
         }
         // With just the root, the enclosing-style comparison already
@@ -854,7 +857,7 @@ impl ParagraphBuilder {
         let key_bytes = style_key::BYTES;
         if let Some(bucket) = hash.and_then(|key| self.style_index.get(&key)) {
             for index in bucket {
-                if let Err(error) = self.style_work.reserve(pair, self.limits.max_style_work) {
+                if let Err(error) = reserve(&mut self.style_work) {
                     self.error = Some(error);
                     return None;
                 }
