@@ -403,9 +403,25 @@ pub(super) mod thread_cache {
     /// matches: such a collection never occupies more than `cap` slots here.
     fn index(hash: u64, cap: usize) -> usize {
         // The low bits also pick the shared index bucket; use the high ones.
-        (hash >> 56) as usize % cap.clamp(1, SLOTS)
+        let byte = (hash >> 56) as usize;
+        if cap >= SLOTS {
+            byte
+        } else {
+            byte % cap.max(1)
+        }
     }
 
+    #[test]
+    fn slot_index_matches_bounded_remainder_for_every_high_byte() {
+        for cap in (0..=SLOTS + 1).chain([usize::MAX]) {
+            for byte in 0..=u8::MAX {
+                let hash = (u64::from(byte) << 56) | 0x00ff_ffff_ffff_ffff;
+                assert_eq!(index(hash, cap), usize::from(byte) % cap.clamp(1, SLOTS));
+            }
+        }
+    }
+
+    #[inline]
     pub(in crate::font) fn get(
         cap: usize,
         layer: u32,
