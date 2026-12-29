@@ -42,8 +42,14 @@ fn matched_bracket(c: char) -> Option<unicode_bidi::data_source::BidiMatchedOpen
 }
 
 pub(super) fn resolve(scalars: &[super::itemize::Scalar]) -> Vec<Script> {
-    let data = ScriptWithExtensions::new();
     let mut scripts = Vec::with_capacity(scalars.len());
+    resolve_into(scalars, &mut scripts);
+    scripts
+}
+
+pub(crate) fn resolve_into(scalars: &[super::itemize::Scalar], scripts: &mut Vec<Script>) {
+    scripts.clear();
+    let data = ScriptWithExtensions::new();
     let permits = |c, script| {
         let ext = data.get_script_extensions_val(c);
         !ext.iter().any(|s| !neutral(s)) || ext.contains(&script)
@@ -104,7 +110,6 @@ pub(super) fn resolve(scalars: &[super::itemize::Scalar]) -> Vec<Script> {
         }
         last = scripts[i];
     }
-    scripts
 }
 
 #[cfg(test)]

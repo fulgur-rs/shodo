@@ -26,6 +26,7 @@ pub struct PreparedStyle {
     styles: Arc<Vec<InlineStyle>>,
     limits: Limits,
     warnings: WarningSink,
+    compact: std::sync::OnceLock<Option<compact::Root>>,
 }
 
 impl PreparedStyle {
@@ -40,6 +41,7 @@ impl PreparedStyle {
         }
         sanitize_roots(&mut b.style, &mut b.styles, false, &mut b.warnings);
         Ok(Self {
+            compact: Default::default(),
             style: Arc::new(b.style),
             styles: Arc::new(b.styles),
             limits: b.limits,
@@ -68,6 +70,24 @@ impl PreparedStyle {
         Limits::check(Some(limit), LimitKind::TextBytes, text.len() as u64)?;
         let count = usize::from(!text.is_empty());
         Limits::check(self.limits.max_items, LimitKind::Items, count as u64)?;
+        if (1..=compact::MAX_BYTES).contains(&text.len())
+            && let Some(root) = self
+                .compact
+                .get_or_init(|| compact::Root::new(&self.style, &self.limits, &self.warnings))
+            && let Some(data) = root.build(
+                &self.style,
+                &self.styles,
+                &self.limits,
+                source,
+                text,
+                cx,
+                fonts,
+            )
+        {
+            return Ok(Paragraph {
+                data: ParagraphRepr::Compact(Arc::new(data)),
+            });
+        }
         let raw = [RawItem::Text {
             source,
             range: 0..text.len() as u32,
@@ -96,5 +116,12 @@ impl PreparedStyle {
             &mut ledger,
             |state, ledger| Paragraph::shape_analysis(state, cx, fonts, ledger),
         )
+    }
+}
+
+#[cfg(test)]
+impl PreparedStyle {
+    pub(super) fn force_full(&mut self) {
+        self.compact = std::sync::OnceLock::from(None);
     }
 }

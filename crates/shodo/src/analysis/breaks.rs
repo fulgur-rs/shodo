@@ -557,7 +557,7 @@ fn starts_with_conditional_starter(text: &str) -> bool {
         })
 }
 
-fn icu_graphemes(text: &str) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn icu_graphemes(text: &str) -> impl Iterator<Item = usize> + '_ {
     let boundaries = GraphemeClusterSegmenter::new().segment_str(text);
     #[cfg(test)]
     let boundaries = tests::observe_graphemes(boundaries);
@@ -607,6 +607,42 @@ fn simple_line_cuts(text: &str, profile: Profile) -> Option<impl Iterator<Item =
             .chain(interior)
             .chain((!text.is_empty()).then_some(text.len())),
     )
+}
+
+/// Normal, single-style text without projections. Only interior cuts
+/// coinciding with grapheme boundaries are used by the caller.
+pub(crate) fn simple_breaks(text: &str, style: &InlineStyle, mut accept: impl FnMut(u32)) {
+    let profile = Profile::new(style);
+    debug_assert_eq!((profile.strict, profile.word), (0, 0));
+    if style.text_wrap_mode == TextWrapMode::NoWrap {
+        return;
+    }
+    let mut visit = |at: usize| {
+        if at > 0 && at < text.len() && !starts_with_conditional_starter(&text[at..]) {
+            accept(at as u32);
+        }
+    };
+    if let Some(cuts) = simple_line_cuts(text, profile) {
+        cuts.for_each(visit);
+    } else {
+        let cuts = line_segmenter(profile, LineBreakWordOption::Normal).segment_str(text);
+        for at in AsciiTailored::new(text, cuts, true) {
+            visit(at);
+        }
+    }
+}
+
+impl BreakAnalysis {
+    /// Recreate the three identical boundary views of untransformed text.
+    pub(crate) fn simple(opportunities: Vec<BreakOpportunity>) -> Self {
+        Self {
+            graphemes: opportunities.iter().map(|o| o.offset).collect(),
+            distinct_starts: None,
+            distinct_carets: None,
+            authored_bidi_controls: Vec::new(),
+            opportunities,
+        }
+    }
 }
 
 pub(crate) fn analyze_breaks(

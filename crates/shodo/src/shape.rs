@@ -9,7 +9,7 @@
 const EXPANSION_FACTOR: u64 = 512;
 const MIN_EXPANSION: u64 = 65536;
 
-fn expansion_ceiling(scalars: usize) -> u64 {
+pub(crate) fn expansion_ceiling(scalars: usize) -> u64 {
     MIN_EXPANSION.max((scalars as u64).saturating_mul(EXPANSION_FACTOR))
 }
 
@@ -33,6 +33,7 @@ pub(crate) fn expansion_window(
 }
 
 pub(crate) mod cache;
+pub(crate) mod compact;
 mod features;
 pub(crate) use features::FeatureSets;
 mod input;
@@ -860,6 +861,71 @@ struct ShapeOptions<'a> {
     window_instances: Option<&'a mut WindowInstances>,
 }
 
+fn prepare_run(
+    fonts: &crate::font::FontCollection,
+    data: &peniko::FontData,
+    found: &crate::font::FontMatch,
+    style: &crate::style::InlineStyle,
+    script: [u8; 4],
+    features: &Arc<[harfrust::Feature]>,
+) -> (
+    instance_cache::Resolved,
+    Option<instance::ResolutionWarning>,
+    bool,
+) {
+    let (shaper, mut instance, size, warning, inline_coords) =
+        instance::resolve_with_warning(data.data.as_ref(), data.index, found, style, script);
+    let (metrics, vertical_metrics) =
+        fonts.metrics_from_data(found.id, data, size, &instance.coords);
+    let instance_mut = Arc::get_mut(&mut instance).expect("new instance");
+    instance_mut.metrics = metrics;
+    instance_mut.vertical_metrics = vertical_metrics;
+    instance_mut.features = features.clone();
+    ((shaper, instance, size), warning, inline_coords)
+}
+
+fn shape_buffer(
+    plans: &mut cache::PlanCache,
+    font: FontId,
+    shaper: &harfrust::ShaperFont<'_, '_>,
+    buffer: &mut harfrust::Buffer,
+    features: &[harfrust::Feature],
+    scalars: usize,
+) -> Result<(), LimitExceeded> {
+    let plan = plans.get(font, shaper, buffer, features);
+    harfrust::shape(
+        shaper,
+        buffer,
+        harfrust::ShapeOptions::default()
+            .features(features)
+            .plan(Some(&plan)),
+    )
+    .expect("matching shaping plan and buffer properties");
+    if !buffer.allocation_successful() {
+        let ceiling = expansion_ceiling(scalars);
+        return Err(LimitExceeded {
+            kind: crate::limits::LimitKind::ShapedGlyphs,
+            limit: ceiling,
+            actual: ceiling.saturating_add(1),
+        });
+    }
+    #[cfg(test)]
+    HARFRUST_SHAPE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    Ok(())
+}
+
+fn recycle_buffer(cx: &mut crate::LayoutContext, mut buffer: harfrust::Buffer, scalars: usize) {
+    cx.scratch_bytes = cx.scratch_bytes.max(
+        scalars
+            .max(buffer.len())
+            .max(4)
+            .next_power_of_two()
+            .saturating_mul(128),
+    );
+    buffer.clear();
+    cx.scratch = Some(buffer);
+}
+
 fn shape_inputs<'a>(
     cx: &mut crate::LayoutContext,
     items: impl IntoIterator<Item = input::ShapeInput<'a>>,
@@ -911,23 +977,7 @@ fn shape_inputs<'a>(
             .as_ref()
             .zip(font_data.as_ref())
             .map(|(found, data)| {
-                let prepare = || {
-                    let (shaper, mut instance, size, warning, inline_coords) =
-                        instance::resolve_with_warning(
-                            data.data.as_ref(),
-                            data.index,
-                            found,
-                            style,
-                            original.script,
-                        );
-                    let (metrics, vertical_metrics) =
-                        fonts.metrics_from_data(found.id, data, size, &instance.coords);
-                    let instance_mut = Arc::get_mut(&mut instance).expect("new instance");
-                    instance_mut.metrics = metrics;
-                    instance_mut.vertical_metrics = vertical_metrics;
-                    instance_mut.features = features.clone();
-                    ((shaper, instance, size), warning, inline_coords)
-                };
+                let prepare = || prepare_run(fonts, data, found, style, original.script, &features);
                 match window_instances.as_deref_mut() {
                     Some(cache) => {
                         cache.resolve(found, style, original.script, &features, warnings, prepare)
@@ -1140,26 +1190,15 @@ fn shape_inputs<'a>(
             }
             buffer.set_flags(flags);
             let features = &run_instance.features;
-            let plan = cx.plans.get(found.id, shaper, &buffer, features);
-            harfrust::shape(
+            shape_buffer(
+                &mut cx.plans,
+                found.id,
                 shaper,
                 &mut buffer,
-                harfrust::ShapeOptions::default()
-                    .features(features)
-                    .plan(Some(&plan)),
-            )
-            .expect("matching shaping plan and buffer properties");
-            if !buffer.allocation_successful() {
-                let ceiling = expansion_ceiling(scalars.len());
-                return Err(LimitExceeded {
-                    kind: crate::limits::LimitKind::ShapedGlyphs,
-                    limit: ceiling,
-                    actual: ceiling.saturating_add(1),
-                });
-            }
+                features,
+                scalars.len(),
+            )?;
             let mut shaped = buffer;
-            #[cfg(test)]
-            HARFRUST_SHAPE_CALLS.with(|calls| calls.set(calls.get() + 1));
             Limits::check(
                 output_limit,
                 crate::limits::LimitKind::ShapedGlyphs,
@@ -1212,16 +1251,7 @@ fn shape_inputs<'a>(
             } else {
                 window.append(|at| at, &mut store, &mut runs, warnings, sat);
             }
-            cx.scratch_bytes = cx.scratch_bytes.max(
-                scalars
-                    .len()
-                    .max(shaped.len())
-                    .max(4)
-                    .next_power_of_two()
-                    .saturating_mul(128),
-            );
-            shaped.clear();
-            cx.scratch = Some(shaped);
+            recycle_buffer(cx, shaped, scalars.len());
             cx.bound_shaping_scratch(limits);
         }
     }

@@ -20,7 +20,7 @@ std::thread_local! {
 
 const ENTRIES: usize = 8;
 const BYTES: usize = 16 * 1024;
-type Resolved = (skrifa::instance::Location, Arc<RunInstance>, f32);
+pub(super) type Resolved = (skrifa::instance::Location, Arc<RunInstance>, f32);
 
 #[derive(Clone, Copy)]
 pub(super) struct Key<'items, 'styles> {

@@ -324,6 +324,32 @@ impl TransformSpan {
 }
 
 impl OffsetMapping {
+    pub(crate) fn single_cost(source: crate::node::TextSource) -> u64 {
+        match source {
+            crate::node::TextSource::Dom { .. } => UNIT_BYTES,
+            crate::node::TextSource::Generated { .. } => GENERATED_BYTES,
+        }
+    }
+
+    /// One nonempty, untransformed input whose mapping was admitted at build.
+    pub(crate) fn single(source: crate::node::TextSource, len: u32) -> Self {
+        match source {
+            crate::node::TextSource::Dom { node, offset } => Self {
+                units: vec![MappingUnit {
+                    kind: MappingKind::Identity,
+                    node,
+                    dom: offset..offset.saturating_add(len),
+                    text: 0..len,
+                }],
+                ..Default::default()
+            },
+            crate::node::TextSource::Generated { node } => Self {
+                generated: vec![(0..len, node)],
+                ..Default::default()
+            },
+        }
+    }
+
     pub(crate) fn rebind_nodes(
         &self,
         mut map: impl FnMut(NodeId) -> Option<NodeId>,

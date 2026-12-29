@@ -425,6 +425,15 @@ impl Paragraph {
         // Intrinsic work can replace the caches used by a retained trial.
         cx.completed = None;
         cx.begin_reshape_operation();
+        if let Some(data) = self.data.compact()
+            && *options == LineOptions::default()
+        {
+            cx.warnings.set_max(data.limits.max_warnings);
+            if let Some(sizes) = data.intrinsic_sizes(cx) {
+                return sizes;
+            }
+            cx.begin_reshape_operation();
+        }
         let first = self.data.first_line.as_ref();
         #[cfg(test)]
         let force_two_passes = FORCE_TWO_PASSES.with(std::cell::Cell::get);

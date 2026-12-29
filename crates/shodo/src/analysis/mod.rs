@@ -69,7 +69,7 @@ pub(crate) enum ItemKind {
     BidiControl,
 }
 
-mod scripts;
+pub(crate) mod scripts;
 
 pub(crate) mod language;
 

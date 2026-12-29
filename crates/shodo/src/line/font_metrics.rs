@@ -551,6 +551,26 @@ impl StyleMetricsMemo {
     }
 }
 
+/// Resolve one root without allocating a one-element style table.
+pub(crate) fn resolve_root(
+    memo: &mut StyleMetricsMemo,
+    fonts: &FontCollection,
+    style: &InlineStyle,
+    warnings: &mut WarningSink,
+) -> StyleMetrics {
+    let layer = fonts.layer_id();
+    let generations = fonts.generations();
+    if let Some(metrics) = memo.get(layer, generations, style) {
+        return metrics;
+    }
+    let before = warnings.checkpoint();
+    let metrics = resolve(fonts, style, warnings);
+    if before.unchanged(warnings) && fonts.generations() == generations {
+        memo.insert(layer, generations, style, metrics);
+    }
+    metrics
+}
+
 /// [`resolve_styles`] that first reuses metrics an earlier paragraph of the
 /// same context resolved, and keeps the new ones for later paragraphs.
 pub(crate) fn resolve_styles_memo(
@@ -559,6 +579,9 @@ pub(crate) fn resolve_styles_memo(
     styles: &[InlineStyle],
     warnings: &mut WarningSink,
 ) -> Vec<StyleMetrics> {
+    if let [style] = styles {
+        return vec![resolve_root(memo, fonts, style, warnings)];
+    }
     let layer = fonts.layer_id();
     let mut cache = None;
     let mut resolved = Vec::with_capacity(styles.len());
@@ -569,14 +592,9 @@ pub(crate) fn resolve_styles_memo(
             continue;
         }
         let before = warnings.checkpoint();
-        let metrics = if styles.len() == 1 {
-            // A single style has no later peer to deduplicate in this build.
-            resolve(fonts, style, warnings)
-        } else {
-            cache
-                .get_or_insert_with(StyleMetricsCache::default)
-                .resolve(fonts, style, &resolved, warnings)
-        };
+        let metrics = cache
+            .get_or_insert_with(StyleMetricsCache::default)
+            .resolve(fonts, style, &resolved, warnings);
         if before.unchanged(warnings) && fonts.generations() == generations {
             memo.insert(layer, generations, style, metrics);
         }
