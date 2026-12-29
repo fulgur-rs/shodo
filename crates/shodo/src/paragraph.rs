@@ -727,7 +727,10 @@ impl AtomicSizes {
 /// Minimum and maximum intrinsic inline sizes in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct IntrinsicSizes {
+    /// Inline size with all eligible soft wrapping opportunities taken.
     pub min_content: f32,
+    /// Inline size without soft wrapping. For plain text with forced breaks,
+    /// this is the width of the widest resulting line.
     pub max_content: f32,
 }
 

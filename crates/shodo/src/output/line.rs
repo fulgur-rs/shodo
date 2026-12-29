@@ -725,7 +725,9 @@ impl Line {
             .flat_map(move |mapping| mapping.dom_owners(self.text_range.clone()))
     }
 
-    /// Range of [`Self::text`] covered by this line.
+    /// UTF-8 byte range of this line in [`Self::text`]. Extract the processed
+    /// text with `&line.text()[line.text_range()]`. For byte ranges in the
+    /// original source nodes, use [`Self::owners`].
     pub fn text_range(&self) -> Range<usize> {
         self.text_range.start as usize..self.text_range.end as usize
     }

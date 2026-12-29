@@ -177,7 +177,10 @@ impl LayoutContext {
         Self::default()
     }
 
-    /// Warnings recorded by line layout since the last call.
+    /// Drains warnings from measurement and line layout across all paragraphs
+    /// processed with this context since the last call. Call after each
+    /// operation to keep diagnostics separate. Build warnings are available
+    /// through [`crate::Paragraph::warnings`].
     pub fn take_warnings(&mut self) -> Vec<Warning> {
         self.warnings.take()
     }

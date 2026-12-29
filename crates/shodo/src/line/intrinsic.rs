@@ -373,10 +373,49 @@ fn simple_first_line_intrinsics(
 }
 
 impl Paragraph {
-    /// Measures intrinsic margin-box widths, including floats and clear.
-    /// Missing caller dimensions collapse to zero and produce a warning.
+    /// Measures [`IntrinsicSizes`] before choosing a container width.
+    ///
+    /// Pass [`AtomicIntrinsics::EMPTY`] for text alone. For atomic inlines and
+    /// floats, supply margin-box widths by node. Measurement accounts for
+    /// floats and clear. Missing dimensions count as zero and produce a
+    /// warning retrievable with [`LayoutContext::take_warnings`].
+    ///
+    /// For the widest line advance after wrapping at a known width, use
+    /// [`Self::max_inline_size`].
+    ///
     /// Edge reshaping is budgeted per call, with first-line min/max passes
     /// sharing the same budget.
+    ///
+    /// # Examples
+    ///
+    /// A forced break keeps the two labels on separate lines even at
+    /// `max_content` width.
+    ///
+    /// ```
+    /// use shodo::font::{FontCollection, FontOptions};
+    /// use shodo::limits::Limits;
+    /// use shodo::node::{NodeId, TextSource};
+    /// use shodo::style::{LineOptions, ParagraphStyle};
+    /// use shodo::{AtomicIntrinsics, AtomicSizes, LayoutContext, ParagraphBuilder};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let limits = Limits::default();
+    /// let fonts = FontCollection::with_options(&limits, FontOptions {
+    ///     system_fonts: false, ..Default::default()
+    /// });
+    /// let mut cx = LayoutContext::new();
+    /// let mut builder = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+    /// builder.push_text(TextSource::Generated { node: NodeId(1) }, "Hello")
+    ///     .push_forced_break(NodeId(2))
+    ///     .push_text(TextSource::Generated { node: NodeId(3) }, "Hello");
+    /// let paragraph = builder.build(&mut cx, &fonts)?;
+    /// let options = LineOptions::default();
+    /// let sizes = paragraph.intrinsic_sizes(&mut cx, &options, &AtomicIntrinsics::EMPTY);
+    /// let lines = paragraph.break_all(&mut cx, &options, sizes.max_content, &AtomicSizes::EMPTY);
+    /// assert_eq!(lines.len(), 2);
+    /// assert_eq!(sizes.max_content, lines[0].inline_size());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn intrinsic_sizes(
         &self,
         cx: &mut LayoutContext,
