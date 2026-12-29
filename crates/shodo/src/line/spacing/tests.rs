@@ -101,3 +101,24 @@ fn repeated_tracking_preserves_rounding_and_each_warning() {
         }
     }
 }
+
+#[test]
+fn overlay_ranges_match_per_glyph_ownership() {
+    for starts in [&[2][..], &[2, 2, 4, 5, 8], &[2, 3, 4, 6, 6, 8]] {
+        for glyphs in [&[][..], &[1, 2, 2, 5, 7, 9], &[4, 4, 4], &[8]] {
+            let mut cursor = 0;
+            for owner in 0..starts.len() {
+                let range =
+                    super::owned_glyphs(glyphs, &mut cursor, starts.get(owner + 1).copied());
+                let expected = (0..glyphs.len()).filter(|&g| {
+                    starts
+                        .partition_point(|&start| start <= glyphs[g])
+                        .saturating_sub(1)
+                        == owner
+                });
+                assert!(range.eq(expected));
+            }
+            assert_eq!(cursor, glyphs.len());
+        }
+    }
+}
