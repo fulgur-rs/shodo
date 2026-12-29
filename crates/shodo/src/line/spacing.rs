@@ -86,7 +86,7 @@ pub(crate) fn build(
         heap = vec![false; data.styles.len()];
         &mut heap[..]
     };
-    for (flag, style) in chinese.iter_mut().zip(&data.styles) {
+    for (flag, style) in chinese.iter_mut().zip(data.styles.iter()) {
         *flag = super::autospace::chinese(style.lang.as_deref());
     }
     // `data.units` and each unit's `typographic_starts` sub-range advance

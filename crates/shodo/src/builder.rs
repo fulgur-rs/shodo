@@ -181,7 +181,9 @@ impl ParagraphBuilder {
         let admission = Self::root_style_bytes(root, style, limits, &mut style_work);
         let mut styles = Vec::new();
         let paragraph = if admission.is_ok() {
-            styles.push(root.clone());
+            // Start with the admitted root. A single-style paragraph can
+            // share its table without growing or trimming a four-slot buffer.
+            styles = vec![root.clone()];
             style.cloned().unwrap_or_else(|| ParagraphStyle {
                 root: root.clone(),
                 ..Default::default()

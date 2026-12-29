@@ -114,7 +114,7 @@ pub(crate) struct ParagraphData {
     pub(crate) limits: Arc<Limits>,
     pub(crate) text: String,
     pub(crate) items: Vec<Item>,
-    pub(crate) styles: Vec<InlineStyle>,
+    pub(crate) styles: Arc<Vec<InlineStyle>>,
     pub(crate) combine_spans: Vec<crate::analysis::combine::CombineSpan>,
     pub(crate) combine_geometry: crate::analysis::combine::Geometry,
     pub(crate) style_metrics: Vec<crate::line::font_metrics::StyleMetrics>,
@@ -179,24 +179,53 @@ pub(crate) struct ParagraphData {
 pub(crate) struct SharedInputs {
     /// The two styles used last, the latest first: a paragraph with a
     /// first-line style is built from two.
-    styles: [Option<Arc<ParagraphStyle>>; 2],
+    styles: [Option<SharedStyle>; 2],
     limits: Option<Arc<Limits>>,
 }
 
+#[derive(Debug)]
+struct SharedStyle {
+    paragraph: Arc<ParagraphStyle>,
+    // A style can own large family lists. Keep only a weak reference to
+    // the single-entry table so the last paragraph releases those buffers.
+    root: std::sync::Weak<Vec<InlineStyle>>,
+}
+
 impl SharedInputs {
-    pub(crate) fn style(&mut self, style: ParagraphStyle) -> Arc<ParagraphStyle> {
-        let found = self
-            .styles
-            .iter()
-            .flatten()
-            .find(|last| same_paragraph_style(last, &style))
-            .cloned();
-        let shared = found.unwrap_or_else(|| Arc::new(style));
-        if !matches!(&self.styles[0], Some(latest) if Arc::ptr_eq(latest, &shared)) {
+    fn styles(
+        &mut self,
+        style: ParagraphStyle,
+        mut styles: Vec<InlineStyle>,
+    ) -> (Arc<ParagraphStyle>, Arc<Vec<InlineStyle>>) {
+        if let Some(i) = self.styles.iter().position(|last| {
+            last.as_ref()
+                .is_some_and(|s| same_paragraph_style(&s.paragraph, &style))
+        }) {
+            self.styles.swap(0, i);
+        } else {
             self.styles.swap(0, 1);
-            self.styles[0] = Some(shared.clone());
+            self.styles[0] = Some(SharedStyle {
+                paragraph: Arc::new(style),
+                root: std::sync::Weak::new(),
+            });
         }
-        shared
+        let entry = self.styles[0].as_mut().unwrap();
+        // The normal and first-line roots are synchronized with their
+        // sanitized first entries. Other entries can differ independently.
+        if let [root] = styles.as_slice() {
+            debug_assert!(crate::builder::same_inline(root, &entry.paragraph.root));
+            if let Some(table) = entry.root.upgrade() {
+                return (Arc::clone(&entry.paragraph), table);
+            }
+        }
+        // Keep the Vec backing allocation. Converting a large table into
+        // an Arc slice would copy every style during finalization.
+        trim(&mut styles);
+        let table = Arc::new(styles);
+        if table.len() == 1 {
+            entry.root = Arc::downgrade(&table);
+        }
+        (Arc::clone(&entry.paragraph), table)
     }
 
     pub(crate) fn limits(&mut self, limits: &Limits) -> Arc<Limits> {
@@ -385,7 +414,6 @@ impl ParagraphData {
         }
         trim(&mut self.source_spans);
         trim(&mut self.items);
-        trim(&mut self.styles);
         trim(&mut self.combine_spans);
         trim(&mut self.style_metrics);
         trim(&mut self.autospace_spaces);

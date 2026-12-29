@@ -97,6 +97,8 @@ fn styles_that_compare_equal_but_differ_in_a_zero_sign_are_not_shared() {
     let other = build(&mut cx, &negative, &limits, "Item 2");
     assert!(!Arc::ptr_eq(&one.data.style, &other.data.style));
     assert!(other.data.style.root.letter_spacing.is_sign_negative());
+    assert!(other.data.styles[0].letter_spacing.is_sign_negative());
+    assert!(!Arc::ptr_eq(&one.data.styles, &other.data.styles));
 }
 
 #[test]
@@ -113,4 +115,56 @@ fn a_first_line_style_tells_two_paragraph_styles_apart() {
     let third = build(&mut cx, &with_first_line, &limits, "Item 3");
     assert!(!Arc::ptr_eq(&one.data.style, &other.data.style));
     assert!(Arc::ptr_eq(&other.data.style, &third.data.style));
+    let first = &other.data.first_line.as_ref().unwrap().data;
+    let next = &third.data.first_line.as_ref().unwrap().data;
+    assert!(Arc::ptr_eq(&first.styles, &next.styles));
+    assert!(!Arc::ptr_eq(&first.styles, &other.data.styles));
+    assert_eq!(first.styles[0].font_size, 20.0);
+}
+
+#[test]
+fn root_tables_follow_the_two_style_slots_without_keeping_buffers_alive() {
+    let limits = Limits::default();
+    let mut cx = LayoutContext::new();
+    let a = style();
+    let mut b = a.clone();
+    b.root.font_size += 1.0;
+    let mut c = b.clone();
+    c.root.font_size += 1.0;
+
+    let first = build(&mut cx, &a, &limits, "Item 1");
+    let second = build(&mut cx, &b, &limits, "Item 2");
+    let again = build(&mut cx, &a, &limits, "Item 3");
+    assert!(Arc::ptr_eq(&first.data.styles, &again.data.styles));
+    assert!(!Arc::ptr_eq(&first.data.styles, &second.data.styles));
+    let third = build(&mut cx, &c, &limits, "Item 4");
+    let old = Arc::downgrade(&third.data.styles);
+    drop(third);
+    assert!(old.upgrade().is_none());
+    let refreshed = build(&mut cx, &c, &limits, "Item 5");
+    assert_eq!(refreshed.data.styles[0], c.root);
+    let evicted = build(&mut cx, &b, &limits, "Item 6");
+    assert!(!Arc::ptr_eq(&second.data.styles, &evicted.data.styles));
+    cx.shrink_to(0);
+    let new = build(&mut cx, &b, &limits, "Item 7");
+    assert!(!Arc::ptr_eq(&new.data.styles, &evicted.data.styles));
+}
+
+#[test]
+fn additional_inline_styles_do_not_alias_a_root_table() {
+    let limits = Limits::default();
+    let mut cx = LayoutContext::new();
+    let root = style();
+    let single = build(&mut cx, &root, &limits, "Item");
+    let mut span = root.root.clone();
+    span.font_size += 1.;
+    let fonts = crate::test_support::fonts::collection(&limits);
+    let mixed = crate::RichText::new(&root)
+        .push("price", &span)
+        .build(&mut cx, &fonts)
+        .unwrap();
+    assert!(Arc::ptr_eq(&single.data.style, &mixed.data.style));
+    assert_eq!(mixed.data.styles.as_ref(), &[root.root.clone(), span]);
+    let again = build(&mut cx, &root, &limits, "Other");
+    assert!(Arc::ptr_eq(&single.data.styles, &again.data.styles));
 }

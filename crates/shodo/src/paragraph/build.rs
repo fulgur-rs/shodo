@@ -883,6 +883,7 @@ fn build_data(
             });
         }
     }
+    let (style, styles) = cx.paragraph_inputs.styles(style, styles);
     let data = ParagraphData {
         ruby: Default::default(),
         #[cfg(test)]
@@ -904,7 +905,7 @@ fn build_data(
         edge_basis: 0.0,
         source_spans: processed.source_spans,
         id,
-        style: cx.paragraph_inputs.style(style),
+        style,
         limits: cx.paragraph_inputs.limits(&limits),
         text: processed.text,
         items: processed.items,

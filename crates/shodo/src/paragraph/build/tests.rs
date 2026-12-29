@@ -549,7 +549,7 @@ fn warning_producing_empty_styles_match_uncached_warning_sequence() {
     assert_eq!(resolves, paragraph.data.styles.len());
 
     let mut uncached_warnings = WarningSink::new(limits.max_warnings);
-    for style in &paragraph.data.styles {
+    for style in paragraph.data.styles.iter() {
         crate::line::font_metrics::resolve(&fonts, style, &mut uncached_warnings);
     }
     assert_eq!(paragraph.warnings(), uncached_warnings.as_slice());

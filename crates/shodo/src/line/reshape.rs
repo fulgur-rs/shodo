@@ -814,10 +814,12 @@ mod tests {
         // Force a real edge shape with another GSUB result, isolating the
         // owned-source contract from the separate intra-cluster break work.
         let data = std::sync::Arc::get_mut(&mut p.data).unwrap();
-        data.styles[0].font_features.push(FontFeature {
-            tag: *b"liga",
-            value: 0,
-        });
+        std::sync::Arc::make_mut(&mut data.styles)[0]
+            .font_features
+            .push(FontFeature {
+                tag: *b"liga",
+                value: 0,
+            });
         // This fixture mutates otherwise immutable paragraph styles.
         data.shape_features = crate::shape::FeatureSets::new(&data.shape_items, &data.styles);
         data.units[0].unsafe_to_break = true;
@@ -970,7 +972,8 @@ mod tests {
         let token = first.break_token();
         drop(first);
         let data = std::sync::Arc::get_mut(&mut p.data).unwrap();
-        data.styles[0].font_kerning = crate::style::FontKerning::None;
+        std::sync::Arc::make_mut(&mut data.styles)[0].font_kerning =
+            crate::style::FontKerning::None;
         data.shape_features = crate::shape::FeatureSets::new(&data.shape_items, &data.styles);
         data.units
             .iter_mut()
