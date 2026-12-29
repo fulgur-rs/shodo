@@ -177,20 +177,32 @@ impl ParagraphBuilder {
     }
 
     fn with_root(root: &InlineStyle, style: Option<&ParagraphStyle>, limits: &Limits) -> Self {
-        let mut builder = Self {
-            style: ParagraphStyle::default(),
+        let mut style_work = style_key::Work::default();
+        let admission = Self::root_style_bytes(root, style, limits, &mut style_work);
+        let mut styles = Vec::new();
+        let paragraph = if admission.is_ok() {
+            styles.push(root.clone());
+            style.cloned().unwrap_or_else(|| ParagraphStyle {
+                root: root.clone(),
+                ..Default::default()
+            })
+        } else {
+            ParagraphStyle::default()
+        };
+        Self {
+            style: paragraph,
             limits: limits.clone(),
             text: String::new(),
             items: Vec::new(),
-            styles: Vec::new(),
+            styles,
             first_line_styles: FastMap::default(),
             first_line_edges: FastMap::default(),
             style_index: crate::hashing::FastMap::default(),
-            style_bytes: 0,
+            style_bytes: admission.unwrap_or(0),
             last_interned: 0,
-            style_work: Default::default(),
+            style_work,
             stack: Vec::new(),
-            error: None,
+            error: admission.err(),
             warnings: WarningSink::new(limits.max_warnings),
             offset_mapping: true,
             line_break_override: None,
@@ -199,36 +211,30 @@ impl ParagraphBuilder {
             ruby_annotation: false,
             edge_basis: 0.0,
             edge_template: None,
-        };
-        // Also bounds the family-descriptor walk used to size owned copies.
-        if !builder.reserve_style_work((root, style.and_then(|s| s.first_line.as_ref()))) {
-            return builder;
         }
+    }
+
+    fn root_style_bytes(
+        root: &InlineStyle,
+        style: Option<&ParagraphStyle>,
+        limits: &Limits,
+        work: &mut style_key::Work,
+    ) -> Result<u64, LimitExceeded> {
+        // Also bounds the family-descriptor walk used to size owned copies.
+        work.reserve(
+            (root, style.and_then(|s| s.first_line.as_ref())),
+            limits.max_style_work,
+        )?;
         let data = style
             .map_or_else(
                 || crate::style::memory::inline(root),
                 crate::style::memory::paragraph,
             )
             .saturating_add(crate::style::memory::inline(root));
-        if !builder.check(limits.max_style_bytes, LimitKind::StyleBytes, data) {
-            return builder;
-        }
-        let bytes = style_key::BYTES;
-        if !builder.check(
-            limits.max_style_bytes,
-            LimitKind::StyleBytes,
-            data.saturating_add(bytes),
-        ) {
-            return builder;
-        }
-        if let Some(style) = style {
-            builder.style = style.clone();
-        } else {
-            builder.style.root = root.clone();
-        }
-        builder.styles.push(root.clone());
-        builder.style_bytes = data.saturating_add(bytes);
-        builder
+        Limits::check(limits.max_style_bytes, LimitKind::StyleBytes, data)?;
+        let total = data.saturating_add(style_key::BYTES);
+        Limits::check(limits.max_style_bytes, LimitKind::StyleBytes, total)?;
+        Ok(total)
     }
 
     /// The first limit violation, if any.
@@ -1322,6 +1328,43 @@ mod tests {
         assert_eq!(b.styles.len(), 3, "root, big and bold");
         assert_eq!(b.stack, [1, 1, 2]);
         assert_eq!(b.error(), None);
+    }
+
+    #[test]
+    fn root_style_checks_preserve_the_first_exceeded_budget() {
+        let style = ParagraphStyle {
+            first_line: Some(bold()),
+            ..Default::default()
+        };
+        let data =
+            crate::style::memory::paragraph(&style) + crate::style::memory::inline(&style.root);
+        let total = data + style_key::BYTES;
+        for (limit, actual) in [(data - 1, data), (total - 1, total)] {
+            let limits = Limits {
+                max_style_bytes: Some(limit),
+                ..Limits::default()
+            };
+            let builder = ParagraphBuilder::new(&style, &limits);
+            assert_eq!(
+                builder.error(),
+                Some(LimitExceeded {
+                    kind: LimitKind::StyleBytes,
+                    limit,
+                    actual
+                })
+            );
+            assert!(builder.styles.is_empty());
+            assert_eq!(builder.style_bytes, 0);
+        }
+        let limits = Limits {
+            max_style_bytes: Some(total),
+            ..Limits::default()
+        };
+        let builder = ParagraphBuilder::new(&style, &limits);
+        assert_eq!(builder.error(), None);
+        assert_eq!(builder.style, style);
+        assert_eq!(builder.styles, [style.root]);
+        assert_eq!(builder.style_bytes, total);
     }
 
     #[test]
