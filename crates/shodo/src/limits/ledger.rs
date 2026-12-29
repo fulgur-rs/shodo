@@ -84,6 +84,14 @@ pub(crate) struct Reservations(Vec<Charge>);
 
 pub(crate) struct Capture(Vec<(ScopeId, Cost)>);
 
+/// Only a live capture consumes omissions from the per-scope totals.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replay {
+    Idle,
+    Recording,
+    Excluding,
+}
+
 /// A single owner-indexed admission ledger; paragraph frames contain no budgets.
 pub(crate) struct LimitsLedger {
     scopes: Vec<Scope>,
@@ -95,7 +103,7 @@ pub(crate) struct LimitsLedger {
     journal: Vec<Charge>,
     snapshots: Vec<Snapshot>,
     checkpoints: Vec<Checkpoint>,
-    replay: bool,
+    replay: Replay,
     capture_omissions: crate::hashing::FastMap<ScopeId, Cost>,
 }
 
@@ -181,7 +189,7 @@ impl LimitsLedger {
             journal: Vec::new(),
             snapshots: Vec::new(),
             checkpoints: Vec::new(),
-            replay: true,
+            replay: Replay::Idle,
             capture_omissions: crate::hashing::FastMap::default(),
         };
         let root = result.add_scope(limits, None);
@@ -401,7 +409,8 @@ impl LimitsLedger {
         // A root has no ancestor that could still reject the charge. With
         // no trial or replay exclusion, its spent counters are the only state.
         let scope = &mut self.scopes[charge.owner];
-        if scope.parent.is_none() && self.checkpoints.is_empty() && self.replay {
+        if scope.parent.is_none() && self.checkpoints.is_empty() && self.replay != Replay::Excluding
+        {
             charge.check(scope)?;
             charge.add_to(&mut scope.spent);
             return Ok(());
@@ -431,7 +440,7 @@ impl LimitsLedger {
                 scope.snapshot = Some(index);
             }
             charge.add_to(&mut scope.spent);
-            if !self.replay {
+            if self.replay == Replay::Excluding {
                 charge.add_to(self.capture_omissions.entry(i).or_default());
             }
             cursor = self.next_owner(i, charge.reach);
@@ -809,13 +818,21 @@ impl LimitsLedger {
         Ok(())
     }
 
-    /// Shared source-cut tables are admitted once and excluded from replay.
+    /// Shared tables and per-dataset work still consume their full budgets.
+    /// Only a capture needs to subtract them from the costs to replay.
     pub(crate) fn record_replay(&mut self, record: bool) {
-        self.replay = record;
+        if self.replay != Replay::Idle {
+            self.replay = if record {
+                Replay::Recording
+            } else {
+                Replay::Excluding
+            };
+        }
     }
 
     pub(crate) fn capture(&mut self) -> Capture {
         self.flush();
+        self.replay = Replay::Recording;
         self.capture_omissions.clear();
         let frame = &self.frames[self.frame];
         let mut costs = Vec::with_capacity(frame.local.len() + 1);
@@ -883,6 +900,7 @@ impl LimitsLedger {
             }
         }
         self.capture_omissions.clear();
+        self.replay = Replay::Idle;
         Reservations(charges)
     }
 

@@ -854,3 +854,40 @@ fn local_windows_follow_raw_ownership_and_reset_at_annotation_paragraphs() {
     enter_base(&mut ledger, u64::MAX, 12, u32::MAX - 2);
     ledger.check_transient_text(u32::MAX).unwrap();
 }
+
+#[test]
+fn replay_exclusions_only_record_during_capture() {
+    let limits = Limits {
+        max_analysis_bytes: Some(15),
+        ..Limits::unlimited()
+    };
+    let mut ledger = LimitsLedger::new(&limits);
+    let kind = LimitKind::AnalysisBytes;
+    ledger.record_replay(false);
+    ledger.charge(kind, 3).unwrap();
+    ledger.record_replay(true);
+    assert_eq!(ledger.capture_omissions.capacity(), 0);
+
+    let capture = ledger.capture();
+    ledger.charge(kind, 2).unwrap();
+    ledger.record_replay(false);
+    ledger.charge(kind, 5).unwrap();
+    ledger.record_replay(true);
+    let reservations = ledger.captured(capture);
+    ledger.commit(reservations).unwrap();
+    assert_eq!(ledger.used(0, kind), 12);
+
+    ledger.record_replay(false);
+    ledger.charge(kind, 3).unwrap();
+    assert_eq!(
+        ledger.charge(kind, 1),
+        Err(LimitExceeded {
+            kind,
+            limit: 15,
+            actual: 16
+        })
+    );
+    ledger.record_replay(true);
+    assert!(ledger.capture_omissions.is_empty());
+    assert_eq!(ledger.used(0, kind), 15);
+}
