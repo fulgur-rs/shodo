@@ -18,3 +18,27 @@ fn monotone_and_overlapping_cluster_queries_match_binary_search() {
         }
     }
 }
+
+#[test]
+fn internal_gaps_keep_all_owners_on_their_logical_line() {
+    let gaps = [0, 2, 2, 2, 4, 7, 7].map(|assigned| super::super::autospace::Gap {
+        assigned,
+        owner: 0,
+        amount: LayoutUnit::ZERO,
+    });
+    for start in 0..=9 {
+        for end in start..=9 {
+            let expected = gaps
+                .iter()
+                .filter(|g| (start..end).contains(&(g.assigned as usize)));
+            let actual = internal_gaps(&gaps, start, end);
+            assert!(
+                actual
+                    .iter()
+                    .zip(expected.clone())
+                    .all(|(a, b)| std::ptr::eq(a, b))
+            );
+            assert_eq!(actual.len(), expected.count());
+        }
+    }
+}

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn ordinary_text_keeps_spacing_below_64_bytes_per_unit() {
+fn ordinary_text_keeps_spacing_below_48_bytes_per_unit() {
     let limits = crate::limits::Limits::default();
     let style = crate::style::ParagraphStyle::default();
     let fonts = crate::test_support::fonts::collection(&limits);
@@ -19,7 +19,7 @@ fn ordinary_text_keeps_spacing_below_64_bytes_per_unit() {
     let bytes = paragraph.data.unit_spacing.capacity() * std::mem::size_of::<UnitSpacing>()
         + paragraph.data.spacing_summaries.retained_bytes();
     assert!(
-        bytes <= 64 * paragraph.data.units.len(),
+        bytes <= 48 * paragraph.data.units.len(),
         "ordinary spacing retains {bytes} bytes for 4096 units"
     );
 }
