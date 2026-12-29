@@ -219,7 +219,11 @@ fn sample(mut args: impl Iterator<Item = String>) {
     let sample: usize = args.next().expect("sample index").parse().unwrap();
     let reps: usize = args.next().expect("repetitions").parse().unwrap();
     assert!(reps > 0);
-    let limits = Limits::default();
+    let mut limits = Limits::default();
+    if matches!(case, Case::Nested | Case::NestedTab | Case::NestedHugeTab) {
+        // The 160-level samples reserve about 44 million units for bidi controls.
+        limits.max_decoration_work = Some(1 << 26);
+    }
     let fonts = shodo_fixtures::load_fonts(&limits).unwrap();
     let paragraph = builder(case, size, &limits)
         .build(&mut LayoutContext::new(), &fonts.collection)

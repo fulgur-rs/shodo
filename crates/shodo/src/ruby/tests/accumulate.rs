@@ -840,22 +840,30 @@ pub(super) fn pre_nested(depth: usize, text: &str) -> Paragraph {
 
 /// `pre_nested` with every style replaced by `style`.
 pub(super) fn pre_nested_in(depth: usize, text: &str, style: &InlineStyle) -> Paragraph {
-    let limits = Limits::default();
-    let mut content = base_text(30, text, style, &limits);
+    pre_nested_with_limits(depth, text, style, &Limits::default())
+}
+
+fn pre_nested_with_limits(
+    depth: usize,
+    text: &str,
+    style: &InlineStyle,
+    limits: &Limits,
+) -> Paragraph {
+    let mut content = base_text(30, text, style, limits);
     for level in 1..depth {
-        let mut b = ParagraphBuilder::new(&pre_paragraph_in(style), &limits);
+        let mut b = ParagraphBuilder::new(&pre_paragraph_in(style), limits);
         b.push_ruby(
             NodeId(100 + level as u64),
             style,
-            annotated(vec![content], &["に"], RubyOverhang::None, &limits),
+            annotated(vec![content], &["に"], RubyOverhang::None, limits),
         );
         content = RubyContent::from_builder(b);
     }
-    let mut b = ParagraphBuilder::new(&pre_paragraph_in(style), &limits);
+    let mut b = ParagraphBuilder::new(&pre_paragraph_in(style), limits);
     b.push_ruby(
         NodeId(100),
         style,
-        annotated(vec![content], &["に"], RubyOverhang::None, &limits),
+        annotated(vec![content], &["に"], RubyOverhang::None, limits),
     );
     finish(b)
 }
@@ -2587,15 +2595,22 @@ fn j6_operation_counts_report() {
 #[test]
 #[ignore = "report for the shodo-b7d record"]
 fn b7d_operation_counts_report() {
+    fn nested(depth: usize, text: &str, style: &InlineStyle) -> Paragraph {
+        // The 128-level report reserves about 23 million units for bidi controls.
+        let limits = Limits {
+            max_decoration_work: Some(1 << 25),
+            ..Limits::default()
+        };
+        pre_nested_with_limits(depth, text, style, &limits)
+    }
+
     type Shape = (&'static str, fn(usize) -> Paragraph);
     let shapes: [Shape; 6] = [
-        ("nested", |r| pre_nested(r, "日")),
-        ("nestedtab", |r| pre_nested(r, "日\t日")),
+        ("nested", |r| nested(r, "日", &pre_style())),
+        ("nestedtab", |r| nested(r, "日\t日", &pre_style())),
         ("siblings", |r| pre_siblings(r, None, "12")),
         ("siblingstab", |r| pre_siblings(r, Some("\t"), "12")),
-        ("nestedhugetab", |r| {
-            pre_nested_in(r, "日\t日", &huge_pre_style())
-        }),
+        ("nestedhugetab", |r| nested(r, "日\t日", &huge_pre_style())),
         ("siblingshugetab", |r| {
             pre_siblings_in(r, Some("\t"), "12", &huge_pre_style())
         }),

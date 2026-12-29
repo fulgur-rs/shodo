@@ -3362,8 +3362,14 @@ fn tcy_base_reuse_probe_deep_builder(limits: &Limits) -> crate::ParagraphBuilder
         root: cjk.clone(),
         ..Default::default()
     };
-    let base_limits = Limits::default();
-    let mut content = crate::ParagraphBuilder::new(&paragraph_style, &base_limits);
+    // This 250-level fixture reserves about 167M units for bidi controls
+    // and just over 348 MiB of analysis. Imported bases enforce their own limits.
+    let limits = &Limits {
+        max_decoration_work: Some(1 << 28),
+        max_analysis_bytes: Some(512 << 20),
+        ..limits.clone()
+    };
+    let mut content = crate::ParagraphBuilder::new(&paragraph_style, limits);
     for group in 0..GROUPS {
         let separator = NodeId(100_000 + 2 * group);
         let text = NodeId(100_001 + 2 * group);
@@ -3387,13 +3393,10 @@ fn tcy_base_reuse_probe_deep_builder(limits: &Limits) -> crate::ParagraphBuilder
             )
             .close_inline();
     }
-    for level in (0..DEPTH).rev() {
+    for _ in 0..DEPTH {
         let ruby =
             tcy_base_reuse_probe_ruby(crate::RubyContent::from_builder(content), &cjk, limits);
-        content = crate::ParagraphBuilder::new(
-            &paragraph_style,
-            if level == 0 { limits } else { &base_limits },
-        );
+        content = crate::ParagraphBuilder::new(&paragraph_style, limits);
         content.push_ruby(NodeId(1), &cjk, ruby);
     }
     content
