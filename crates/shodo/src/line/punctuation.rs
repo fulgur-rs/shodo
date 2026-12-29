@@ -543,6 +543,7 @@ pub(super) fn pair(a: Punctuation, b: Punctuation) -> (LayoutUnit, LayoutUnit) {
     (right, left)
 }
 
+#[inline]
 pub(super) fn boundary(
     data: &ParagraphData,
     a: super::spacing_summary::Edge,
