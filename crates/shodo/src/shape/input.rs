@@ -123,6 +123,17 @@ pub(super) fn clipped_items(
     text: Range<u32>,
 ) -> impl Iterator<Item = ShapeInput<'_>> {
     let end = text.end;
+    // Expose the single-input upper bound to shape_inputs so it can
+    // reserve exact columns after admitting the glyph count. Use the
+    // same stop condition as take_while, including an empty next item.
+    let items = if items
+        .get(1)
+        .is_some_and(|item| item.scalars.first().is_none_or(|s| s.offset >= end))
+    {
+        &items[..1]
+    } else {
+        items
+    };
     items
         .iter()
         .take_while(move |i| i.scalars.first().is_some_and(|s| s.offset < end))
@@ -215,6 +226,10 @@ mod tests {
         }
         next.end += 15;
         assert!(!can_borrow(&[first.clone(), next.clone()], &(0..30)));
+        let items = [first.clone(), next.clone()];
+        assert_eq!(clipped_items(&items, 3..15).size_hint().1, Some(1));
+        assert_eq!(clipped_items(&items, 3..15).count(), 1);
+        assert_eq!(clipped_items(&items, 3..18).count(), 2);
         next.segment = 4;
         assert!(can_borrow(&[first.clone(), next.clone()], &(0..30)));
         next.segment = 3;

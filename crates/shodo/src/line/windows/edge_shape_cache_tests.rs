@@ -636,3 +636,20 @@ fn accounted_cost_covers_the_heap_the_cache_retains() {
         "edge cache retains {retained} heap bytes but accounts only {accounted}"
     );
 }
+
+#[test]
+fn tight_miss_shares_the_snapshot_until_overlay_mutation() {
+    let mut cache = EdgeShapeCache::default();
+    let owned = Arc::try_unwrap(window(8)).unwrap();
+    let pointer = owned.0.id.as_ptr();
+    let key = (0, 1, None);
+    crate::shape::cache_clone_probe::reset();
+    let handle = cache_owned_window(owned, key, &mut cache);
+    assert_eq!(crate::shape::cache_clone_probe::count(), 0);
+    assert_eq!(handle.0.id.as_ptr(), pointer);
+    assert_eq!(cache.get(&key).unwrap().0.id.as_ptr(), pointer);
+    assert_eq!(cache.cost, window_storage_cost(&handle, true));
+    let (mut output, _) = handle.into_owned();
+    output.id[0] = 99;
+    assert_eq!(cache.get(&key).unwrap().0.id[0], 0);
+}
