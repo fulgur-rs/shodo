@@ -1180,3 +1180,33 @@ fn punctuation_geometry_is_shared_only_for_the_same_face_and_size_until_shrink()
     }
     assert_eq!(build(&mut cx, &first, 16.0), (1, 1));
 }
+
+#[test]
+fn ordinary_first_character_cannot_adjust_a_pair() {
+    let blank = LayoutUnit::from_raw(64);
+    let first = Punctuation {
+        class: P::Other,
+        left: blank,
+        right: blank,
+        size: 16.0,
+        ..Default::default()
+    };
+    for class in [
+        P::Other,
+        P::Opening,
+        P::Closing,
+        P::Middle,
+        P::Space,
+        P::Ps,
+        P::Pe,
+    ] {
+        for size in [12.0, 16.0, 20.0] {
+            let second = Punctuation {
+                class,
+                size,
+                ..first
+            };
+            assert_eq!(pair(first, second), (LayoutUnit::ZERO, LayoutUnit::ZERO));
+        }
+    }
+}

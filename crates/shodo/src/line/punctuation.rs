@@ -549,7 +549,11 @@ pub(super) fn boundary(
 ) -> (LayoutUnit, LayoutUnit) {
     // Most neighbors are ordinary letters whose pair adjustment is zero
     // either way, so decide that before consulting the spacing tree.
-    let adjustment = pair(a.punctuation(data), b.punctuation(data));
+    let first = a.punctuation(data);
+    if first.class == PunctuationClass::Other {
+        return (LayoutUnit::ZERO, LayoutUnit::ZERO);
+    }
+    let adjustment = pair(first, b.punctuation(data));
     if adjustment == (LayoutUnit::ZERO, LayoutUnit::ZERO)
         || blocked
         || !super::spacing_summary::allowed(a, b)
