@@ -279,7 +279,7 @@ struct LayerState {
     local_names: source::LocalNames,
     options: FontOptions,
     generics: std::collections::HashMap<crate::style::GenericFamily, Vec<String>>,
-    fallbacks: Vec<matching::FallbackEntry>,
+    fallbacks: matching::Fallbacks,
 }
 
 struct FamilyFaceIndices {
@@ -523,7 +523,7 @@ impl FontCollection {
                     local_names: Default::default(),
                     options,
                     generics: Default::default(),
-                    fallbacks: Vec::new(),
+                    fallbacks: Default::default(),
                 }),
                 parent,
             }),

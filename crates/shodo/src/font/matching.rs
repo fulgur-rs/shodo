@@ -7,12 +7,16 @@ use crate::style::{FontFamily, FontStyle, FontSynthesis, FontVariation, GenericF
 use crate::unicode::default_ignorable as ignored;
 use fontique::{FontInfo, SourceId, SourceInfo, SourceKind};
 use skrifa::{FontRef, MetadataProvider};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 
 mod cluster;
 pub(super) mod prepared;
 pub(crate) use cluster::FontCluster;
 
 const MAX_CACHE_KEY_BYTES: usize = 4096;
+/// At smaller capacities a bounded scan costs less than heap maintenance.
+const MIN_EVICTION_HEAP: usize = 64;
 
 /// Requested glyph presentation. Auto honors VS15/VS16 and UTS #51 defaults.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,20 +107,31 @@ impl Clone for FontMatch {
     }
 }
 
+struct CachedQuery {
+    value: FontQuery,
+    hash: u64,
+}
+
 pub(super) struct CacheEntry {
-    query: std::sync::Arc<FontQuery>,
+    query: std::sync::Arc<CachedQuery>,
     cluster: Box<str>,
     result: Option<std::sync::Arc<FontMatch>>,
     hash: u64,
     used: std::sync::atomic::AtomicU64,
 }
 impl CacheEntry {
+    fn last_used(&self) -> u64 {
+        #[cfg(test)]
+        eviction_tests::record_stamp_read();
+        self.used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Compares against `query` as if its script were `script`, so callers
     /// that vary only the script per cluster need not clone the query.
     fn matches_key(&self, query: &FontQuery, script: [u8; 4], cluster: &str) -> bool {
         #[cfg(test)]
         matching_tests::record_key_comparison();
-        let own = &*self.query;
+        let own = &self.query.value;
         *self.cluster == *cluster
             && own.script == script
             && own.families == query.families
@@ -133,22 +148,27 @@ impl CacheEntry {
 /// comparison; hits only bump a recency counter and never move entries.
 ///
 /// Memory is what a cache like this is easy to waste, so entries stay small:
-/// every entry of one style shares a single `Arc<FontQuery>` (a document
+/// every entry of one style shares a single `Arc<CachedQuery>` (a document
 /// typically uses a handful of distinct queries but caches hundreds of
 /// clusters), the cluster is a `Box<str>`, and the font generation lives once
 /// on the cache instead of on each entry. A generation change drops every
 /// entry, which could never be hit again anyway. The per-entry overhead of the
 /// index is one `u64` hash, one `u64` recency stamp and a `u64 -> u32` bucket,
-/// all bounded by `match_cache_entries`. A 64-bit hash collision between two
+/// plus one (stamp, slot) pair when the eviction heap is used. All are bounded by
+/// `match_cache_entries`. A 64-bit hash collision between two
 /// different keys just replaces the older entry, which is safe for a cache.
 #[derive(Default)]
 pub(super) struct MatchCache {
     slots: Vec<std::sync::Arc<CacheEntry>>,
-    index: std::collections::HashMap<u64, u32, std::hash::BuildHasherDefault<PreHashed>>,
+    index: CacheIndex<u32>,
+    eviction: BinaryHeap<Reverse<(u64, usize)>>,
     clock: std::sync::atomic::AtomicU64,
     generations: Option<(u64, Option<u64>)>,
-    queries: Vec<std::sync::Weak<FontQuery>>,
+    // Count shared slots only. A thread can keep an evicted entry alive.
+    queries: CacheIndex<(std::sync::Arc<CachedQuery>, usize)>,
 }
+
+type CacheIndex<T> = HashMap<u64, T, std::hash::BuildHasherDefault<PreHashed>>;
 
 /// The index keys are already well-mixed 64-bit hashes.
 #[derive(Default)]
@@ -167,12 +187,16 @@ impl std::hash::Hasher for PreHashed {
     }
 }
 
-fn query_hash(query: &FontQuery) -> foldhash::fast::FoldHasher<'static> {
+fn query_hash(query: &FontQuery) -> impl std::hash::Hasher + Clone {
     use std::hash::Hash;
     // f32 equality treats -0.0 == 0.0; hash them identically.
     let bits = |x: f32| if x == 0.0 { 0 } else { x.to_bits() };
-    // Deterministic seed: keys are hashed only to index a bounded, self-
-    // verifying cache, so DoS resistance is not needed.
+    // This bounded cache always verifies the full key. Its thread-local
+    // front uses the high byte of a 64-bit hash. FxHasher is word-sized,
+    // so keep a full-width hash on 32-bit targets.
+    #[cfg(target_pointer_width = "64")]
+    let mut h = rustc_hash::FxHasher::default();
+    #[cfg(not(target_pointer_width = "64"))]
     let mut h = std::hash::BuildHasher::build_hasher(&foldhash::fast::FixedState::default());
     query.families.len().hash(&mut h);
     for family in &query.families {
@@ -195,13 +219,23 @@ fn query_hash(query: &FontQuery) -> foldhash::fast::FoldHasher<'static> {
     h
 }
 
-fn finish_key(mut h: foldhash::fast::FoldHasher<'static>, script: [u8; 4], cluster: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
+#[derive(Clone, Copy)]
+struct KeyHashes {
+    query: u64,
+    entry: u64,
+}
+
+fn finish_key(mut h: impl std::hash::Hasher, script: [u8; 4], cluster: &str) -> KeyHashes {
+    use std::hash::Hash;
     #[cfg(test)]
     work_tests::record_hash(cluster.len());
     script.hash(&mut h);
+    let query = h.finish();
     cluster.hash(&mut h);
-    h.finish()
+    KeyHashes {
+        query,
+        entry: h.finish(),
+    }
 }
 
 impl MatchCache {
@@ -217,7 +251,8 @@ impl MatchCache {
         if self.generations != Some(generations) {
             self.slots = Vec::new();
             self.index = Default::default();
-            self.queries = Vec::new();
+            self.eviction = BinaryHeap::new();
+            self.queries = Default::default();
             self.generations = Some(generations);
         }
     }
@@ -249,33 +284,84 @@ impl MatchCache {
             .fetch_max(stamp, std::sync::atomic::Ordering::Relaxed);
         Some(entry.clone())
     }
-    /// Reuse the shared query when an equal one is already retained by a live
-    /// entry; dead references are pruned as we look, so the list never
-    /// outgrows the number of live entries.
-    fn intern(&mut self, query: FontQuery) -> std::sync::Arc<FontQuery> {
-        let mut found = None;
-        self.queries.retain(|weak| match weak.upgrade() {
-            Some(shared) => {
-                if found.is_none() && *shared == query {
-                    found = Some(shared);
+
+    fn intern(&mut self, hash: u64, query: FontQuery) -> std::sync::Arc<CachedQuery> {
+        use std::collections::hash_map::Entry;
+        #[cfg(test)]
+        matching_tests::record_intern_probe();
+        match self.queries.entry(hash) {
+            Entry::Occupied(mut entry) => {
+                let (shared, count) = entry.get_mut();
+                if shared.value == query {
+                    *count += 1;
+                    shared.clone()
+                } else {
+                    // A different query with this hash gets its own allocation.
+                    std::sync::Arc::new(CachedQuery { value: query, hash })
                 }
-                true
             }
-            None => false,
-        });
-        found.unwrap_or_else(|| {
-            let shared = std::sync::Arc::new(query);
-            self.queries.push(std::sync::Arc::downgrade(&shared));
-            shared
-        })
+            Entry::Vacant(entry) => {
+                let shared = std::sync::Arc::new(CachedQuery { value: query, hash });
+                entry.insert((shared.clone(), 1));
+                shared
+            }
+        }
     }
+
+    fn replace(&mut self, slot: usize, entry: std::sync::Arc<CacheEntry>) {
+        let old = &self.slots[slot].query;
+        if let Some((shared, count)) = self.queries.get_mut(&old.hash)
+            && std::sync::Arc::ptr_eq(old, shared)
+        {
+            *count -= 1;
+            if *count == 0 {
+                self.queries.remove(&old.hash);
+            }
+        }
+        self.slots[slot] = entry;
+    }
+
+    /// Build the heap only when a full cache first needs to evict. Hits
+    /// and same-slot replacements can only increase a stamp, so each heap
+    /// key is a lower bound. Refresh stale minima until the minimum is
+    /// exact. Each refresh pays for at least one hit or replacement and
+    /// readers still only update the atomic stamp.
+    fn eviction_slot(&mut self, stamp: u64) -> Option<usize> {
+        if self.slots.len() < MIN_EVICTION_HEAP {
+            return self
+                .slots
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, e)| e.last_used())
+                .map(|(i, _)| i);
+        }
+        if self.eviction.is_empty() {
+            self.eviction = self
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(i, e)| Reverse((e.last_used(), i)))
+                .collect();
+        }
+        loop {
+            let mut oldest = self.eviction.peek_mut()?;
+            let Reverse((bound, slot)) = *oldest;
+            let actual = self.slots[slot].last_used();
+            if bound == actual {
+                *oldest = Reverse((stamp, slot));
+                return Some(slot);
+            }
+            *oldest = Reverse((actual, slot));
+        }
+    }
+
     fn insert(
         &mut self,
         cap: usize,
         generations: (u64, Option<u64>),
         query: FontQuery,
         cluster: &str,
-        hash: u64,
+        hashes: KeyHashes,
         result: Option<std::sync::Arc<FontMatch>>,
     ) -> std::sync::Arc<CacheEntry> {
         self.sync(generations);
@@ -284,30 +370,25 @@ impl MatchCache {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .wrapping_add(1);
         let entry = std::sync::Arc::new(CacheEntry {
-            query: self.intern(query),
+            query: self.intern(hashes.query, query),
             cluster: cluster.into(),
             result,
-            hash,
+            hash: hashes.entry,
             used: std::sync::atomic::AtomicU64::new(stamp),
         });
         if let Some(&slot) = self.index.get(&entry.hash) {
             // Same hash: an equal key was concurrently inserted, or a
             // 64-bit collision. Either way keep exactly one entry.
-            self.slots[slot as usize] = entry.clone();
+            self.replace(slot as usize, entry.clone());
             return entry;
         }
         if self.slots.len() >= cap {
-            let Some((victim, _)) = self
-                .slots
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, e)| e.used.load(std::sync::atomic::Ordering::Relaxed))
-            else {
+            let Some(victim) = self.eviction_slot(stamp) else {
                 return entry;
             };
             self.index.remove(&self.slots[victim].hash);
             self.index.insert(entry.hash, victim as u32);
-            self.slots[victim] = entry.clone();
+            self.replace(victim, entry.clone());
         } else {
             self.index.insert(entry.hash, self.slots.len() as u32);
             self.slots.push(entry.clone());
@@ -437,11 +518,68 @@ pub(super) mod thread_cache {
     }
 }
 
-pub(super) struct FallbackEntry {
-    script: [u8; 4],
-    language: Option<String>,
-    families: Vec<String>,
+/// Each script starts a tree of language subtags. Walking it visits each
+/// subtag at most once, even for a long tag with many hyphens. Keep nodes in
+/// a flat arena so dropping caller-supplied tags does not recurse.
+#[derive(Default)]
+pub(super) struct Fallbacks {
+    scripts: HashMap<[u8; 4], usize>,
+    families: Vec<Option<Box<[String]>>>,
+    // Only branches have child maps. The outer key is an internal index,
+    // whereas each inner map hashes caller-supplied subtags.
+    children: crate::hashing::FastMap<usize, HashMap<Box<str>, usize>>,
 }
+
+impl Fallbacks {
+    fn set(&mut self, script: [u8; 4], language: Option<&str>, families: Vec<String>) {
+        let mut new_prefix = || {
+            self.families.push(None);
+            self.families.len() - 1
+        };
+        #[cfg(test)]
+        matching_tests::record_fallback_probe();
+        let mut at = *self.scripts.entry(script).or_insert_with(&mut new_prefix);
+        if let Some(language) = language {
+            for subtag in language.split('-') {
+                #[cfg(test)]
+                matching_tests::record_fallback_probe();
+                let children = self.children.entry(at).or_default();
+                at = if let Some(&next) = children.get(subtag) {
+                    next
+                } else {
+                    let next = new_prefix();
+                    children.insert(subtag.into(), next);
+                    next
+                };
+            }
+        } else if let Some(&empty) = self.children.get(&at).and_then(|map| map.get("")) {
+            // An empty tag ties with the default. The newer default wins
+            // every such tie, but longer tags beginning with '-' still apply.
+            self.families[empty] = None;
+        }
+        self.families[at] = Some(families.into_boxed_slice());
+    }
+
+    fn get(&self, query: &FontQuery) -> Option<&[String]> {
+        #[cfg(test)]
+        matching_tests::record_fallback_probe();
+        let mut at = *self.scripts.get(&query.script)?;
+        let mut best = self.families[at].as_deref();
+        if let Some(language) = &query.language {
+            for subtag in language.split('-') {
+                #[cfg(test)]
+                matching_tests::record_fallback_probe();
+                let Some(&next) = self.children.get(&at).and_then(|map| map.get(subtag)) else {
+                    break;
+                };
+                at = next;
+                best = self.families[at].as_deref().or(best);
+            }
+        }
+        best
+    }
+}
+
 struct Candidate {
     id: FontId,
     /// Explicit registration order, or in-memory catalog source/face identity.
@@ -504,20 +642,15 @@ impl FontCollection {
     pub fn set_fallback_families(
         &self,
         script: [u8; 4],
-        language: Option<String>,
+        mut language: Option<String>,
         families: Vec<String>,
     ) {
         let root = self.root();
-        let language = language.map(|s| s.to_ascii_lowercase());
+        if let Some(tag) = &mut language {
+            tag.make_ascii_lowercase();
+        }
         let mut state = root.state();
-        state
-            .fallbacks
-            .retain(|entry| entry.script != script || entry.language != language);
-        state.fallbacks.push(FallbackEntry {
-            script,
-            language,
-            families,
-        });
+        state.fallbacks.set(script, language.as_deref(), families);
         root.layer
             .generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -667,14 +800,14 @@ impl FontCollection {
         let mut prefix = None;
         move |script, cluster| {
             let text = cluster.as_str();
-            let hash = limit.filter(|max| text.len() <= *max).map(|_| {
+            let hashes = limit.filter(|max| text.len() <= *max).map(|_| {
                 finish_key(
                     prefix.get_or_insert_with(|| query_hash(base)).clone(),
                     script,
                     text,
                 )
             });
-            self.match_with_key(base, script, cluster, hash)
+            self.match_with_key(base, script, cluster, hashes)
         }
     }
 
@@ -683,12 +816,12 @@ impl FontCollection {
         base: &FontQuery,
         script: [u8; 4],
         cluster: &mut FontCluster<'_>,
-        hash: Option<u64>,
+        hashes: Option<KeyHashes>,
     ) -> Option<std::sync::Arc<FontMatch>> {
         let generations = self.generations();
         let cap = self.layer.match_cache_entries;
         let layer = self.layer.id;
-        if let Some(hash) = hash {
+        if let Some(KeyHashes { entry: hash, .. }) = hashes {
             if let Some(result) = thread_cache::get(
                 cap,
                 layer,
@@ -713,13 +846,13 @@ impl FontCollection {
             ..base.clone()
         };
         let result = self.find_cluster(&query, cluster).map(std::sync::Arc::new);
-        if let Some(hash) = hash {
+        if let Some(hashes) = hashes {
             let entry = self.write_caches().matches.insert(
                 cap,
                 generations,
                 query,
                 cluster.as_str(),
-                hash,
+                hashes,
                 result.clone(),
             );
             return thread_cache::insert(cap, layer, generations, entry);
@@ -743,24 +876,8 @@ impl FontCollection {
         let fallback_names = {
             let mut state = self.root().state();
             self.root().ensure_system(&mut state);
-            let configured = state
-                .fallbacks
-                .iter()
-                .filter(|entry| {
-                    entry.script == query.script
-                        && match &entry.language {
-                            None => true,
-                            Some(lang) => query.language.as_ref().is_some_and(|requested| {
-                                requested == lang
-                                    || requested
-                                        .strip_prefix(lang)
-                                        .is_some_and(|tail| tail.starts_with('-'))
-                            }),
-                        }
-                })
-                .max_by_key(|entry| entry.language.as_ref().map_or(0, String::len));
-            if let Some(entry) = configured {
-                entry.families.clone()
+            if let Some(families) = state.fallbacks.get(query) {
+                families.to_vec()
             } else {
                 let lang = query
                     .language

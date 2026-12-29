@@ -1793,6 +1793,7 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "peniko",
+ "rustc-hash",
  "skrifa 0.50.0",
  "unicode-bidi",
  "wuff",
