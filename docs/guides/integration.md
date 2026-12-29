@@ -235,6 +235,40 @@ paragraph stale. Check `Paragraph::font_is_stale` before reusing it.
 A failed build leaves the prepared input usable for the next label. Read
 warnings on each successful paragraph as usual.
 
+Short, untransformed horizontal labels can use compact storage automatically
+with `PreparedStyle::build`. If you already have a `ParagraphBuilder` for each
+cell, call `build_compact` to request the same optimization. Both return an
+ordinary `Paragraph`. For example, a PDF generator that does not need source
+offsets can keep its mapping policy.
+
+```rust
+use shodo::{LayoutContext, Paragraph, ParagraphBuilder};
+use shodo::font::FontCollection;
+use shodo::limits::{LimitExceeded, Limits};
+use shodo::node::TextSource;
+use shodo::style::ParagraphStyle;
+
+fn cell(
+    style: &ParagraphStyle,
+    limits: &Limits,
+    cx: &mut LayoutContext,
+    fonts: &FontCollection,
+    source: TextSource,
+    text: &str,
+) -> Result<Paragraph, LimitExceeded> {
+    let mut builder = ParagraphBuilder::new(style, limits);
+    builder.with_offset_mapping(false).push_text(source, text);
+    builder.build_compact(cx, fonts)
+}
+```
+
+Compact storage works best with default line options and a reusable output
+vector passed to `break_all_into`. Other inputs fall back to ordinary
+construction. A ligature can require shaping twice to detect and handle the
+fallback. Complex line options can materialize additional paragraph data.
+For repeated height retries, `ParagraphBuilder::build` can reuse a rejected
+line that compact layout would recompute.
+
 Keep using the builder for multiple sources, explicit inline boxes, or
 custom mapping and line break settings. A span pushed through `RichText`
 creates an inline box. Switching it to direct text changes fragment output.

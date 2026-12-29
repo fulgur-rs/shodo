@@ -501,6 +501,43 @@ fn diagnostics_and_promotion_preserve_the_same_cut() {
 }
 
 #[test]
+fn one_record_is_inline_and_becomes_a_list_for_ellipsis() {
+    let (style, fonts) = fonts_with(fonts::LATIN);
+    let (p, r) = pair(&style, &fonts, dom(), "Item name 00000");
+    let options = LineOptions::default();
+    let mut cx = LayoutContext::new();
+    let mut out = Vec::with_capacity(1);
+    let (_, peak) = crate::test_support::alloc::measure_peak(|| {
+        p.break_all_into(&mut cx, &options, 500., &AtomicSizes::EMPTY, &mut out);
+    });
+    assert_eq!(peak, 0);
+    assert_eq!(out.len(), 1);
+    let line = &out[0];
+    assert!(matches!(line.fragments, crate::output::Records::Single(_)));
+    assert_eq!(line.owned_heap_bytes(0), Some(0));
+    assert!(p.data.compact().unwrap().full.get().is_none());
+    let other = r.break_all(&mut cx, &options, 500., &AtomicSizes::EMPTY);
+    same_line(line, &other[0], &p, &r);
+    for (block, width) in [(false, 50.), (true, 500.)] {
+        let mut a = line.clone();
+        let mut b = other[0].clone();
+        let mut truncate = |line: &mut Line| {
+            if block {
+                line.truncate_with_block_ellipsis(&mut cx, width)
+            } else {
+                line.truncate_with_ellipsis(&mut cx, width)
+            }
+            .unwrap()
+        };
+        assert_eq!(truncate(&mut a), truncate(&mut b));
+        assert!(matches!(a.fragments, crate::output::Records::List { .. }));
+        assert!(a.owned_heap_bytes(0).is_none());
+        same_line(&a, &b, &p, &r);
+        same_line(line, &other[0], &p, &r);
+    }
+}
+
+#[test]
 fn complete_line_needs_no_edge_shaping_or_mapping_index() {
     let (style, fonts) = fonts_with(fonts::CJK);
     let (p, _) = pair(&style, &fonts, dom(), "マーカー 5本セット");

@@ -541,7 +541,7 @@ impl ParagraphRepr {
         match self {
             Self::Bound(bound) => bound.mapping.as_ref(),
             Self::Full(data) => data.mapping.as_ref(),
-            Self::Compact(data) => Some(data.mapping()),
+            Self::Compact(data) => data.mapping_enabled.then(|| data.mapping()),
         }
     }
 }
@@ -621,7 +621,7 @@ impl Paragraph {
     pub fn font_generations(&self) -> (u64, Option<u64>) {
         self.data
             .compact()
-            .map_or_else(|| self.data.generations, |data| data.generations)
+            .map_or_else(|| self.data.generations, |data| data.root.generations)
     }
 
     /// The font layer this paragraph was built with. Compare its ID with a
@@ -630,7 +630,7 @@ impl Paragraph {
     pub fn font_layer_handle(&self) -> WeakFontLayer {
         self.data.compact().map_or_else(
             || self.data.font_layer.clone(),
-            |data| data.font_layer.clone(),
+            |data| data.root.font_layer.clone(),
         )
     }
 
@@ -639,7 +639,7 @@ impl Paragraph {
         let fonts = self
             .data
             .compact()
-            .map_or_else(|| &self.data.fonts, |data| &data.fonts);
+            .map_or_else(|| &self.data.fonts, |data| &data.root.fonts);
         fonts.generations() != self.font_generations()
     }
 

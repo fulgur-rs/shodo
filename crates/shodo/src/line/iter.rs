@@ -398,7 +398,7 @@ fn add_slice_offsets(lines: &mut [Line]) {
     }
     let mut offsets: Option<Vec<f32>> = None;
     for line in lines {
-        for record in &mut line.fragments {
+        for record in line.fragments.iter_mut() {
             let RecordKind::InlineBox {
                 box_index,
                 start_edge,

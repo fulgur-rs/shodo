@@ -34,13 +34,16 @@ impl Paragraph {
         };
         let mapping = if let Some(c) = p.compact() {
             validate(c.source.node())?;
-            // The source is the sole item and mapping owner. Validate
-            // both visits, without indexing the original mapping.
-            let owner = validate(c.source.node())?;
-            Some(OffsetMapping::single(
-                c.source_at(owner, 0),
-                c.text.len() as u32,
-            ))
+            // A mapping makes the same owner visible a second time.
+            if c.mapping_enabled {
+                let owner = validate(c.source.node())?;
+                Some(OffsetMapping::single(
+                    c.source_at(owner, 0),
+                    c.text.len() as u32,
+                ))
+            } else {
+                None
+            }
         } else {
             if p.first_line.is_some()
                 || p.edge_template.is_some()

@@ -19,7 +19,8 @@ impl CompactParagraph {
             let mut min = LayoutUnit::ZERO;
             let mut start = 0;
             let mut word = LayoutUnit::ZERO;
-            for (i, c) in self.clusters.iter().enumerate() {
+            for i in 0..self.clusters.len() {
+                let c = self.cluster(i);
                 word = word.add(c.advance, &mut sat);
                 if c.flags & ALLOWED != 0 || i + 1 == self.clusters.len() {
                     if self.any_unsafe {
@@ -53,7 +54,7 @@ struct Measurement {
 
 impl CompactParagraph {
     fn same_run(&self, at: usize) -> bool {
-        self.clusters[at - 1].run == self.clusters[at].run
+        self.cluster(at - 1).run == self.cluster(at).run
     }
 
     // As in windows::expand_original: input boundaries are barriers,
@@ -61,11 +62,11 @@ impl CompactParagraph {
     fn expand_edge(&self, line: &Range<usize>, mut r: Range<usize>) -> Range<usize> {
         while r.start > line.start
             && self.same_run(r.start)
-            && self.clusters[r.start].flags & UNSAFE != 0
+            && self.cluster(r.start).flags & UNSAFE != 0
         {
             r.start -= 1;
         }
-        while r.end < line.end && self.same_run(r.end) && self.clusters[r.end].flags & UNSAFE != 0 {
+        while r.end < line.end && self.same_run(r.end) && self.cluster(r.end).flags & UNSAFE != 0 {
             r.end += 1;
         }
         r
@@ -90,9 +91,9 @@ impl CompactParagraph {
         overlays: &mut Vec<EdgeOverlay>,
     ) -> Option<LayoutUnit> {
         let (start, end) = (line.start, line.end);
-        let first = (start > 0 && self.clusters[start].flags & UNSAFE != 0)
+        let first = (start > 0 && self.cluster(start).flags & UNSAFE != 0)
             .then(|| self.expand_edge(&line, start..start + 1));
-        let last = (end < self.clusters.len() && self.clusters[end].flags & UNSAFE_BREAK != 0)
+        let last = (end < self.clusters.len() && self.cluster(end).flags & UNSAFE_BREAK != 0)
             .then(|| self.expand_edge(&line, end - 1..end));
         let (first, last) = match (first, last) {
             (Some(a), Some(b)) if a.end > b.start => (Some(line.clone()), None),
@@ -123,7 +124,7 @@ impl CompactParagraph {
     }
 
     fn overlay(&self, range: Range<usize>, output: shape::Output) -> EdgeOverlay {
-        let mut run = self.runs[self.clusters[range.start].run as usize].clone();
+        let mut run = self.runs[self.cluster(range.start).run as usize].clone();
         run.glyphs = 0..output.glyphs.len() as u32;
         run.text = self.byte(range.start)..self.byte(range.end);
         EdgeOverlay {
@@ -165,7 +166,8 @@ impl CompactParagraph {
                 // even if it is served from cache.
                 self.charge(&range, cx)?;
             }
-            for c in &self.clusters[range.clone()] {
+            for i in range.clone() {
+                let c = self.cluster(i);
                 shaped.advance = shaped.advance.sub(c.advance, sat);
             }
             return Some((range, shaped.advance));
@@ -176,7 +178,7 @@ impl CompactParagraph {
     /// exhaustion restart the operation on retained glyphs so the warning
     /// and suppression ordering stays identical, including cached retries.
     fn charge(&self, range: &Range<usize>, cx: &mut LayoutContext) -> Option<()> {
-        if let Some(max) = self.limits.max_reshape_window_bytes {
+        if let Some(max) = self.root.limits.max_reshape_window_bytes {
             let bytes = self.byte(range.end) - self.byte(range.start);
             cx.edge_reshape_spent = cx.edge_reshape_spent.saturating_add(bytes.into());
             if cx.edge_reshape_spent > max.saturating_mul(super::windows::EDGE_RESHAPE_LINE_WINDOWS)
@@ -196,12 +198,12 @@ impl CompactParagraph {
         output: Option<&mut shape::Output>,
     ) -> Option<Measurement> {
         self.charge(range, cx)?;
-        let run = &self.runs[self.clusters[range.start].run as usize];
+        let run = &self.runs[self.cluster(range.start).run as usize];
         let bytes = self.byte(range.start)..self.byte(range.end);
-        cx.bound_shaping_scratch(&self.limits);
+        cx.bound_shaping_scratch(&self.root.limits);
         let measurement = crate::shape::compact::shape(
             cx,
-            &self.fonts,
+            &self.root.fonts,
             run,
             &self.text,
             bytes,
@@ -240,7 +242,7 @@ impl CompactParagraph {
                 })
             },
         );
-        cx.bound_shaping_scratch(&self.limits);
+        cx.bound_shaping_scratch(&self.root.limits);
         measurement
     }
 }

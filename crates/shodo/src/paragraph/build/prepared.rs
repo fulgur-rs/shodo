@@ -29,6 +29,57 @@ pub struct PreparedStyle {
     compact: std::sync::OnceLock<Option<compact::Root>>,
 }
 
+impl ParagraphBuilder {
+    /// Prefer compact storage for a short, single text node.
+    ///
+    /// This has the same result and limit checks as [Self::build]. It suits
+    /// table cells laid out with default options. Rich content automatically
+    /// takes the ordinary path. A ligature can require trying both paths,
+    /// and repeated height trials may recompute a compact line. Prefer
+    /// [Self::build] for those workloads and [PreparedStyle] when many cells
+    /// share a style.
+    ///
+    /// # Errors
+    /// Returns a limit violation during input, analysis or shaping.
+    pub fn build_compact(
+        mut self,
+        cx: &mut crate::LayoutContext,
+        fonts: &FontCollection,
+    ) -> Result<Paragraph, LimitExceeded> {
+        if let [
+            RawItem::Text {
+                source,
+                range,
+                style: 0,
+            },
+        ] = self.items.as_slice()
+            && (1..=compact::MAX_BYTES).contains(&self.text.len())
+            && *range == (0..self.text.len() as u32)
+            && self.error.is_none()
+            && self.stack.is_empty()
+            && self.styles.len() == 1
+            && self.line_break_override.is_none()
+            && !self.has_first_line_overrides()
+            && self.rubies.is_empty()
+            && !self.ruby_annotation
+            && self.edge_template.is_none()
+            && self.edge_basis.to_bits() == 0
+        {
+            sanitize_roots(&mut self.style, &mut self.styles, false, &mut self.warnings);
+            let (style, styles) = cx.paragraph_inputs.styles(self.style, self.styles);
+            return PreparedStyle {
+                compact: Default::default(),
+                style,
+                styles,
+                limits: self.limits,
+                warnings: self.warnings,
+            }
+            .build_node(*source, &self.text, self.offset_mapping, cx, fonts);
+        }
+        self.build(cx, fonts)
+    }
+}
+
 impl PreparedStyle {
     /// Admit and sanitize the root once, preserving its warnings for every build.
     ///
@@ -61,6 +112,17 @@ impl PreparedStyle {
         cx: &mut crate::LayoutContext,
         fonts: &FontCollection,
     ) -> Result<Paragraph, LimitExceeded> {
+        self.build_node(source, text, true, cx, fonts)
+    }
+
+    fn build_node(
+        &self,
+        source: TextSource,
+        text: &str,
+        offset_mapping: bool,
+        cx: &mut crate::LayoutContext,
+        fonts: &FontCollection,
+    ) -> Result<Paragraph, LimitExceeded> {
         cx.completed = None;
         let limit = self
             .limits
@@ -80,6 +142,7 @@ impl PreparedStyle {
                 &self.limits,
                 source,
                 text,
+                offset_mapping,
                 cx,
                 fonts,
             )
@@ -105,7 +168,7 @@ impl PreparedStyle {
                 first_line_styles: Default::default(),
                 first_line_edges: Default::default(),
                 warnings: self.warnings.clone(),
-                offset_mapping: true,
+                offset_mapping,
                 line_break_override: None,
                 rubies: Vec::new(),
                 ruby_annotation: false,

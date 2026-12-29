@@ -32,9 +32,24 @@ impl Budget {
             self.vec(&extra.displaced)?;
             self.vec(&extra.combinations)?;
         }
-        self.vec(&l.tabs)?;
-        self.vec(&l.fragments)?;
-        self.vec(&l.block_shifts)?;
+        if let super::Records::List {
+            records,
+            tabs,
+            pending,
+            ..
+        } = &l.fragments
+        {
+            self.vec(tabs)?;
+            self.vec(records)?;
+            self.vec(pending)?;
+            for overlay in pending {
+                self.store(&overlay.store)?;
+                self.vec(&overlay.runs)?;
+            }
+        }
+        if let std::borrow::Cow::Owned(shifts) = &l.block_shifts {
+            self.vec(shifts)?;
+        }
         if let Some((_, v)) = &l.positions {
             self.vec(v)?;
         }
@@ -47,11 +62,6 @@ impl Budget {
         }
         self.slice(&l.overlay_clusters)?;
         self.slice(&l.overlay_runs)?;
-        self.vec(&l.pending_overlays)?;
-        for overlay in &l.pending_overlays {
-            self.store(&overlay.store)?;
-            self.vec(&overlay.runs)?;
-        }
         for ruby in &l.extras.ruby {
             self.vec(&ruby.base_nodes)?;
             // Ruby record capacity already includes its embedded Line header.

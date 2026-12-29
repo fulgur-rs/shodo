@@ -23,13 +23,16 @@ use crate::style::{
     WordSpaceTransform,
 };
 use icu_properties::{CodePointMapData, props};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, Weak};
 
 mod expand;
+mod storage;
+pub(crate) use shape::{UNSAFE_BREAK, UNSAFE_CONCAT};
+use storage::{Cluster, Clusters, Runs, Text};
 
 /// Bounds speculation on a failed candidate and lets a glyph refer to
 /// any cluster in this paragraph with a single byte.
-pub(super) const MAX_BYTES: usize = 256;
+pub(crate) const MAX_BYTES: usize = u8::MAX as usize + 1;
 
 #[derive(Clone, Debug)]
 pub(super) struct Root {
@@ -41,10 +44,14 @@ pub(super) struct Root {
 pub(crate) struct Scratch {
     scalars: Vec<Scalar>,
     scripts: Vec<props::Script>,
+    // Match the two styles in SharedInputs. Expired slots keep only
+    // the Arc allocations, and explicit context shrink releases both.
+    roots: [Weak<ResolvedRoot>; 2],
 }
 
-pub(crate) struct CompactParagraph {
-    pub(crate) id: u64,
+/// Immutable style data only. There is no paragraph or shaping output
+/// reachable through the root. Scratch holds only weak references.
+pub(crate) struct ResolvedRoot {
     pub(crate) fonts: FontCollection,
     pub(crate) generations: (u64, Option<u64>),
     pub(crate) font_layer: WeakFontLayer,
@@ -52,15 +59,72 @@ pub(crate) struct CompactParagraph {
     pub(crate) styles: Arc<Vec<InlineStyle>>,
     pub(crate) limits: Arc<Limits>,
     pub(crate) metrics: StyleMetrics,
-    pub(crate) root_font_extents: (f32, f32),
-    pub(crate) root_line_extents: (f32, f32),
-    pub(crate) text: Box<str>,
+    pub(crate) font_extents: (f32, f32),
+    pub(crate) line_extents: (f32, f32),
+}
+
+impl ResolvedRoot {
+    fn get(
+        cx: &mut LayoutContext,
+        fonts: &FontCollection,
+        generations: (u64, Option<u64>),
+        style: &Arc<ParagraphStyle>,
+        styles: &Arc<Vec<InlineStyle>>,
+        limits: &Limits,
+    ) -> Option<Arc<Self>> {
+        let limits = cx.paragraph_inputs.limits(limits);
+        let slots = &mut cx.compact.roots;
+        for (i, entry) in slots.iter().enumerate() {
+            if let Some(root) = entry.upgrade()
+                && Arc::ptr_eq(&root.style, style)
+                && Arc::ptr_eq(&root.styles, styles)
+                && Arc::ptr_eq(&root.limits, &limits)
+                && root.font_layer.id() == fonts.layer_id()
+                && root.generations == generations
+            {
+                slots.swap(0, i);
+                return Some(root);
+            }
+        }
+        let mut warnings = WarningSink::new(limits.max_warnings);
+        let metrics =
+            font_metrics::resolve_root(&mut cx.style_metrics, fonts, &style.root, &mut warnings);
+        if !warnings.pristine() || fonts.generations() != generations {
+            return None;
+        }
+        let root = Arc::new(Self {
+            fonts: fonts.clone(),
+            generations,
+            font_layer: fonts.layer_handle(),
+            style: style.clone(),
+            styles: styles.clone(),
+            limits,
+            metrics,
+            font_extents: metrics.ascent_descent(false),
+            line_extents: crate::line::metrics::extents(
+                &style.root,
+                metrics.metrics,
+                metrics.vertical_metrics,
+                false,
+            ),
+        });
+        slots.swap(0, 1);
+        slots[0] = Arc::downgrade(&root);
+        Some(root)
+    }
+}
+
+pub(crate) struct CompactParagraph {
+    pub(crate) id: u64,
+    pub(crate) root: Arc<ResolvedRoot>,
+    pub(crate) text: Text,
     pub(crate) source: TextSource,
+    pub(crate) mapping_enabled: bool,
     face: Arc<FontMatch>,
-    pub(crate) runs: Box<[ShapedRun]>,
+    pub(crate) runs: Runs,
     pub(crate) glyphs: Box<[Glyph]>,
     pub(crate) offsets: Box<[(u32, [LayoutUnit; 2])]>,
-    pub(crate) clusters: Box<[Cluster]>,
+    pub(crate) clusters: Clusters,
     pub(crate) autospace: LayoutUnit,
     pub(crate) total_advance: LayoutUnit,
     pub(crate) visible_advance: LayoutUnit,
@@ -70,19 +134,7 @@ pub(crate) struct CompactParagraph {
     full: OnceLock<Arc<ParagraphData>>,
 }
 
-/// One entry per grapheme, independent of the number of glyphs it produced.
-/// The first two bits are HarfRust's before-cluster flags. Breaks, spaces
-/// and optional inter-script gaps are recorded on the preceding cluster.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Cluster {
-    pub(crate) advance: LayoutUnit,
-    pub(crate) first: u16,
-    pub(crate) run: u8,
-    pub(crate) flags: u8,
-}
-
-pub(crate) const UNSAFE_BREAK: u8 = 1;
-pub(crate) const UNSAFE_CONCAT: u8 = 2;
+// Breaks, spaces and optional gaps belong to the preceding cluster.
 pub(crate) const SPACE: u8 = 4;
 pub(crate) const ALLOWED: u8 = 8;
 pub(crate) const AUTOSPACE: u8 = 16;
@@ -98,16 +150,22 @@ impl CompactParagraph {
         }
     }
 
+    pub(crate) fn cluster(&self, i: usize) -> Cluster {
+        self.clusters.at(&self.glyphs, i)
+    }
+
     pub(crate) fn glyph_index(&self, i: usize) -> u32 {
-        self.clusters
-            .get(i)
-            .map_or(self.glyphs.len() as u32, |c| u32::from(c.first))
+        if i < self.clusters.len() {
+            self.cluster(i).first.into()
+        } else {
+            self.glyphs.len() as u32
+        }
     }
 
     pub(crate) fn byte(&self, i: usize) -> u32 {
-        self.clusters.get(i).map_or(self.text.len() as u32, |c| {
-            self.glyphs[c.first as usize].cluster.into()
-        })
+        self.glyphs
+            .get(self.glyph_index(i) as usize)
+            .map_or(self.text.len() as u32, |g| g.cluster.into())
     }
 
     pub(crate) fn mapping(&self) -> &OffsetMapping {
@@ -164,16 +222,22 @@ impl Root {
         limits: &Limits,
         source: TextSource,
         text: &str,
+        mapping_enabled: bool,
         cx: &mut LayoutContext,
         fonts: &FontCollection,
     ) -> Option<CompactParagraph> {
         let bytes = text.len() as u64;
         // Single processed item, <= bytes shaping inputs, no boxes, no
-        // transforms, one identity source span and one optional DOM record.
+        // transforms, one identity source span and an optional mapping.
         // Defer to the full ledger for tight limits (including error order).
         debug_assert!((1..=MAX_BYTES).contains(&text.len()));
         if limits.max_mapping_bytes.is_some_and(|n| {
-            n < crate::mapping::TRANSFORM_SPAN_BYTES + OffsetMapping::single_cost(source)
+            let mapping = if mapping_enabled {
+                OffsetMapping::single_cost(source)
+            } else {
+                0
+            };
+            n < crate::mapping::TRANSFORM_SPAN_BYTES + mapping
         }) || limits
             .max_analysis_bytes
             .is_some_and(|n| n < super::analysis_cost::single_bound(bytes))
@@ -193,18 +257,18 @@ impl Root {
         }
         cx.bound_shaping_scratch(limits);
         let scratch = std::mem::take(&mut cx.compact);
+        let generations = fonts.generations();
         let result = self.shape(&scratch, &facts, text, s, limits, cx, fonts);
         cx.compact = scratch;
         cx.bound_shaping_scratch(limits);
         let (face, runs, mut output) = result?;
-        let mut warnings = WarningSink::new(limits.max_warnings);
-        let metrics = font_metrics::resolve_root(&mut cx.style_metrics, fonts, s, &mut warnings);
-        if !warnings.pristine() || metrics.font != face.id {
+        let root = ResolvedRoot::get(cx, fonts, generations, style, styles, limits)?;
+        if root.metrics.font != face.id || fonts.generations() != generations {
             return None;
         }
         let mut sat = Saturation::default();
-        let autospace = LayoutUnit::from_f32_round(metrics.ic * 0.125, &mut sat);
-        let mut clusters: Vec<Cluster> = Vec::with_capacity(facts.count);
+        let autospace = LayoutUnit::from_f32_round(root.metrics.ic * 0.125, &mut sat);
+        let mut clusters = Clusters::new(facts.count, output.glyphs.len())?;
         let mut glyph = 0;
         let mut run = 0;
         let mut any_unsafe = false;
@@ -212,14 +276,20 @@ impl Root {
         let mut total = LayoutUnit::ZERO;
         let mut prev = autospace::Class::Other;
         let chinese = autospace::chinese(s.lang.as_deref());
-        for scalar in cx.compact.scalars.iter().filter(|v| v.grapheme_start) {
+        for (i, scalar) in cx
+            .compact
+            .scalars
+            .iter()
+            .filter(|v| v.grapheme_start)
+            .enumerate()
+        {
             let first = glyph;
             let mut advance = LayoutUnit::ZERO;
             let mut flags = 0;
             while let Some(g) = output.glyphs.get_mut(glyph)
                 && u32::from(g.cluster) == scalar.offset
             {
-                g.ordinal = clusters.len() as u8;
+                g.ordinal = i as u8;
                 flags |= g.flags;
                 advance = advance.add(g.advance, &mut sat);
                 glyph += 1;
@@ -245,19 +315,23 @@ impl Root {
                     chinese,
                 );
                 if autospace::inter_script(prev, class, s.text_autospace) {
-                    clusters.last_mut()?.flags |= AUTOSPACE;
+                    clusters.flag(&mut output.glyphs, i.checked_sub(1)?, AUTOSPACE);
                     has_gap = true;
                     total = total.add(autospace, &mut sat);
                 }
                 prev = class;
             }
             total = total.add(advance, &mut sat);
-            clusters.push(Cluster {
-                first: first.try_into().ok()?,
-                run: run as u8,
-                flags,
-                advance,
-            });
+            clusters.put(
+                &mut output.glyphs,
+                i,
+                Cluster {
+                    first: first.try_into().ok()?,
+                    run: run as u8,
+                    flags,
+                    advance,
+                },
+            )?;
         }
         if glyph != output.glyphs.len()
             || !sat.is_clean()
@@ -277,11 +351,12 @@ impl Root {
         let mut has_breaks = false;
         let mut next = 1;
         breaks::simple_breaks(text, s, |at| {
-            while let Some(c) = clusters.get(next) {
+            while next < clusters.len() {
+                let c = clusters.at(&output.glyphs, next);
                 let offset = u32::from(output.glyphs[c.first as usize].cluster);
                 if offset >= at {
                     if offset == at {
-                        clusters[next - 1].flags |= ALLOWED;
+                        clusters.flag(&mut output.glyphs, next - 1, ALLOWED);
                         has_breaks = true;
                     }
                     break;
@@ -291,27 +366,15 @@ impl Root {
         });
         Some(CompactParagraph {
             id: NEXT_PARAGRAPH_ID.fetch_add(1, Ordering::Relaxed),
-            fonts: fonts.clone(),
-            generations: fonts.generations(),
-            font_layer: fonts.layer_handle(),
-            style: style.clone(),
-            styles: styles.clone(),
-            limits: cx.paragraph_inputs.limits(limits),
-            metrics,
-            root_font_extents: metrics.ascent_descent(false),
-            root_line_extents: crate::line::metrics::extents(
-                s,
-                metrics.metrics,
-                metrics.vertical_metrics,
-                false,
-            ),
+            root,
             text: text.into(),
             source,
+            mapping_enabled,
             face,
-            runs: runs.into_boxed_slice(),
+            runs,
             glyphs: output.glyphs.into_boxed_slice(),
             offsets: output.offsets.into_boxed_slice(),
-            clusters: clusters.into_boxed_slice(),
+            clusters,
             autospace: if has_gap { autospace } else { LayoutUnit::ZERO },
             total_advance: total,
             visible_advance: total,
@@ -332,15 +395,17 @@ impl Root {
         limits: &Limits,
         cx: &mut LayoutContext,
         fonts: &FontCollection,
-    ) -> Option<(Arc<FontMatch>, Vec<ShapedRun>, shape::Output)> {
+    ) -> Option<(Arc<FontMatch>, Runs, shape::Output)> {
         let mut select = itemize::font_selector(fonts, &self.query);
         let mut face = None;
         let mut output = shape::Output {
             glyphs: Vec::with_capacity(facts.count),
             offsets: Vec::new(),
         };
-        let mut runs = Vec::with_capacity(1);
-        let mut emit = |face: &Arc<FontMatch>, script, range| {
+        // Emit earlier runs only when another script follows. The last
+        // run can go straight into the paragraph if it was the only one.
+        let mut runs = Vec::new();
+        let mut emit = |face: &Arc<FontMatch>, script, range, index| {
             let remaining = limits
                 .max_shaped_glyphs
                 .unwrap_or(u64::MAX)
@@ -358,9 +423,8 @@ impl Root {
                 output.append(buffer, scale)
             })?;
             run.glyphs = start as u32..output.glyphs.len() as u32;
-            run.shaping_input = runs.len() as u32;
-            runs.push(run);
-            Some(())
+            run.shaping_input = index;
+            Some(run)
         };
         let mut start = 0;
         let mut script = *b"Latn";
@@ -390,7 +454,7 @@ impl Root {
                     return None;
                 }
                 if tag != script {
-                    emit(previous, script, start..at)?;
+                    runs.push(emit(previous, script, start..at, runs.len() as u32)?);
                     start = at;
                 }
             } else {
@@ -399,7 +463,13 @@ impl Root {
             script = tag;
         }
         let face = face?;
-        emit(&face, script, start..text.len() as u32)?;
+        let last = emit(&face, script, start..text.len() as u32, runs.len() as u32)?;
+        let runs = if runs.is_empty() {
+            Runs::One(last)
+        } else {
+            runs.push(last);
+            Runs::Many(runs.into_boxed_slice())
+        };
         Some((face, runs, output))
     }
 }

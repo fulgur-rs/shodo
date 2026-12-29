@@ -4,7 +4,9 @@ mod annotations;
 mod ellipsis;
 mod glyphs;
 mod line;
+mod records;
 mod source;
+pub(crate) use records::Records;
 pub(crate) use source::GlyphRunSource;
 
 #[cfg(all(test, feature = "accesskit"))]
@@ -44,8 +46,7 @@ use std::ops::Range;
 
 use crate::font::FontId;
 use crate::geometry::{LayoutUnit, LogicalRect};
-use crate::line::fragments::GlyphSource;
-use crate::line::fragments::{self, FragmentRecord};
+use crate::line::fragments::{FragmentRecord, GlyphSource};
 use crate::node::{NodeId, OutOfFlowKind};
 use crate::paragraph::{BreakToken, FloatCursor, ParagraphRepr};
 use crate::shape::GlyphStore;
@@ -120,7 +121,6 @@ impl std::ops::DerefMut for Extras {
 #[derive(Clone)]
 pub struct Line {
     pub(crate) extras: Extras,
-    pub(crate) tabs: Vec<fragments::TabSlot>,
     #[cfg(test)]
     pub(crate) _clone_probe: clone_probe::CloneProbe,
     pub(crate) annotation_geometry: annotations::Geometry,
@@ -133,22 +133,20 @@ pub struct Line {
     pub(crate) trailing_whitespace: LayoutUnit,
     pub(crate) hanging_end: LayoutUnit,
     pub(crate) hanging_start: LayoutUnit,
-    visible_hyphen: Option<u32>,
     pub(crate) block_size: LayoutUnit,
     pub(crate) baseline: LayoutUnit,
     pub(crate) ascent: LayoutUnit,
     pub(crate) descent: LayoutUnit,
     pub(crate) block_offset: f32,
     pub(crate) block_start_leading: LayoutUnit,
-    pub(crate) fragments: Vec<FragmentRecord>,
-    pub(crate) block_shifts: Vec<LayoutUnit>,
+    pub(crate) fragments: Records,
+    pub(crate) block_shifts: std::borrow::Cow<'static, [LayoutUnit]>,
     pub(crate) empty: bool,
     pub(crate) positions: Option<(u32, Vec<LayoutUnit>)>,
     pub(crate) glyph_spacing: Option<(u32, Vec<crate::line::spacing::GlyphSpacing>)>,
     pub(crate) overlay: Option<Box<GlyphStore>>,
     pub(crate) overlay_clusters: Box<[OverlayCluster]>,
     pub(crate) overlay_runs: Box<[crate::shape::ShapedRun]>,
-    pub(crate) pending_overlays: Vec<crate::line::reshape::EdgeOverlay>,
     /// Content start: offset, indent and alignment shift less start hanging.
     pub(crate) origin: LayoutUnit,
     /// Unfilled inline space before group padding and alignment; negative

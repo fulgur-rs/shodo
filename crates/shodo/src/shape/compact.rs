@@ -110,10 +110,16 @@ pub(crate) struct Glyph {
     pub(crate) id: u32,
     pub(crate) advance: LayoutUnit,
     pub(crate) pen: LayoutUnit,
-    pub(crate) cluster: u16,
+    pub(crate) cluster: u8,
     pub(crate) ordinal: u8,
+    pub(crate) run: u8,
+    /// Low bits are per-glyph safety. A one-to-one cluster can use the
+    /// remaining bits for line breaks and spacing.
     pub(crate) flags: u8,
 }
+
+pub(crate) const UNSAFE_BREAK: u8 = 1;
+pub(crate) const UNSAFE_CONCAT: u8 = 2;
 
 #[derive(Default)]
 pub(crate) struct Output {
@@ -137,6 +143,7 @@ impl Output {
                 pen,
                 cluster: info.cluster.try_into().ok()?,
                 ordinal: 0,
+                run: 0,
                 flags: u8::from(info.unsafe_to_break()) | (u8::from(info.unsafe_to_concat()) << 1),
             });
             pen = pen.add(advance, &mut sat);
@@ -175,7 +182,10 @@ pub(crate) fn glyph_store(glyphs: &[Glyph], positions: &[(u32, [LayoutUnit; 2])]
         advance: glyphs.iter().map(|g| g.advance).collect(),
         pen: glyphs.iter().map(|g| g.pen).collect(),
         cluster: glyphs.iter().map(|g| g.cluster.into()).collect(),
-        flags: glyphs.iter().map(|g| g.flags).collect(),
+        flags: glyphs
+            .iter()
+            .map(|g| g.flags & (UNSAFE_BREAK | UNSAFE_CONCAT))
+            .collect(),
         offsets,
         ..Default::default()
     }

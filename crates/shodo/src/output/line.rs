@@ -394,22 +394,24 @@ impl Line {
             token,
             scan.end as u32,
             scan.reason,
-            records,
+            super::Records::List {
+                records,
+                tabs,
+                pending: scan.overlays,
+                visible_hyphen,
+            },
             text_range,
             origin,
             block_offset,
             scan.content.add(hanging_start, sat),
             sat,
         );
-        line.tabs = tabs;
         if !ruby_caret_gaps.is_empty() {
             line.extras.ruby_caret_gaps = ruby_caret_gaps;
         }
-        line.visible_hyphen = visible_hyphen;
         line.trailing_whitespace = trailing_whitespace;
         line.hanging_end = hanging_end;
         line.hanging_start = hanging_start;
-        line.pending_overlays = scan.overlays;
         line
     }
 
@@ -421,7 +423,7 @@ impl Line {
         token: BreakToken,
         end: u32,
         reason: BreakReason,
-        records: Vec<fragments::FragmentRecord>,
+        records: super::Records,
         text_range: Range<u32>,
         origin: LayoutUnit,
         block_offset: f32,
@@ -439,7 +441,6 @@ impl Line {
         Line {
             #[cfg(test)]
             _clone_probe: super::clone_probe::CloneProbe,
-            tabs: Vec::new(),
             extras: Default::default(),
             annotation_geometry: super::annotations::Geometry::default(),
             data: para.data.clone(),
@@ -455,7 +456,6 @@ impl Line {
             trailing_whitespace: LayoutUnit::ZERO,
             hanging_end: LayoutUnit::ZERO,
             hanging_start: LayoutUnit::ZERO,
-            visible_hyphen: None,
             block_size: LayoutUnit::ZERO,
             baseline: LayoutUnit::ZERO,
             ascent: LayoutUnit::from_f32_round(root_ascent, sat),
@@ -464,7 +464,7 @@ impl Line {
             block_start_leading: LayoutUnit::ZERO,
             // Materialization applies edge overlays before measure_metrics
             // creates the final per-fragment shifts. No initial zeros are used.
-            block_shifts: Vec::new(),
+            block_shifts: Default::default(),
             fragments: records,
             empty: false,
             positions: None,
@@ -472,7 +472,6 @@ impl Line {
             overlay: None,
             overlay_clusters: Box::default(),
             overlay_runs: Box::default(),
-            pending_overlays: Vec::new(),
             origin,
             remaining: LayoutUnit::ZERO,
         }
@@ -625,7 +624,7 @@ impl Line {
         self.annotation_geometry.end = self.annotation_geometry.start.add(bare_size, sat);
         self.block_size = metrics.block_size;
         self.baseline = metrics.baseline;
-        self.block_shifts = metrics.shifts;
+        self.block_shifts = metrics.shifts.into();
         self.empty = metrics.empty;
         self.measure_combinations(&metrics.combination_shifts);
         (metrics.root_strut, metrics.trimmed_trailing)
@@ -655,7 +654,7 @@ impl Line {
                 }
             }
         }
-        for tab in &self.tabs {
+        for tab in self.fragments.tabs() {
             let unit = &self.data.units[tab.unit as usize];
             let index = self
                 .data
