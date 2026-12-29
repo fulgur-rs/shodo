@@ -19,6 +19,14 @@ pub(crate) fn bidi_control(c: char) -> bool {
         && CodePointSetData::new::<props::BidiControl>().contains(c)
 }
 
+/// Apart from U+061C, all bidi controls start with the UTF-8 byte 0xe2.
+/// Check U+061C directly because its lead byte is common in Arabic.
+pub(crate) fn has_bidi_control(text: &str) -> bool {
+    !text.is_ascii()
+        && (text.contains('\u{061c}') || text.as_bytes().contains(&0xe2))
+        && text.chars().any(bidi_control)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,6 +38,11 @@ mod tests {
         for c in char::MIN..=char::MAX {
             assert_eq!(default_ignorable(c), ignorables.contains(c), "{c:?}");
             assert_eq!(bidi_control(c), controls.contains(c), "{c:?}");
+            assert_eq!(
+                has_bidi_control(c.encode_utf8(&mut [0; 4])),
+                controls.contains(c),
+                "{c:?}"
+            );
         }
     }
 }

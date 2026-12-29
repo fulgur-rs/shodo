@@ -7,7 +7,7 @@ use crate::limits::{WarningKind, WarningSink};
 use crate::style::{
     Hyphens, InlineStyle, LineBreak, OverflowWrap, TextWrapMode, WhiteSpaceCollapse, WordBreak,
 };
-use crate::unicode::bidi_control;
+use crate::unicode::{bidi_control, has_bidi_control};
 use icu_locale_core::LanguageIdentifier;
 use icu_properties::{CodePointMapData, props};
 use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
@@ -285,10 +285,7 @@ impl<'a> Projection<'a> {
                         ItemKind::OutOfFlow { .. } | ItemKind::BidiControl
                     )
             });
-        if contiguous
-            && covered as usize == input.text.len()
-            && (input.text.is_ascii() || !input.text.chars().any(bidi_control))
-        {
+        if contiguous && covered as usize == input.text.len() && !has_bidi_control(&input.text) {
             return Self {
                 text: Cow::Borrowed(&input.text),
                 spans: if covered == 0 {
