@@ -1323,6 +1323,50 @@ fn cloned_edges_after_forced_break_have_bounded_ancestor_work() {
 }
 
 #[test]
+fn reissued_controls_use_the_innermost_box_with_the_same_node() {
+    use crate::{
+        LayoutContext, ParagraphBuilder,
+        limits::Limits,
+        node::{InlineEdges, TextSource},
+        style::{InlineStyle, ParagraphStyle, UnicodeBidi},
+    };
+    let limits = Limits::default();
+    let fonts = crate::test_support::fonts::collection(&limits);
+    let mut b = ParagraphBuilder::new(&ParagraphStyle::default(), &limits);
+    for (node, unicode_bidi) in [
+        (1, UnicodeBidi::Isolate),
+        (1, UnicodeBidi::IsolateOverride),
+        (2, UnicodeBidi::Normal),
+    ] {
+        let style = InlineStyle {
+            unicode_bidi,
+            ..Default::default()
+        };
+        b.open_inline(NodeId(node), &style, InlineEdges::default());
+    }
+    let source = TextSource::Generated { node: NodeId(3) };
+    b.push_text(source, "ab")
+        .push_forced_break(NodeId(4))
+        .push_text(source, "cd");
+    b.close_inline().close_inline().close_inline();
+    let p = b.build(&mut LayoutContext::new(), &fonts).unwrap();
+    let mut scopes = IsolateScopes::default();
+    let resolved: Vec<_> = p
+        .data
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| {
+            matches!(u.kind, UnitKind::BidiControl)
+                && u.parent_box == Some(2)
+                && isolate_control(&p.data, u) == Some(true)
+        })
+        .map(|(i, _)| scopes.resolve(&p.data, i))
+        .collect();
+    assert_eq!(resolved, [Some(1), Some(1)]);
+}
+
+#[test]
 fn nested_isolates_after_forced_break_have_bounded_work() {
     check_cloned_edges(true);
 }

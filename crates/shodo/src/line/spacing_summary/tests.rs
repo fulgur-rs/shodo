@@ -365,6 +365,10 @@ fn summary_cache_distinguishes_paragraph_contexts() {
         assert_eq!(cursor.summary(data).cost, want);
         assert_eq!(cursor.summary(data).cost, want);
     }
+    // Closing a frame with a transparent marker still commits its
+    // autospace gap in the new context. The old cached cost must expire.
+    cursor.push(0, Summary::default(), Some(&b.data));
+    assert_eq!(cursor.summary(Some(&a.data)).cost, 512);
 }
 
 #[test]
