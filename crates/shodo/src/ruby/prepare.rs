@@ -31,6 +31,13 @@ pub(crate) struct PreparedRuby {
     pub(crate) cuts: Vec<PairedCut>,
 }
 
+impl PreparedRuby {
+    /// Base markers are emitted in column order, including empty columns.
+    pub(crate) fn base_text_range(&self) -> Option<Range<u32>> {
+        Some(self.columns.first()?.text.start..self.columns.last()?.text.end)
+    }
+}
+
 pub(crate) struct PreparedBase {
     pub(crate) node: Option<NodeId>,
     pub(crate) box_index: Option<u32>,

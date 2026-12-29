@@ -508,10 +508,7 @@ impl Line {
             .take_while(|c| c.units.start < self.units.end as usize)
             .filter_map(|container| {
                 container
-                    .columns
-                    .iter()
-                    .map(|c| c.text.clone())
-                    .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+                    .base_text_range()
                     .map(|text| (text, LayoutUnit::MAX, LayoutUnit::MIN))
             })
             .collect();

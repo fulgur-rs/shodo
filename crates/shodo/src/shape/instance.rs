@@ -13,6 +13,7 @@ use std::{collections::HashMap, sync::Arc};
 std::thread_local! {
     pub(super) static INSTANCE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static COORDINATE_INSTANCE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static AXIS_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VARIATION_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -202,13 +203,19 @@ pub(super) fn resolve_with_warning(
     COORDINATE_INSTANCE_BUILDS.with(|count| count.set(count.get() + 1));
     let instance = normalized_location(&metric_font, &variations);
     // Expose the clamped design coordinates as well as normalized coordinates.
-    for variation in &mut variations {
-        if let Some(axis) = metric_font
-            .axes()
-            .iter()
-            .find(|a| a.tag() == harfrust::Tag::new(&variation.tag))
-        {
-            variation.value = variation.value.clamp(axis.min_value(), axis.max_value());
+    // Reuse the tag index. Removing a hit preserves the first matching
+    // axis when a font declares the same tag multiple times.
+    if !variation_indices.is_empty() {
+        for axis in metric_font.axes().iter() {
+            #[cfg(test)]
+            AXIS_VISITS.with(|n| n.set(n.get() + 1));
+            if let Some(i) = variation_indices.remove(&axis.tag().to_be_bytes()) {
+                let variation = &mut variations[i];
+                variation.value = variation.value.clamp(axis.min_value(), axis.max_value());
+                if variation_indices.is_empty() {
+                    break;
+                }
+            }
         }
     }
     let result = Arc::new(RunInstance {
@@ -270,6 +277,48 @@ fn set_variation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_walk_clamps_variations_once_per_axis() {
+        let axes: Vec<_> = (0..64u32)
+            .map(|i| ((0x41414120 + i).to_be_bytes(), [0, 1, 2]))
+            .collect();
+        let mut tables = crate::font::sfnt::read_sfnt_tables(crate::test_support::fonts::LATIN);
+        tables.push((*b"fvar", crate::font::sfnt::fvar_table(&axes)));
+        let bytes = crate::font::sfnt::build_sfnt(&tables);
+        let fonts = crate::test_support::fonts::collection(&crate::limits::Limits::default());
+        let found = FontMatch {
+            id: fonts.register(bytes.clone()).unwrap(),
+            variations: Vec::new(),
+            embolden: false,
+            skew: None,
+        };
+        let mut style = InlineStyle::default();
+        for &(tag, _) in axes.iter().rev() {
+            style
+                .font_variations
+                .push(FontVariation { tag, value: 4.0 });
+        }
+        style.font_variations.push(FontVariation {
+            tag: *b"NONE",
+            value: 5.0,
+        });
+        AXIS_VISITS.with(|n| n.set(0));
+        let (_, run, _) = resolve(
+            &bytes,
+            0,
+            &found,
+            &style,
+            *b"Latn",
+            &mut WarningSink::default(),
+        );
+        for (variation, &(tag, _)) in run.variations.iter().zip(axes.iter().rev()) {
+            assert_eq!(variation.tag, tag);
+            assert_eq!(variation.value, 2.0);
+        }
+        assert_eq!(run.variations[axes.len()].value, 5.0);
+        assert_eq!(AXIS_VISITS.with(|n| n.get()), axes.len());
+    }
 
     #[test]
     fn distinct_variations_have_bounded_lookup_work_and_last_wins() {
