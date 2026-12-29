@@ -122,6 +122,29 @@ struct Charge {
     reach: Reach,
 }
 
+impl Charge {
+    fn check(self, scope: &Scope) -> Result<(), LimitExceeded> {
+        let used = if self.shape_items {
+            scope.spent.shape_items()
+        } else {
+            scope.spent.get(self.kind)
+        };
+        Limits::check(
+            limit(&scope.limits, self.kind),
+            self.kind,
+            used.saturating_add(self.amount),
+        )
+    }
+
+    fn add_to(self, cost: &mut Cost) {
+        if self.shape_items {
+            cost.add_shape_items(self.amount);
+        } else {
+            cost.add(self.kind, self.amount);
+        }
+    }
+}
+
 struct Snapshot {
     owner: ScopeId,
     previous: Cost,
@@ -329,17 +352,7 @@ impl LimitsLedger {
     fn check_charge(&self, charge: Charge) -> Result<(), LimitExceeded> {
         let mut cursor = Some(charge.owner);
         while let Some(i) = cursor {
-            let scope = &self.scopes[i];
-            let used = if charge.shape_items {
-                scope.spent.shape_items()
-            } else {
-                scope.spent.get(charge.kind)
-            };
-            Limits::check(
-                limit(&scope.limits, charge.kind),
-                charge.kind,
-                used.saturating_add(charge.amount),
-            )?;
+            charge.check(&self.scopes[i])?;
             cursor = self.next_owner(i, charge.reach);
         }
         Ok(())
@@ -356,6 +369,14 @@ impl LimitsLedger {
     }
 
     fn apply(&mut self, charge: Charge) -> Result<(), LimitExceeded> {
+        // A root has no ancestor that could still reject the charge. With
+        // no trial or replay exclusion, its spent counters are the only state.
+        let scope = &mut self.scopes[charge.owner];
+        if scope.parent.is_none() && self.checkpoints.is_empty() && self.replay {
+            charge.check(scope)?;
+            charge.add_to(&mut scope.spent);
+            return Ok(());
+        }
         self.check_charge(charge)?;
         self.apply_unchecked(charge);
         Ok(())
@@ -379,18 +400,9 @@ impl LimitsLedger {
                 });
                 scope.snapshot = Some(index);
             }
-            if charge.shape_items {
-                scope.spent.add_shape_items(charge.amount);
-            } else {
-                scope.spent.add(charge.kind, charge.amount);
-            }
+            charge.add_to(&mut scope.spent);
             if !self.replay {
-                let omitted = self.capture_omissions.entry(i).or_default();
-                if charge.shape_items {
-                    omitted.add_shape_items(charge.amount);
-                } else {
-                    omitted.add(charge.kind, charge.amount);
-                }
+                charge.add_to(self.capture_omissions.entry(i).or_default());
             }
             cursor = self.next_owner(i, charge.reach);
         }
