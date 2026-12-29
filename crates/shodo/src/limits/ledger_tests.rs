@@ -511,3 +511,19 @@ fn root_charges_match_a_trial_through_rejection_and_saturation() {
     trial.rollback(checkpoint);
     assert_eq!(trial.used(0, LimitKind::MappingBytes), 0);
 }
+
+#[test]
+fn plain_ledger_allocates_only_the_root_scope_and_frame() {
+    let ledger = LimitsLedger::new(&Limits::default());
+    assert_eq!(ledger.scopes.capacity(), 1);
+    assert_eq!(ledger.frames.capacity(), 1);
+}
+
+#[test]
+fn first_line_reuses_the_root_scope_and_reserved_frame_capacity() {
+    let mut ledger = LimitsLedger::with_bases(&Limits::default(), &[], true);
+    assert_eq!(ledger.frames.capacity(), 2);
+    ledger.alternate_frame();
+    assert_eq!(ledger.frames.capacity(), 2);
+    assert_eq!(ledger.scopes.len(), 1);
+}
