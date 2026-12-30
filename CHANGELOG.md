@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.69](https://github.com/fulgur-rs/shodo/compare/v0.0.68...v0.0.69) - 2026-12-30
+
+### Fixed
+
+- keep percent edge queries on compact paragraphs
+
+### Other
+
+- keep simple text alignment on compact paragraphs
+
 ## [0.0.68](https://github.com/fulgur-rs/shodo/compare/v0.0.67...v0.0.68) - 2026-12-29
 
 ### Added
