@@ -1,4 +1,5 @@
 use super::*;
+use crate::style::TextAlign;
 use crate::{Fragment, GlyphRunView};
 
 fn same_run(a: GlyphRunView<'_>, b: GlyphRunView<'_>) {
@@ -61,6 +62,7 @@ fn same_line(a: &Line, b: &Line, p: &Paragraph, r: &Paragraph) {
     assert_eq!(a.forced_break().is_some(), b.forced_break().is_some());
     assert_eq!(a.writing_mode(), b.writing_mode());
     assert_eq!(a.used_direction(), b.used_direction());
+    assert_eq!(a.origin, b.origin);
     let metrics = |line: &Line| {
         let m = line.metrics();
         let ann = line.annotation_metrics();
@@ -98,7 +100,14 @@ fn same_line(a: &Line, b: &Line, p: &Paragraph, r: &Paragraph) {
 }
 
 pub(super) fn check_lines(p: &Paragraph, r: &Paragraph, widths: &[f32]) {
-    let options = LineOptions::default();
+    check_alignment(p, r, widths, TextAlign::Start);
+}
+
+fn check_alignment(p: &Paragraph, r: &Paragraph, widths: &[f32], text_align: TextAlign) {
+    let options = LineOptions {
+        text_align,
+        ..Default::default()
+    };
     let (mut left, mut right) = (LayoutContext::new(), LayoutContext::new());
     let mut out = Vec::new();
     for &width in widths {
@@ -148,7 +157,26 @@ fn text_and_views_stay_compact_through_wraps() {
         for &text in texts {
             let (p, r) = pair(&style, &fonts, dom(), text);
             let exact = p.data.compact().unwrap().visible_advance.to_f32();
-            check_lines(&p, &r, &[300., exact, exact - 1. / 64., 38., 15.5, 1., 0.]);
+            // Include an odd number of spare units and a one-unit overflow.
+            let widths = [
+                300.,
+                exact + 3. / 64.,
+                exact,
+                exact - 1. / 64.,
+                38.,
+                15.5,
+                1.,
+                0.,
+            ];
+            for align in [
+                TextAlign::Start,
+                TextAlign::End,
+                TextAlign::Left,
+                TextAlign::Right,
+                TextAlign::Center,
+            ] {
+                check_alignment(&p, &r, &widths, align);
+            }
         }
     }
 }
@@ -251,12 +279,11 @@ fn tables(cjk: &[u8], full_font: bool) {
         (fonts, prepared, oracle)
     });
     let (mut left, mut right) = (LayoutContext::new(), LayoutContext::new());
-    let options = LineOptions::default();
     let mut out = Vec::new();
     for (rows, invoice, count) in [(16, true, 76), (16, false, 64), (128, false, 512)] {
         let cells = cells(rows, invoice, full_font);
         assert_eq!(cells.len(), count);
-        for auto in [false, true] {
+        for (auto, by_column) in [(false, false), (true, false), (false, true), (true, true)] {
             let table: Vec<_> = cells
                 .iter()
                 .enumerate()
@@ -271,24 +298,33 @@ fn tables(cjk: &[u8], full_font: bool) {
                     assert!(p.data.compact().is_some(), "{text:?}");
                     assert!(matches!(r.data, ParagraphRepr::Full(_)));
                     assert_eq!(p.warnings(), r.warnings());
-                    (p, r, *width)
+                    let mut options = LineOptions::default();
+                    if by_column {
+                        if *index == 0 {
+                            options.text_align = TextAlign::Right;
+                        } else if invoice && (i == 0 || (2..6).contains(&i)) {
+                            options.text_align = TextAlign::Center;
+                        }
+                    }
+                    (p, r, *width, options)
                 })
                 .collect();
             if auto {
-                for (p, r, _) in &table {
+                for (p, r, _, options) in &table {
                     let sizes = |p: &Paragraph, cx: &mut LayoutContext| {
-                        let s = p.intrinsic_sizes(cx, &options, &AtomicIntrinsics::EMPTY);
+                        let s = p.intrinsic_sizes(cx, options, &AtomicIntrinsics::EMPTY);
                         [s.min_content, s.max_content].map(f32::to_bits)
                     };
                     assert_eq!(sizes(p, &mut left), sizes(r, &mut right));
                     assert_eq!(left.take_warnings(), right.take_warnings());
+                    assert!(p.data.compact().unwrap().full.get().is_none());
                 }
             }
-            for (p, r, width) in &table {
+            for (p, r, width, options) in &table {
                 for width in [*width, 38.] {
                     let a =
-                        p.break_all_into(&mut left, &options, width, &AtomicSizes::EMPTY, &mut out);
-                    let b = r.break_all(&mut right, &options, width, &AtomicSizes::EMPTY);
+                        p.break_all_into(&mut left, options, width, &AtomicSizes::EMPTY, &mut out);
+                    let b = r.break_all(&mut right, options, width, &AtomicSizes::EMPTY);
                     assert_eq!(a.len(), b.len(), "{:?} {width}", p.text());
                     for (a, b) in a.iter().zip(&b) {
                         same_line(a, b, p, r);
@@ -313,6 +349,41 @@ fn invoice_and_detail_never_promote() {
     // NotoSansCJK-Regular.ttc without depending on system discovery in CI.
     if let Some(path) = std::env::var_os("SHODO_TEST_CJK") {
         tables(&std::fs::read(path).unwrap(), true);
+    }
+}
+
+#[test]
+fn explicit_no_hanging_survives_alignment_and_promotion() {
+    let (mut style, fonts) = fonts_with(fonts::LATIN);
+    style.root.hanging_punctuation = Some(Default::default());
+    let (p, r) = pair(&style, &fonts, dom(), "123.45.");
+    let mut cx = LayoutContext::new();
+    let mut constraint = LineConstraint::new(140.05);
+    constraint.inline_start_offset = -2.22;
+    for force_end in [false, true] {
+        let mut options = LineOptions {
+            text_align: TextAlign::Right,
+            ..Default::default()
+        };
+        options.hanging_punctuation.force_end = force_end;
+        let mut first = |p: &Paragraph| {
+            let LineResult::Line(line) = p.next_line(
+                &mut cx,
+                p.start_token(),
+                &options,
+                &constraint,
+                &AtomicSizes::EMPTY,
+            ) else {
+                panic!("expected a line")
+            };
+            line
+        };
+        let a = first(&p);
+        same_line(&a, &first(&r), &p, &r);
+        // The explicit root setting overrides the paragraph-wide request
+        // even after expansion. The final period must still count.
+        assert_eq!(a.hang_end(), 0.);
+        assert_eq!(p.data.compact().unwrap().full.get().is_some(), force_end);
     }
 }
 
@@ -443,7 +514,7 @@ fn rejected_height_and_changing_constraints() {
 
 #[test]
 fn diagnostics_and_promotion_preserve_the_same_cut() {
-    use crate::style::{TextAlign, TextBoxTrim};
+    use crate::style::TextBoxTrim;
     let (style, fonts) = fonts_with(fonts::LATIN);
     for cap in [None, Some(0), Some(1)] {
         let limits = Limits {

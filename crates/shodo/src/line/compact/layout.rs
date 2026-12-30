@@ -2,6 +2,7 @@
 //! hidden or transformed text, and at most one hanging space at a cut.
 use super::*;
 use crate::line::{
+    align,
     fragments::{FragmentRecord, GlyphSource, RecordKind},
     metrics, reshape,
     spacing::GlyphSpacing,
@@ -17,6 +18,7 @@ impl CompactParagraph {
         paragraph: &Paragraph,
         cx: &mut LayoutContext,
         token: BreakToken,
+        text_align: TextAlign,
         constraint: &LineConstraint<'_>,
     ) -> Option<LineResult> {
         cx.completed = None;
@@ -33,7 +35,7 @@ impl CompactParagraph {
         let checkpoint = cx.warnings.checkpoint();
         let mut sat = Saturation::default();
         let constraint = crate::sanitize::constraint(*constraint, &mut cx.warnings, &mut sat);
-        let result = self.layout(paragraph, cx, token, constraint, &mut sat);
+        let result = self.layout(paragraph, cx, token, text_align, constraint, &mut sat);
         if let Some(result) = result
             && sat.is_clean()
         {
@@ -50,6 +52,7 @@ impl CompactParagraph {
         paragraph: &Paragraph,
         cx: &mut LayoutContext,
         token: BreakToken,
+        text_align: TextAlign,
         constraint: LineConstraint<'_>,
         sat: &mut Saturation,
     ) -> Option<LineResult> {
@@ -59,7 +62,7 @@ impl CompactParagraph {
             cx,
             sat,
         );
-        let origin = LayoutUnit::from_f32_round(constraint.inline_start_offset, sat);
+        let offset = LayoutUnit::from_f32_round(constraint.inline_start_offset, sat);
         let start = token.unit as usize;
         let mut overlays = Vec::new();
         let end = if start == 0
@@ -79,7 +82,7 @@ impl CompactParagraph {
             && (start..end - 1).any(|i| self.cluster(i).flags & AUTOSPACE != 0);
         let widths = self.widths(selected.clone(), gaps, &mut overlays, sat);
         let has_overlays = !overlays.is_empty();
-        let (records, width) = self.records(selected.clone(), &widths, origin, overlays, sat);
+        let (mut records, width) = self.records(selected.clone(), &widths, overlays, sat);
         let last = self.cluster(end - 1);
         let hanging = if last.flags & SPACE != 0 {
             widths.last().copied().unwrap_or(last.advance)
@@ -87,6 +90,23 @@ impl CompactParagraph {
             LayoutUnit::ZERO
         };
         let content = width.sub(hanging, sat);
+        let remaining = available.sub(content, sat);
+        // These lines are LTR with no indent or group alignment. Keep
+        // overflow in the reported remainder, but never shift it back.
+        let shift = align::shift_for(
+            text_align,
+            remaining.max(LayoutUnit::ZERO),
+            false,
+            false,
+            LayoutUnit::ZERO,
+            sat,
+        );
+        let origin = offset.add(shift, sat);
+        if origin != LayoutUnit::ZERO {
+            for record in records.iter_mut() {
+                record.inline_start = origin.add(record.inline_start, sat);
+            }
+        }
         let reason = if end == self.clusters.len() {
             BreakReason::End
         } else {
@@ -106,7 +126,7 @@ impl CompactParagraph {
         );
         line.hanging_end = hanging;
         line.trailing_whitespace = hanging;
-        line.remaining = available.sub(content, sat);
+        line.remaining = remaining;
         if gaps {
             self.positions(&mut line, selected, &widths, sat);
         }
@@ -257,7 +277,6 @@ impl CompactParagraph {
         &self,
         range: Range<usize>,
         widths: &[LayoutUnit],
-        origin: LayoutUnit,
         pending: Vec<EdgeOverlay>,
         sat: &mut Saturation,
     ) -> (Records, LayoutUnit) {
@@ -292,7 +311,7 @@ impl CompactParagraph {
                     text: self.byte(start)..self.byte(end),
                     item: 0,
                 },
-                inline_start: origin.add(total, sat),
+                inline_start: total,
                 inline_size: width,
                 level: 0,
             };

@@ -262,10 +262,16 @@ fn cell(
 }
 ```
 
-Compact storage works best with default line options and a reusable output
-vector passed to `break_all_into`. Other inputs fall back to ordinary
-construction. A ligature can require shaping twice to detect and handle the
-fallback. Complex line options can materialize additional paragraph data.
+For table cells, pass the same `LineOptions` to `intrinsic_sizes` and
+`break_all_into` and reuse the output vector. Compact layout accepts
+`TextAlign::Start`, `End`, `Left`, `Right` and `Center` with the other options
+at their defaults. For example, you can right-align amounts and center
+headers even when the text wraps. An explicit `Some(Default::default())` for
+`InlineStyle::hanging_punctuation` also keeps eligible text compact.
+
+Unsupported inputs fall back to ordinary construction. A ligature can
+require shaping twice to detect and handle the fallback. Complex line
+options such as justification can materialize additional paragraph data.
 For repeated height retries, `ParagraphBuilder::build` can reuse a rejected
 line that compact layout would recompute.
 

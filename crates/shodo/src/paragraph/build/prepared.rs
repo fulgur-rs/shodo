@@ -33,8 +33,9 @@ impl ParagraphBuilder {
     /// Prefer compact storage for a short, single text node.
     ///
     /// This has the same result and limit checks as [Self::build]. It suits
-    /// table cells laid out with default options. Rich content automatically
-    /// takes the ordinary path. A ligature can require trying both paths,
+    /// table cells with start, end, left, right or center alignment and
+    /// otherwise default line options. Rich content automatically takes
+    /// the ordinary path. A ligature can require trying both paths,
     /// and repeated height trials may recompute a compact line. Prefer
     /// [Self::build] for those workloads and [PreparedStyle] when many cells
     /// share a style.
