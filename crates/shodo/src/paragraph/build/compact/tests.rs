@@ -508,6 +508,12 @@ fn unsupported_inputs_keep_the_original_path() {
     s = style.clone();
     s.root.letter_spacing = 1.0;
     full(&s, "name");
+    s = style.clone();
+    s.root.hanging_punctuation = Some(crate::style::HangingPunctuation {
+        force_end: true,
+        ..Default::default()
+    });
+    full(&s, "name.");
     fonts
         .register_face(
             fonts::CJK.to_vec(),

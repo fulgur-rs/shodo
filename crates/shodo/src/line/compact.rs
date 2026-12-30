@@ -8,7 +8,21 @@ use crate::paragraph::{
     compact::{ALLOWED, AUTOSPACE, CompactParagraph, SPACE, UNSAFE_BREAK, UNSAFE_CONCAT},
 };
 use crate::shape::compact as shape;
+use crate::style::{LineOptions, TextAlign};
 use std::ops::Range;
+
+/// Only alignment may differ from the defaults. It changes the origin
+/// after a break, so intrinsic measurement can ignore it.
+pub(super) fn supports_options(options: &LineOptions) -> bool {
+    matches!(
+        options.text_align,
+        TextAlign::Start | TextAlign::End | TextAlign::Left | TextAlign::Right | TextAlign::Center
+    ) && *options
+        == LineOptions {
+            text_align: options.text_align,
+            ..LineOptions::default()
+        }
+}
 
 impl CompactParagraph {
     pub(super) fn intrinsic_sizes(&self, cx: &mut LayoutContext) -> Option<IntrinsicSizes> {

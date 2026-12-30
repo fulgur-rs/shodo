@@ -215,11 +215,11 @@ impl Paragraph {
         retention: cache::Retention,
     ) -> LineResult {
         if let Some(data) = self.data.compact()
-            && *options == LineOptions::default()
+            && compact::supports_options(options)
             && constraint.break_plan.is_none()
             && constraint.max_graphemes.is_none()
             && constraint.external_metrics.is_none()
-            && let Some(result) = data.next_line(self, cx, token, constraint)
+            && let Some(result) = data.next_line(self, cx, token, options.text_align, constraint)
         {
             return result;
         }

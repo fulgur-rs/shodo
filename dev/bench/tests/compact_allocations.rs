@@ -4,7 +4,7 @@ use shodo::{
     AtomicIntrinsics, AtomicSizes, LayoutContext, PreparedStyle,
     limits::Limits,
     node::{NodeId, TextSource},
-    style::{FontFamily, LineOptions, ParagraphStyle},
+    style::{FontFamily, LineOptions, ParagraphStyle, TextAlign},
 };
 use shodo_bench::allocator::CountingAllocator;
 use std::alloc::System;
@@ -20,7 +20,6 @@ fn an_independent_label_needs_no_auxiliary_buffers_after_warmup() {
     let mut style = ParagraphStyle::default();
     style.root.font_families = vec![FontFamily::Named("Shodo Fixture Latin".into())];
     let prepared = PreparedStyle::new(&style, &limits).unwrap();
-    let options = LineOptions::default();
     let mut cx = LayoutContext::new();
     let mut out = Vec::with_capacity(1);
     let build = |cx: &mut LayoutContext, id, text| {
@@ -40,19 +39,33 @@ fn an_independent_label_needs_no_auxiliary_buffers_after_warmup() {
     assert!(build.net_bytes < 1024, "{build:?}");
     drop(sibling);
 
-    let scope = ALLOCATOR.begin().unwrap();
-    let sizes = black_box(cell.intrinsic_sizes(&mut cx, &options, &AtomicIntrinsics::EMPTY));
-    let lines = cell.break_all_into(
-        &mut cx,
-        &options,
-        sizes.max_content,
-        &AtomicSizes::EMPTY,
-        &mut out,
-    );
-    let layout = scope.finish();
-    assert_eq!(layout.calls, 0, "{layout:?}");
-    assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0].inline_size(), sizes.max_content);
+    for (text_align, spare) in [
+        (TextAlign::Start, 0.),
+        (TextAlign::Left, 20.),
+        (TextAlign::End, 20.),
+        (TextAlign::Right, 20.),
+        (TextAlign::Center, 20.),
+    ] {
+        out.clear();
+        let options = LineOptions {
+            text_align,
+            ..Default::default()
+        };
+        let scope = ALLOCATOR.begin().unwrap();
+        let sizes = black_box(cell.intrinsic_sizes(&mut cx, &options, &AtomicIntrinsics::EMPTY));
+        let lines = cell.break_all_into(
+            &mut cx,
+            &options,
+            sizes.max_content + spare,
+            &AtomicSizes::EMPTY,
+            &mut out,
+        );
+        let layout = scope.finish();
+        assert_eq!(layout.calls, 0, "{text_align:?}: {layout:?}");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].inline_size(), sizes.max_content);
+        assert_eq!(lines[0].remaining_inline_size(), spare);
+    }
     assert!(cell.warnings().is_empty());
     assert!(cx.take_warnings().is_empty());
 }

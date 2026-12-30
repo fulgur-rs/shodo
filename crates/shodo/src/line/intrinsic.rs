@@ -426,7 +426,7 @@ impl Paragraph {
         cx.completed = None;
         cx.begin_reshape_operation();
         if let Some(data) = self.data.compact()
-            && *options == LineOptions::default()
+            && super::compact::supports_options(options)
         {
             cx.warnings.set_max(data.root.limits.max_warnings);
             if let Some(sizes) = data.intrinsic_sizes(cx) {

@@ -196,7 +196,8 @@ impl Root {
             || s.word_spacing != 0.0
             || s.word_spacing_percent != 0.0
             || s.text_emphasis.is_some()
-            || s.hanging_punctuation.is_some()
+            || s.hanging_punctuation
+                .is_some_and(|h| h != Default::default())
             || autospace::french_punctuation(s)
         {
             return None;

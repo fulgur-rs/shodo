@@ -90,7 +90,7 @@ fn reorder_opportunities(
     opportunities
 }
 
-fn shift_for(
+pub(super) fn shift_for(
     align: TextAlign,
     spare: LayoutUnit,
     reversed_start: bool,
