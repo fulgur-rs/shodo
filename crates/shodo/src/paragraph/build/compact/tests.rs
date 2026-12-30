@@ -167,6 +167,21 @@ fn direct_and_expanded_match_the_builder() {
 }
 
 #[test]
+fn percent_edge_queries_do_not_expand_plain_or_rebound_text() {
+    let (style, fonts) = fonts_with(fonts::LATIN);
+    let mut cx = LayoutContext::new();
+    let (p, _) = pair(&style, &fonts, dom(), "123.45");
+    let rebound = p.try_rebind_nodes(|_| Some(NodeId(42))).unwrap();
+    for paragraph in [&p, &rebound] {
+        assert!(!paragraph.has_percent_edges());
+        assert_eq!(paragraph.edge_basis().to_bits(), 0.0f32.to_bits());
+        let same = paragraph.with_edge_basis(320., &mut cx, &fonts).unwrap();
+        assert_eq!(same.id(), paragraph.id());
+        assert!(paragraph.data.compact().unwrap().full.get().is_none());
+    }
+}
+
+#[test]
 fn builder_preserves_mapping_limits_and_rebound_owners() {
     let (style, fonts) = fonts_with(fonts::LATIN);
     for source in [dom(), TextSource::Generated { node: NodeId(7) }] {

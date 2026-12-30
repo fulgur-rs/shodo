@@ -683,7 +683,7 @@ impl Paragraph {
     /// [`Self::edge_basis`]; use [`Self::with_edge_basis`] to lay it out
     /// against the containing block's inline size.
     pub fn has_percent_edges(&self) -> bool {
-        self.data.edge_template.is_some()
+        self.data.compact().is_none() && self.data.edge_template.is_some()
     }
 
     /// The basis that percentage inline edges were resolved against: `0` for
@@ -691,6 +691,9 @@ impl Paragraph {
     /// [`crate::ParagraphAnalysis::shape`], and for a paragraph without
     /// percentage edges.
     pub fn edge_basis(&self) -> f32 {
+        if self.data.compact().is_some() {
+            return 0.0;
+        }
         self.data.edge_basis
     }
 
@@ -722,6 +725,9 @@ impl Paragraph {
         cx: &mut crate::LayoutContext,
         fonts: &FontCollection,
     ) -> Result<Paragraph, LimitExceeded> {
+        if self.data.compact().is_some() {
+            return Ok(self.clone());
+        }
         let Some(template) = &self.data.edge_template else {
             return Ok(self.clone());
         };
