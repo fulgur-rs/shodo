@@ -159,7 +159,7 @@ impl PreparedStyle {
         }];
         let has_first_line = self.style.first_line.is_some();
         let mut ledger = LimitsLedger::with_bases(&self.limits, &[], has_first_line);
-        Paragraph::analyze_input(
+        let state = Paragraph::analyze_input(
             Content {
                 style: Input::Shared(self.style.clone()),
                 styles: Input::Shared(self.styles.clone()),
@@ -178,8 +178,8 @@ impl PreparedStyle {
                 has_first_line,
             },
             &mut ledger,
-            |state, ledger| Paragraph::shape_analysis(state, cx, fonts, ledger),
-        )
+        )?;
+        Paragraph::shape_analysis(state, cx, fonts, &mut ledger)
     }
 }
 

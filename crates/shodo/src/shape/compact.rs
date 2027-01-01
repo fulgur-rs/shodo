@@ -7,6 +7,15 @@ use crate::limits::WarningSink;
 use crate::style::InlineStyle;
 use std::{ops::Range, sync::Arc};
 
+/// Count horizontal features before allocating the retained array.
+pub(crate) fn feature_bytes(style: &InlineStyle) -> u64 {
+    let mut bytes = 0u64;
+    super::features::visit_features(style, |_, _| {
+        bytes = bytes.saturating_add(size_of::<harfrust::Feature>() as u64);
+    });
+    bytes
+}
+
 pub(crate) fn features(style: &InlineStyle) -> Arc<[harfrust::Feature]> {
     super::features::for_orientation(style, RunOrientation::Horizontal).into()
 }

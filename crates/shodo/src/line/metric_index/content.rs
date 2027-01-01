@@ -507,7 +507,7 @@ pub(crate) struct SelectionDigest {
     pub(crate) above: u32,
     /// Units and bounds (bits) of every partially selected group, by start.
     pub(crate) partial: Vec<(Range<usize>, u32, u32)>,
-    /// Units whose glyphs an edge window removed.
+    /// Merged Ogham and edge-window removals, sorted by start for binary search.
     pub(crate) removed: Vec<Range<usize>>,
     /// Owner unit and content bounds (bits) of every edge-window replacement.
     pub(crate) replacements: Vec<(usize, SummaryBits)>,
