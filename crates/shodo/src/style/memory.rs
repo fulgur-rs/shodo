@@ -34,6 +34,11 @@ pub(crate) fn inline(style: &InlineStyle) -> u64 {
     alternate(style, style, style, false)
 }
 
+/// Owned family descriptors, names and language cloned by itemize::font_query.
+pub(crate) fn font_query(style: &InlineStyle) -> u64 {
+    families(&style.font_families).saturating_add(string(&style.lang))
+}
+
 /// Mirrors first-line property selection without cloning any variable data.
 /// Call after normal-style sanitization, which can change inheritance equality.
 pub(crate) fn alternate(

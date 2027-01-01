@@ -154,9 +154,12 @@ pub(super) fn features(s: &InlineStyle) -> Vec<harfrust::Feature> {
 fn append_features(s: &InlineStyle, result: &mut Vec<harfrust::Feature>) {
     #[cfg(test)]
     STYLE_FEATURE_BUILDS.with(|count| count.set(count.get() + 1));
-    let mut push = |tag: &[u8; 4], value| {
+    visit_features(s, |tag, value| {
         result.push(harfrust::Feature::new(harfrust::Tag::new(tag), value, ..))
-    };
+    });
+}
+
+pub(super) fn visit_features(s: &InlineStyle, mut push: impl FnMut(&[u8; 4], u32)) {
     match s.font_kerning {
         FontKerning::Auto => {}
         FontKerning::Normal => push(b"kern", 1),

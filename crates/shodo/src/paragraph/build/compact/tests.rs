@@ -383,6 +383,29 @@ fn oracle(
 }
 
 #[test]
+fn compact_cache_fits_only_with_room_for_query_and_features() {
+    let (mut style, fonts) = fonts_with(fonts::CJK);
+    style.root.lang = Some("ja".into());
+    style.root.font_features = vec![crate::style::FontFeature {
+        tag: *b"kern",
+        value: 0,
+    }];
+    style.root.font_variant_alternates.styleset.push(1);
+    let base = crate::style::memory::inline(&style.root) * 2;
+    let query = crate::style::memory::FONT_FAMILY_BYTES + "Selected".len() as u64 + 2;
+    let features = 2 * size_of::<harfrust::Feature>() as u64;
+    let required = base + query + features;
+    for (budget, compact) in [(required - 1, false), (required, true)] {
+        let limits = Limits {
+            max_style_bytes: Some(budget),
+            ..Limits::default()
+        };
+        let p = oracle(&style, &fonts, "日本", &limits).unwrap();
+        assert_eq!(p.data.compact().is_some(), compact);
+    }
+}
+
+#[test]
 fn original_limits_and_warning_order_are_preserved() {
     let (style, fonts) = fonts_with(fonts::CJK);
     let text = "日本A語1日";

@@ -14,6 +14,30 @@ use crate::test_support::alloc::measure_peak;
 /// Input text is repeated to about this many bytes, so fixed headers are noise.
 const TARGET_BYTES: usize = 32 * 1024;
 
+#[test]
+fn immediate_build_releases_raw_buffers_before_shaping() {
+    let limits = Limits::default();
+    let fonts = crate::test_support::fonts::collection(&limits);
+    let mut cx = crate::LayoutContext::new();
+    for first_line in [None, Some(InlineStyle::default())] {
+        let style = ParagraphStyle {
+            first_line,
+            ..Default::default()
+        };
+        let mut builder = ParagraphBuilder::new(&style, &limits);
+        builder.push_text(TextSource::Generated { node: NodeId(1) }, "abc");
+        // Keep the analyzed text tiny but make either retained buffer measurable.
+        let before = crate::test_support::alloc::live_bytes();
+        builder.text.reserve(8 * TARGET_BYTES);
+        builder
+            .items
+            .reserve(8 * TARGET_BYTES / size_of::<RawItem>());
+        LIVE_AT_SHAPE.set(i64::MAX);
+        builder.build(&mut cx, &fonts).unwrap();
+        assert!(LIVE_AT_SHAPE.get() < before + 4 * TARGET_BYTES as i64);
+    }
+}
+
 struct Oracle {
     transform: (u64, u64),
     analysis: (u64, u64),

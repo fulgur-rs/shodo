@@ -16,6 +16,7 @@ use crate::limits::ledger::{FrameId, LimitsLedger, ScopeId};
 #[cfg(test)]
 std::thread_local! {
     static ANALYSIS_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LIVE_AT_SHAPE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -119,7 +120,7 @@ fn sanitize_roots(
 impl ParagraphAnalysis {
     pub(crate) fn from_builder(b: ParagraphBuilder) -> Result<Self, LimitExceeded> {
         let mut ledger = b.new_ledger();
-        let state = Paragraph::analyze_with(b, &mut ledger, |state, _| Ok(state))?;
+        let state = Paragraph::analyze_builder(b, &mut ledger)?;
         Ok(Self { state, ledger })
     }
 
@@ -160,17 +161,15 @@ impl Paragraph {
         fonts: &FontCollection,
         ledger: &mut LimitsLedger,
     ) -> Result<Self, LimitExceeded> {
-        Self::analyze_with(b, ledger, |state, ledger| {
-            Self::shape_analysis(state, cx, fonts, ledger)
-        })
+        // Release raw builder buffers and analysis scratch before shaping.
+        let state = Self::analyze_builder(b, ledger)?;
+        Self::shape_analysis(state, cx, fonts, ledger)
     }
 
-    // Only deferred shaping returns the analysis to the caller.
-    fn analyze_with<T>(
+    fn analyze_builder(
         b: ParagraphBuilder,
         ledger: &mut LimitsLedger,
-        finish: impl FnOnce(BuildAnalysis, &mut LimitsLedger) -> Result<T, LimitExceeded>,
-    ) -> Result<T, LimitExceeded> {
+    ) -> Result<BuildAnalysis, LimitExceeded> {
         let edge_template = edge_template(&b);
         let has_first_line = b.has_first_line_overrides() || b.has_ruby_first_line();
 
@@ -216,15 +215,13 @@ impl Paragraph {
                 has_first_line,
             },
             ledger,
-            finish,
         )
     }
 
-    fn analyze_input<T>(
+    fn analyze_input(
         input: Content<'_>,
         ledger: &mut LimitsLedger,
-        finish: impl FnOnce(BuildAnalysis, &mut LimitsLedger) -> Result<T, LimitExceeded>,
-    ) -> Result<T, LimitExceeded> {
+    ) -> Result<BuildAnalysis, LimitExceeded> {
         let Content {
             style,
             styles,
@@ -455,7 +452,7 @@ impl Paragraph {
         } else {
             (None, None)
         };
-        let state = BuildAnalysis {
+        Ok(BuildAnalysis {
             normal,
             alternate,
             alternate_reuses_analysis,
@@ -467,8 +464,7 @@ impl Paragraph {
             warnings,
             edge_template,
             edge_basis,
-        };
-        finish(state, ledger)
+        })
     }
 
     fn shape_analysis(
@@ -477,6 +473,8 @@ impl Paragraph {
         fonts: &FontCollection,
         ledger: &mut LimitsLedger,
     ) -> Result<Paragraph, LimitExceeded> {
+        #[cfg(test)]
+        LIVE_AT_SHAPE.set(crate::test_support::alloc::live_bytes());
         let BuildAnalysis {
             normal,
             alternate,

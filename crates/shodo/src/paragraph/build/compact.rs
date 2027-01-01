@@ -202,12 +202,20 @@ impl Root {
         {
             return None;
         }
-        // PreparedStyle already admitted the original style. Recheck the
-        // sanitized root and table just as analyze_input does.
-        let bytes = crate::style::memory::paragraph(p)
-            .saturating_add(crate::style::memory::styles(std::iter::once(s)));
-        if limits.max_styles == Some(0) || limits.max_style_bytes.is_some_and(|n| n < bytes) {
+        if limits.max_styles == Some(0) {
             return None;
+        }
+        // The optional cache retains copies beyond the sanitized root and table.
+        // Fall back to ordinary analysis if only the original styles fit.
+        if let Some(limit) = limits.max_style_bytes {
+            use crate::style::memory;
+            let bytes = memory::paragraph(p)
+                .saturating_add(memory::inline(s))
+                .saturating_add(memory::font_query(s))
+                .saturating_add(shape::feature_bytes(s));
+            if bytes > limit {
+                return None;
+            }
         }
         Some(Self {
             query: itemize::font_query(s),

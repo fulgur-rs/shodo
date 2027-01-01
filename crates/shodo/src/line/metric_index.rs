@@ -821,6 +821,19 @@ mod tests {
     use crate::style::{FontFamily, InlineStyle, LineHeight, ParagraphStyle};
 
     #[test]
+    fn contiguous_removals_merge_into_one_searchable_range() {
+        let mut ranges: Vec<_> = (0..32_768).map(|i| i..i + 1).collect();
+        merge_removals(&mut ranges);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0], 0..32_768);
+        assert_eq!(
+            first_overlap(&ranges, &(32_767..32_768)),
+            Some(&(0..32_768))
+        );
+        assert_eq!(first_overlap(&ranges, &(32_768..32_769)), None);
+    }
+
+    #[test]
     fn overlapping_windows_and_adjacent_removals_preserve_gaps() {
         let mut ranges = vec![5..6, 6..7, 8..9, 9..10, 2..6, 3..4];
         merge_removals(&mut ranges);
