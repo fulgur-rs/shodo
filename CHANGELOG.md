@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.70](https://github.com/fulgur-rs/shodo/compare/v0.0.69...v0.0.70) - 2027-01-01
+
+### Fixed
+
+- bound compact style cache memory and release raw input before shaping
+
 ## [0.0.69](https://github.com/fulgur-rs/shodo/compare/v0.0.68...v0.0.69) - 2026-12-30
 
 ### Fixed
