@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.71](https://github.com/fulgur-rs/shodo/compare/v0.0.70...v0.0.71) - 2027-01-02
+
+### Other
+
+- Merge pull request #553 from fulgur-rs/docs/max-content-inline-size
+- clarify how max_content handles wrapping and forced breaks
+
 ## [0.0.70](https://github.com/fulgur-rs/shodo/compare/v0.0.69...v0.0.70) - 2027-01-01
 
 ### Fixed
