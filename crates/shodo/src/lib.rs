@@ -84,7 +84,7 @@
 //!
 //! | Task | API |
 //! | --- | --- |
-//! | Size a container before wrapping | [`Paragraph::intrinsic_sizes`] returns [`IntrinsicSizes`]. Forced breaks still apply to `max_content`. |
+//! | Size a container before wrapping | [`Paragraph::intrinsic_sizes`] returns [`IntrinsicSizes`]. `max_content` is the maximum inline size with soft wrapping disabled and forced breaks preserved. |
 //! | Find the widest line advance at a given width | [`Paragraph::max_inline_size`] |
 //! | Measure only the first line at a given width | [`Paragraph::first_line_advance`] |
 //! | Inspect lines you already laid out | [`Line::inline_size`] for content and [`Line::block_size`] for the distance to the next line |
