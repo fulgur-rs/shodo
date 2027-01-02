@@ -73,7 +73,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..ParagraphStyle::default()
     };
 
-    // 1. Measure. `max_content` is the width of the text set on one line.
+    // 1. Measure. `max_content` is the maximum inline size with soft wrapping
+    // disabled and forced breaks preserved.
     let mut cx = LayoutContext::new();
     let paragraph = RichText::with_limits(&paragraph_style, &limits)
         .push(&text, &style)
